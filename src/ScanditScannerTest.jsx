@@ -28,6 +28,25 @@ function ScanditScannerTest({ onClose }) {
 
   const licenseKey = String(import.meta.env.VITE_SCANDIT_LICENSE_KEY || "").trim();
 
+  const requestCameraPermission = useCallback(async () => {
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      throw new Error(
+        "Camera permission is required. Enable Camera permission for this app in Android settings."
+      );
+    }
+
+    const temporaryStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: "environment" },
+      },
+      audio: false,
+    });
+
+    temporaryStream.getTracks().forEach((track) => {
+      track.stop();
+    });
+  }, []);
+
   useEffect(() => {
     const setViewportHeight = () => {
       document.documentElement.style.setProperty("--app-height", `${window.innerHeight}px`);
@@ -129,6 +148,18 @@ function ScanditScannerTest({ onClose }) {
         return;
       }
 
+      try {
+        await requestCameraPermission();
+      } catch {
+        if (isMounted) {
+          setStatus("error");
+          setErrorMessage(
+            "Camera permission is required. Enable Camera permission for this app in Android settings."
+          );
+        }
+        return;
+      }
+
       setStatus("initializing");
       setErrorMessage("");
 
@@ -212,7 +243,7 @@ function ScanditScannerTest({ onClose }) {
       isMounted = false;
       teardownScanner();
     };
-  }, [licenseKey, teardownScanner]);
+  }, [licenseKey, requestCameraPermission, teardownScanner]);
 
   return (
     <section style={styles.sheet} aria-label="Scandit scanner test">
