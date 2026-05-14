@@ -14,6 +14,20 @@ import {
   Symbology,
 } from "scandit-capacitor-datacapture-barcode";
 
+// All retail/product symbologies we attempt to enable
+const RETAIL_SYMBOLOGIES = [
+  "EAN13UPCA",
+  "UPCE",
+  "EAN8",
+  "Code128",
+  "Code39",
+  "QR",
+  "DataMatrix",
+  "InterleavedTwoOfFive",
+  "GS1DataBar",
+  "GS1DataBarExpanded",
+];
+
 function ScanditCapacitorScannerTest({ onClose }) {
   const containerRef = useRef(null);
   const contextRef = useRef(null);
@@ -26,6 +40,8 @@ function ScanditCapacitorScannerTest({ onClose }) {
   const [scanValue, setScanValue] = useState("");
   const [symbologyValue, setSymbologyValue] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [nativeMessage, setNativeMessage] = useState("");
+  const [didScanFired, setDidScanFired] = useState(false);
 
   const licenseKey = String(import.meta.env.VITE_SCANDIT_LICENSE_KEY || "").trim();
 
@@ -58,6 +74,8 @@ function ScanditCapacitorScannerTest({ onClose }) {
     setErrorMessage("");
     setScanValue("");
     setSymbologyValue("");
+    setNativeMessage("");
+    setDidScanFired(false);
     hasScannedRef.current = false;
 
     const barcodeCapture = barcodeCaptureRef.current;
@@ -71,9 +89,9 @@ function ScanditCapacitorScannerTest({ onClose }) {
       barcodeCapture.isEnabled = true;
       await camera.switchToDesiredState(FrameSourceState.On);
       setStatus("scanning");
-      console.info("NATIVE_SCANDIT_RESCAN");
+      console.info("SCANDIT_NATIVE_RESCAN");
     } catch (err) {
-      console.error("NATIVE_SCANDIT_RESCAN_ERROR", err);
+      console.error("SCANDIT_NATIVE_SCAN_ERROR", err);
       setErrorMessage(String(err?.message || "Unable to restart scanner."));
       setStatus("error");
     }
@@ -106,17 +124,18 @@ function ScanditCapacitorScannerTest({ onClose }) {
 
       setStatus("initializing");
       setErrorMessage("");
+      setNativeMessage("");
 
       try {
         // 1. Initialize native Capacitor plugins
-        console.info("NATIVE_SCANDIT_INIT_START");
+        console.info("SCANDIT_NATIVE_INIT_START");
         await ScanditCaptureCorePlugin.initializePlugins();
-        console.info("NATIVE_SCANDIT_PLUGINS_INITIALIZED");
+        console.info("SCANDIT_NATIVE_PLUGINS_INITIALIZED");
 
         // 2. Create DataCaptureContext with license key
         const context = DataCaptureContext.forLicenseKey(licenseKey);
         contextRef.current = context;
-        console.info("NATIVE_SCANDIT_CONTEXT_CREATED");
+        console.info("SCANDIT_NATIVE_CONTEXT_READY");
 
         // 3. Configure camera
         const camera = Camera.default;
@@ -125,47 +144,90 @@ function ScanditCapacitorScannerTest({ onClose }) {
         }
         cameraRef.current = camera;
         await context.setFrameSource(camera);
-        console.info("NATIVE_SCANDIT_CAMERA_ATTACHED");
+        console.info("SCANDIT_NATIVE_CAMERA_ATTACHED");
 
-        // 4. Configure BarcodeCapture settings
+        // 4. Configure BarcodeCapture settings with full retail symbology set
         const settings = new BarcodeCaptureSettings();
-        settings.enableSymbologies([
-          Symbology.EAN13UPCA,
-          Symbology.UPCE,
-          Symbology.EAN8,
-          Symbology.Code128,
-        ]);
-        console.info("NATIVE_SCANDIT_SYMBOLOGIES_ENABLED", {
-          symbologies: ["EAN13UPCA", "UPCE", "EAN8", "Code128"],
-        });
+
+        // Duplicate filter: 0 = report every scan immediately (no cooldown)
+        if (typeof settings.codeDuplicateFilter !== "undefined" || "codeDuplicateFilter" in settings) {
+          settings.codeDuplicateFilter = 0;
+        }
+
+        // Enable each symbology individually so unsupported ones are skipped gracefully
+        const enabled = [];
+        const skipped = [];
+        for (const name of RETAIL_SYMBOLOGIES) {
+          try {
+            const sym = Symbology[name];
+            if (sym !== undefined && sym !== null) {
+              settings.enableSymbologies([sym]);
+              enabled.push(name);
+            } else {
+              skipped.push(name + "(undefined)");
+            }
+          } catch (symErr) {
+            skipped.push(name + "(" + String(symErr?.message || "err") + ")");
+          }
+        }
+        console.info("SCANDIT_NATIVE_SETTINGS_APPLIED", { enabled, skipped });
 
         // 5. Create BarcodeCapture and associate it with the context
         const barcodeCapture = new BarcodeCapture(settings);
         barcodeCaptureRef.current = barcodeCapture;
         await context.setMode(barcodeCapture);
-        console.info("NATIVE_SCANDIT_MODE_SET");
+        console.info("SCANDIT_NATIVE_MODE_SET");
 
-        // 6. Add scan listener
+        // 6. Add scan listener — defensively handle both session shapes
         barcodeCapture.addListener({
           didScan: async (_mode, session) => {
+            // Log every didScan invocation including session keys (no image data)
+            let sessionKeys = [];
+            try {
+              sessionKeys = Object.keys(session || {}).filter(
+                (k) => !k.toLowerCase().includes("image") && !k.toLowerCase().includes("frame")
+              );
+            } catch { /* ignore */ }
+            console.info("SCANDIT_NATIVE_SCAN_ATTEMPT", { sessionKeys });
+
+            if (isMounted) {
+              setDidScanFired(true);
+            }
+
             if (hasScannedRef.current) return;
-            const barcode = session.newlyRecognizedBarcode;
-            if (!barcode) return;
-            const data = String(barcode.data || "").trim();
+
+            // Defensive extraction: handle singular or array form
+            const recognized =
+              session?.newlyRecognizedBarcode ||
+              (Array.isArray(session?.newlyRecognizedBarcodes) && session.newlyRecognizedBarcodes.length > 0
+                ? session.newlyRecognizedBarcodes[0]
+                : null);
+
+            console.info("SCANDIT_NATIVE_SCAN_SESSION_KEYS", {
+              hasNewlyRecognizedBarcode: session?.newlyRecognizedBarcode !== undefined,
+              hasNewlyRecognizedBarcodes: session?.newlyRecognizedBarcodes !== undefined,
+              newlyRecognizedBarcodesLength: Array.isArray(session?.newlyRecognizedBarcodes)
+                ? session.newlyRecognizedBarcodes.length
+                : "n/a",
+              recognized: recognized !== null && recognized !== undefined ? "present" : "null",
+              sessionKeys,
+            });
+
+            if (!recognized) return;
+
+            const data = String(recognized.data || "").trim();
             if (!data) return;
 
             hasScannedRef.current = true;
             // Pause scanning after first result
             _mode.isEnabled = false;
 
-            console.info("NATIVE_SCANDIT_SCAN_RESULT", {
-              data,
-              symbology: barcode.symbology,
-            });
+            const symbology = String(recognized.symbology || "");
+            console.info("SCANDIT_NATIVE_SCAN_RESULT", { data, symbology });
 
             if (isMounted) {
               setScanValue(data);
-              setSymbologyValue(String(barcode.symbology || ""));
+              setSymbologyValue(symbology);
               setStatus("scanned");
             }
           },
@@ -175,26 +237,34 @@ function ScanditCapacitorScannerTest({ onClose }) {
         const view = DataCaptureView.forContext(context);
         viewRef.current = view;
         view.connectToElement(containerRef.current);
-        console.info("NATIVE_SCANDIT_VIEW_CONNECTED");
+        console.info("SCANDIT_NATIVE_VIEW_READY");
 
         // 8. Add default barcode capture overlay to the view
         const overlay = new BarcodeCaptureOverlay(barcodeCapture);
         await view.addOverlay(overlay);
-        console.info("NATIVE_SCANDIT_OVERLAY_ADDED");
+        console.info("SCANDIT_NATIVE_OVERLAY_ADDED");
 
         // 9. Start the camera
         await camera.switchToDesiredState(FrameSourceState.On);
-        console.info("NATIVE_SCANDIT_CAMERA_ON");
+        console.info("SCANDIT_NATIVE_CAMERA_ON");
 
         if (isMounted) {
           setStatus("scanning");
-          console.info("NATIVE_SCANDIT_READY");
+          console.info("SCANDIT_NATIVE_READY");
         }
       } catch (err) {
-        console.error("NATIVE_SCANDIT_ERROR", err);
+        const msg = String(err?.message || "Failed to initialize native Scandit scanner.");
+        console.error("SCANDIT_NATIVE_SCAN_ERROR", err);
+
+        // Capture any license or offline-related messages separately for visibility
+        if (/offline|licen|network|activat/i.test(msg)) {
+          console.warn("SCANDIT_NATIVE_LICENSE_OR_OFFLINE_MESSAGE", msg);
+          if (isMounted) setNativeMessage(msg);
+        }
+
         if (isMounted) {
           setStatus("error");
-          setErrorMessage(String(err?.message || "Failed to initialize native Scandit scanner."));
+          setErrorMessage(msg);
         }
       }
     };
@@ -229,6 +299,10 @@ function ScanditCapacitorScannerTest({ onClose }) {
           <div style={styles.symbology}>Symbology: {symbologyValue}</div>
         ) : null}
         <div style={styles.statusText}>Status: {status}</div>
+        <div style={styles.statusText}>didScan fired: {didScanFired ? "YES" : "no"}</div>
+        {nativeMessage ? (
+          <div style={styles.statusText}>Native msg: {nativeMessage}</div>
+        ) : null}
       </div>
 
       <div style={styles.actions}>
