@@ -21,6 +21,7 @@ const RETAIL_SYMBOLOGIES = [
   "EAN8",
   "Code128",
   "Code39",
+  "Code93",
   "QR",
   "DataMatrix",
   "InterleavedTwoOfFive",
@@ -188,7 +189,13 @@ function ScanditCapacitorScannerTest({ onClose }) {
                 (k) => !k.toLowerCase().includes("image") && !k.toLowerCase().includes("frame")
               );
             } catch { /* ignore */ }
-            console.info("SCANDIT_NATIVE_SCAN_ATTEMPT", { sessionKeys });
+            console.info("SCANDIT_NATIVE_DID_SCAN_FIRED", {
+              sessionKeys,
+              newlyRecognizedBarcode: session?.newlyRecognizedBarcode || null,
+              newlyRecognizedBarcodes: Array.isArray(session?.newlyRecognizedBarcodes)
+                ? session.newlyRecognizedBarcodes
+                : null,
+            });
 
             if (isMounted) {
               setDidScanFired(true);
@@ -300,6 +307,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
         ) : null}
         <div style={styles.statusText}>Status: {status}</div>
         <div style={styles.statusText}>didScan fired: {didScanFired ? "YES" : "no"}</div>
+        <div style={styles.statusText}>Last error/message: {errorMessage || nativeMessage || "none"}</div>
         {nativeMessage ? (
           <div style={styles.statusText}>Native msg: {nativeMessage}</div>
         ) : null}
