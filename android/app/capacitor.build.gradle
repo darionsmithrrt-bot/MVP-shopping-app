@@ -9,7 +9,8 @@ android {
 
 apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
 dependencies {
-
+    implementation project(':scandit-capacitor-datacapture-barcode')
+    implementation project(':scandit-capacitor-datacapture-core')
 
 }
 

@@ -21,6 +21,7 @@ import { tryInsertWithPayloads } from "./utils/dbUtils";
 import { blobToFile, extractAiProductData } from "./utils/productUtils";
 import { useRewards } from "./hooks/useRewards";
 import ScanditScannerTest from "./ScanditScannerTest";
+import ScanditCapacitorScannerTest from "./ScanditCapacitorScannerTest";
 import mvpLogo from "./assets/mvp-logo.png";
 
 const AUTH_REDIRECT_URL =
@@ -1090,6 +1091,7 @@ export default function App() {
   const [aiIdentityConfidence, setAiIdentityConfidence] = useState(0);
   const [showAiSummaryCard, setShowAiSummaryCard] = useState(false);
   const [showScanditScannerTest, setShowScanditScannerTest] = useState(false);
+  const [showScanditCapacitorScannerTest, setShowScanditCapacitorScannerTest] = useState(false);
   const [imageDebugResult, setImageDebugResult] = useState(null);
   const [isEggQuantityOther, setIsEggQuantityOther] = useState(false);
   // Multi-photo capture
@@ -10372,6 +10374,16 @@ export default function App() {
     );
   }
 
+  if (showScanditCapacitorScannerTest) {
+    return (
+      <ScanditCapacitorScannerTest
+        onClose={() => {
+          setShowScanditCapacitorScannerTest(false);
+        }}
+      />
+    );
+  }
+
   if (activeScreen === "landing" || !currentUserProfile) {
     return (
       <div style={styles.introPage}>
@@ -12429,6 +12441,29 @@ export default function App() {
             }}
           >
             Test Scandit Scanner
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await stopScanner();
+              } catch {
+                // Keep temporary test access resilient if scanner is already stopped.
+              }
+              setShowScanditCapacitorScannerTest(true);
+            }}
+            style={{
+              ...styles.secondaryButton,
+              width: "100%",
+              minHeight: 52,
+              marginBottom: 10,
+              background: "#e8f0fe",
+              color: "#1a3a6e",
+              border: "1px dashed #5b8def",
+              fontWeight: 800,
+            }}
+          >
+            Native Scandit Test
           </button>
           <div style={{ ...styles.infoBox, marginTop: 6, marginBottom: 10 }}>
             <div style={{ fontWeight: 800, marginBottom: 4 }}>Best results</div>
