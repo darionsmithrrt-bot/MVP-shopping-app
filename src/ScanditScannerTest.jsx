@@ -25,6 +25,7 @@ function ScanditScannerTest({ onClose }) {
   const [status, setStatus] = useState("idle");
   const [scanValue, setScanValue] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [startScanningCalled, setStartScanningCalled] = useState(false);
 
   const licenseKey = String(import.meta.env.VITE_SCANDIT_LICENSE_KEY || "").trim();
 
@@ -99,6 +100,7 @@ function ScanditScannerTest({ onClose }) {
       sparkScanViewRef.current = null;
       listenerRef.current = null;
       hasScannedRef.current = false;
+      setStartScanningCalled(false);
       setStatus("stopped");
     }
   }, []);
@@ -115,9 +117,16 @@ function ScanditScannerTest({ onClose }) {
     }
 
     try {
-      await sparkScanView.startScanning();
+      if (typeof sparkScanView.startScanning === "function") {
+        setStartScanningCalled(true);
+        console.info("SCANDIT_STEP_START_SCANNING_CALLED");
+        await sparkScanView.startScanning();
+      }
+
+      console.info("SCANDIT_STEP_SCANNING_ACTIVE");
       setStatus("scanning");
     } catch (err) {
+      console.error("SCANDIT_SCAN_START_ERROR", err);
       setStatus("error");
       setErrorMessage(String(err?.message || "Unable to restart scanning."));
     }
@@ -191,10 +200,13 @@ function ScanditScannerTest({ onClose }) {
             const recognized = session?.newlyRecognizedBarcodes || [];
             if (!recognized.length) return;
 
+            console.info("SCANDIT_SCAN_RESULT", {
+              session,
+              newlyRecognizedBarcodes: recognized,
+            });
+
             const scannedData = String(recognized[0]?.data || "").trim();
             if (!scannedData) return;
-
-            console.info("SCANDIT_BARCODE_RESULT", { barcode: scannedData });
 
             hasScannedRef.current = true;
             if (isMounted) {
@@ -218,7 +230,14 @@ function ScanditScannerTest({ onClose }) {
         });
 
         await sparkScanView.prepareScanning();
-        console.info("SCANDIT_STEP_CAMERA_ON");
+        console.info("SCANDIT_STEP_PREPARED");
+
+        if (typeof sparkScanView.startScanning === "function") {
+          setStartScanningCalled(true);
+          console.info("SCANDIT_STEP_START_SCANNING_CALLED");
+          await sparkScanView.startScanning();
+        }
+        console.info("SCANDIT_STEP_SCANNING_ACTIVE");
 
         contextRef.current = context;
         sparkScanRef.current = sparkScan;
@@ -230,6 +249,7 @@ function ScanditScannerTest({ onClose }) {
         }
         console.info("SCANDIT_SCAN_READY");
       } catch (err) {
+        console.error("SCANDIT_SCAN_START_ERROR", err);
         if (isMounted) {
           setStatus("error");
           setErrorMessage(String(err?.message || "Failed to initialize SparkScan."));
@@ -270,6 +290,7 @@ function ScanditScannerTest({ onClose }) {
         <div style={styles.label}>Last scanned barcode</div>
         <div style={styles.value}>{scanValue || "No scan yet"}</div>
         <div style={styles.status}>Status: {status}</div>
+        <div style={styles.status}>startScanning called: {startScanningCalled ? "yes" : "no"}</div>
       </div>
 
       <div style={styles.actions}>
@@ -294,7 +315,7 @@ const styles = {
   sheet: {
     position: "fixed",
     inset: 0,
-    width: "100vw",
+    width: "100%",
     height: "var(--app-height)",
     background: "black",
     zIndex: 999999,
@@ -303,25 +324,26 @@ const styles = {
     WebkitOverflowScrolling: "touch",
     transform: "translateZ(0)",
     color: "#f8fbff",
+    display: "block",
   },
   scannerRoot: {
-    position: "fixed",
+    position: "absolute",
     inset: 0,
-    width: "100vw",
-    height: "var(--app-height)",
+    width: "100%",
+    height: "100%",
     background: "black",
-    zIndex: 999999,
+    zIndex: 1,
     overflow: "hidden",
     touchAction: "none",
     WebkitOverflowScrolling: "touch",
     transform: "translateZ(0)",
   },
   overlayTop: {
-    position: "fixed",
+    position: "absolute",
     top: "max(8px, env(safe-area-inset-top))",
     left: "12px",
     right: "12px",
-    zIndex: 1000000,
+    zIndex: 3,
     pointerEvents: "none",
   },
   title: {
@@ -355,47 +377,47 @@ const styles = {
     pointerEvents: "auto",
   },
   scanGuideZone: {
-    position: "fixed",
+    position: "absolute",
     left: "50%",
-    top: "50%",
+    top: "26%",
     transform: "translate(-50%, -50%)",
-    zIndex: 1000000,
+    zIndex: 2,
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    gap: "10px",
+    gap: "8px",
     pointerEvents: "none",
   },
   scanGuideBox: {
-    width: "min(82vw, 360px)",
-    height: "90px",
+    width: "min(70vw, 300px)",
+    height: "72px",
     borderRadius: "14px",
-    border: "2px solid rgba(255,255,255,0.9)",
-    boxShadow: "0 0 0 9999px rgba(0,0,0,0.2)",
+    border: "2px solid rgba(255,255,255,0.72)",
     background: "transparent",
   },
   scanGuideText: {
-    maxWidth: "min(92vw, 520px)",
-    padding: "6px 10px",
+    maxWidth: "min(86vw, 420px)",
+    padding: "4px 8px",
     borderRadius: "10px",
-    background: "rgba(0,0,0,0.55)",
-    border: "1px solid rgba(255,255,255,0.2)",
-    fontSize: "0.82rem",
+    background: "rgba(0,0,0,0.38)",
+    border: "1px solid rgba(255,255,255,0.16)",
+    fontSize: "0.78rem",
     lineHeight: 1.35,
     textAlign: "center",
-    fontWeight: 600,
+    fontWeight: 500,
     color: "#f8fbff",
   },
   resultBox: {
-    position: "fixed",
+    position: "absolute",
     left: "12px",
     right: "12px",
-    bottom: "182px",
-    zIndex: 1000000,
+    bottom: "188px",
+    zIndex: 3,
     borderRadius: "12px",
-    padding: "12px",
-    background: "rgba(0,0,0,0.55)",
-    border: "1px solid rgba(255,255,255,0.2)",
+    padding: "10px",
+    background: "rgba(0,0,0,0.42)",
+    border: "1px solid rgba(255,255,255,0.16)",
+    pointerEvents: "none",
   },
   label: {
     fontSize: "0.78rem",
@@ -416,14 +438,15 @@ const styles = {
     opacity: 0.88,
   },
   actions: {
-    position: "fixed",
+    position: "absolute",
     left: "12px",
     right: "12px",
     bottom: "max(8px, env(safe-area-inset-bottom))",
-    zIndex: 1000000,
+    zIndex: 4,
     display: "grid",
     gridTemplateColumns: "1fr",
     gap: "10px",
+    pointerEvents: "auto",
   },
   primaryButton: {
     width: "100%",
