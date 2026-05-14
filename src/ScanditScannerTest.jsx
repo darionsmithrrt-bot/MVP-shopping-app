@@ -121,10 +121,12 @@ function ScanditScannerTest({ onClose }) {
         setStartScanningCalled(true);
         console.info("SCANDIT_STEP_START_SCANNING_CALLED");
         await sparkScanView.startScanning();
+        console.info("SCANDIT_STEP_SCANNING_ACTIVE");
+        setStatus("scanning");
+      } else {
+        console.warn("SCANDIT_START_SCANNING_NOT_AVAILABLE");
+        setStatus("prepared");
       }
-
-      console.info("SCANDIT_STEP_SCANNING_ACTIVE");
-      setStatus("scanning");
     } catch (err) {
       console.error("SCANDIT_SCAN_START_ERROR", err);
       setStatus("error");
@@ -200,17 +202,19 @@ function ScanditScannerTest({ onClose }) {
             const recognized = session?.newlyRecognizedBarcodes || [];
             if (!recognized.length) return;
 
-            console.info("SCANDIT_SCAN_RESULT", {
-              session,
-              newlyRecognizedBarcodes: recognized,
-            });
+            const firstBarcode = recognized[0];
+            const barcodeData = String(firstBarcode?.data || "").trim();
+            if (!barcodeData) return;
 
-            const scannedData = String(recognized[0]?.data || "").trim();
-            if (!scannedData) return;
+            console.info("SCANDIT_SCAN_RESULT", {
+              data: barcodeData,
+              symbology: firstBarcode?.symbology,
+              recognizedCount: recognized.length,
+            });
 
             hasScannedRef.current = true;
             if (isMounted) {
-              setScanValue(scannedData);
+              setScanValue(barcodeData);
               setStatus("scanned");
             }
           },
@@ -229,6 +233,11 @@ function ScanditScannerTest({ onClose }) {
           hasScannerRoot: Boolean(scannerRootRef.current),
         });
 
+        contextRef.current = context;
+        sparkScanRef.current = sparkScan;
+        sparkScanViewRef.current = sparkScanView;
+        listenerRef.current = listener;
+
         await sparkScanView.prepareScanning();
         console.info("SCANDIT_STEP_PREPARED");
 
@@ -236,16 +245,15 @@ function ScanditScannerTest({ onClose }) {
           setStartScanningCalled(true);
           console.info("SCANDIT_STEP_START_SCANNING_CALLED");
           await sparkScanView.startScanning();
-        }
-        console.info("SCANDIT_STEP_SCANNING_ACTIVE");
-
-        contextRef.current = context;
-        sparkScanRef.current = sparkScan;
-        sparkScanViewRef.current = sparkScanView;
-        listenerRef.current = listener;
-
-        if (isMounted) {
-          setStatus("scanning");
+          console.info("SCANDIT_STEP_SCANNING_ACTIVE");
+          if (isMounted) {
+            setStatus("scanning");
+          }
+        } else {
+          console.warn("SCANDIT_START_SCANNING_NOT_AVAILABLE");
+          if (isMounted) {
+            setStatus("prepared");
+          }
         }
         console.info("SCANDIT_SCAN_READY");
       } catch (err) {
@@ -277,13 +285,6 @@ function ScanditScannerTest({ onClose }) {
             {errorMessage}
           </div>
         ) : null}
-      </div>
-
-      <div style={styles.scanGuideZone} aria-hidden="true">
-        <div style={styles.scanGuideBox} />
-        <div style={styles.scanGuideText}>
-          Center barcode in box • Hold 6-12 inches away • Avoid glare
-        </div>
       </div>
 
       <div style={styles.resultBox}>
@@ -411,13 +412,14 @@ const styles = {
     position: "absolute",
     left: "12px",
     right: "12px",
-    bottom: "188px",
+    top: "max(86px, calc(env(safe-area-inset-top) + 72px))",
     zIndex: 3,
     borderRadius: "12px",
-    padding: "10px",
+    padding: "8px 10px",
     background: "rgba(0,0,0,0.42)",
     border: "1px solid rgba(255,255,255,0.16)",
     pointerEvents: "none",
+    maxWidth: "min(92vw, 420px)",
   },
   label: {
     fontSize: "0.78rem",
@@ -433,8 +435,8 @@ const styles = {
     wordBreak: "break-all",
   },
   status: {
-    marginTop: "8px",
-    fontSize: "0.9rem",
+    marginTop: "6px",
+    fontSize: "0.85rem",
     opacity: 0.88,
   },
   actions: {
