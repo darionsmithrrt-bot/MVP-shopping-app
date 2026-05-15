@@ -28,13 +28,14 @@ const RETAIL_SYMBOLOGY_CANDIDATES = [
   { name: "GS1DatabarLimited", value: Symbology.GS1DatabarLimited },
 ];
 
-function ScanditCapacitorScannerTest({ onClose }) {
+function ScanditCapacitorScannerTest({ onClose, onBarcodeScanned }) {
   const containerRef = useRef(null);
   const contextRef = useRef(null);
   const cameraRef = useRef(null);
   const barcodeCaptureRef = useRef(null);
   const viewRef = useRef(null);
   const contextListenerRef = useRef(null);
+  const hasHandledScanRef = useRef(false);
   const hasScannedRef = useRef(false);
 
   const [status, setStatus] = useState("idle");
@@ -80,6 +81,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
       barcodeCaptureRef.current = null;
       viewRef.current = null;
       contextListenerRef.current = null;
+      hasHandledScanRef.current = false;
       hasScannedRef.current = false;
       setStatus("stopped");
     }
@@ -94,6 +96,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
     setLastFrameUpdateAt("");
     setRecognizedBarcodeCount(0);
     setLastSessionSummary("");
+    hasHandledScanRef.current = false;
     hasScannedRef.current = false;
 
     const barcodeCapture = barcodeCaptureRef.current;
@@ -324,6 +327,8 @@ function ScanditCapacitorScannerTest({ onClose }) {
             });
           },
           didScan: async (_mode, session) => {
+            if (hasHandledScanRef.current) return;
+
             let sessionKeys = [];
             try {
               sessionKeys = Object.keys(session || {}).filter(
@@ -356,9 +361,17 @@ function ScanditCapacitorScannerTest({ onClose }) {
             const data = String(recognized.data || "").trim();
             if (!data) return;
 
+            hasHandledScanRef.current = true;
             hasScannedRef.current = true;
             // Pause scanning after first result
             _mode.isEnabled = false;
+            barcodeCapture.isEnabled = false;
+
+            try {
+              await camera.switchToDesiredState(FrameSourceState.Off);
+            } catch {
+              // best-effort
+            }
 
             const symbology = String(recognized.symbology || "");
             console.info("SCANDIT_BARCODE_CAPTURE_DID_SCAN_CONFIRMED", { data, symbology });
@@ -368,6 +381,16 @@ function ScanditCapacitorScannerTest({ onClose }) {
               setScanValue(data);
               setSymbologyValue(symbology);
               setStatus("scanned");
+            }
+
+            try {
+              if (typeof onBarcodeScanned === "function") {
+                await onBarcodeScanned({ barcode: data, symbology });
+              }
+            } finally {
+              if (typeof onClose === "function") {
+                await onClose();
+              }
             }
           },
         });
