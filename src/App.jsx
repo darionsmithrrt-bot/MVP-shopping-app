@@ -4165,71 +4165,6 @@ export default function App() {
       if (!data) {
         return null;
       }
-
-
-    const handleScannedBarcodeLookup = async (
-      scannedBarcode,
-      {
-        statusMessage = "Barcode detected. Checking product and best known location...",
-        unknownStatusMessage = "Barcode detected. Checking product and best known location...",
-        previewDelayMs = 0,
-        autoOpenLivePreview = true,
-        onKnownProduct = null,
-        onUnknownBarcode = null,
-      } = {}
-    ) => {
-      const trimmedBarcode = String(scannedBarcode || "").trim();
-      if (!trimmedBarcode) return { knownProduct: null, knownLocation: null };
-
-      setBarcode(trimmedBarcode);
-      setStatus(statusMessage);
-
-      const [knownProduct, knownLocation] = await Promise.all([
-        loadKnownProduct(trimmedBarcode),
-        loadBestKnownLocation(trimmedBarcode),
-      ]);
-
-      if (knownProduct) {
-        setProduct(knownProduct);
-        setCorrectionForm({
-          product_name: knownProduct.name || "",
-          brand: knownProduct.brand || "",
-          category: knownProduct.category || "",
-        });
-        setBestKnownLocation(knownLocation || null);
-        setLocationForm((prev) => ({
-          ...prev,
-          size_value: knownProduct.size_value || "",
-          size_unit: knownProduct.size_unit || "",
-          quantity: knownProduct.quantity || "",
-        }));
-        setAwaitingPhoto(false);
-
-        if (typeof onKnownProduct === "function") {
-          await onKnownProduct({ trimmedBarcode, knownProduct, knownLocation });
-        }
-
-        return { knownProduct, knownLocation };
-      }
-
-        setProduct(null);
-      setAwaitingPhoto(true);
-      setStatus(unknownStatusMessage);
-
-        if (autoOpenLivePreview && previewDelayMs > 0) {
-        transitionTimeoutRef.current = setTimeout(() => {
-          startLivePreview();
-        }, previewDelayMs);
-        } else if (autoOpenLivePreview) {
-        await startLivePreview();
-      }
-
-      if (typeof onUnknownBarcode === "function") {
-        await onUnknownBarcode({ trimmedBarcode });
-      }
-
-      return { knownProduct: null, knownLocation: null };
-    };
       const _scannedImage = getCleanCartImageForProduct({
         verifiedImageUrl: data?.verified_image_url || null,
         existingImageUrl: data?.image_url || "",
@@ -4257,6 +4192,70 @@ export default function App() {
       console.error("KNOWN PRODUCT LOAD ERROR:", err);
       return null;
     }
+  };
+
+  const handleScannedBarcodeLookup = async (
+    scannedBarcode,
+    {
+      statusMessage = "Barcode detected. Checking product and best known location...",
+      unknownStatusMessage = "Barcode detected. Checking product and best known location...",
+      previewDelayMs = 0,
+      autoOpenLivePreview = true,
+      onKnownProduct = null,
+      onUnknownBarcode = null,
+    } = {}
+  ) => {
+    const trimmedBarcode = String(scannedBarcode || "").trim();
+    if (!trimmedBarcode) return { knownProduct: null, knownLocation: null };
+
+    setBarcode(trimmedBarcode);
+    setStatus(statusMessage);
+
+    const [knownProduct, knownLocation] = await Promise.all([
+      loadKnownProduct(trimmedBarcode),
+      loadBestKnownLocation(trimmedBarcode),
+    ]);
+
+    if (knownProduct) {
+      setProduct(knownProduct);
+      setCorrectionForm({
+        product_name: knownProduct.name || "",
+        brand: knownProduct.brand || "",
+        category: knownProduct.category || "",
+      });
+      setBestKnownLocation(knownLocation || null);
+      setLocationForm((prev) => ({
+        ...prev,
+        size_value: knownProduct.size_value || "",
+        size_unit: knownProduct.size_unit || "",
+        quantity: knownProduct.quantity || "",
+      }));
+      setAwaitingPhoto(false);
+
+      if (typeof onKnownProduct === "function") {
+        await onKnownProduct({ trimmedBarcode, knownProduct, knownLocation });
+      }
+
+      return { knownProduct, knownLocation };
+    }
+
+    setProduct(null);
+    setAwaitingPhoto(true);
+    setStatus(unknownStatusMessage);
+
+    if (autoOpenLivePreview && previewDelayMs > 0) {
+      transitionTimeoutRef.current = setTimeout(() => {
+        startLivePreview();
+      }, previewDelayMs);
+    } else if (autoOpenLivePreview) {
+      await startLivePreview();
+    }
+
+    if (typeof onUnknownBarcode === "function") {
+      await onUnknownBarcode({ trimmedBarcode });
+    }
+
+    return { knownProduct: null, knownLocation: null };
   };
 
   const startScanner = async () => {
@@ -9502,10 +9501,11 @@ export default function App() {
   const handleNativeScanditBarcodeScanned = useCallback(
     async ({ barcode: scannedBarcode, symbology }) => {
       console.info("NATIVE_SCANDIT_BARCODE_RECEIVED", { barcode: scannedBarcode, symbology });
+      setSubmissionMethod("native_scandit");
 
       await handleScannedBarcodeLookup(scannedBarcode, {
         statusMessage: "Barcode detected. Checking product and best known location...",
-        unknownStatusMessage: "Barcode detected. Checking product and best known location...",
+        unknownStatusMessage: "Barcode detected. Product not found yet. Capture product photos to identify it.",
         autoOpenLivePreview: false,
         onKnownProduct: async ({ knownProduct, knownLocation }) => {
           setLocationConfirmationCount(knownLocation?.confirmation_count || 0);
@@ -9525,7 +9525,6 @@ export default function App() {
             setLocationStep("aisle");
           }
 
-          setSubmissionMethod("retrieved");
           setStatus(
             knownLocation
               ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
