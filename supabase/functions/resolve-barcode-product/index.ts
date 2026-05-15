@@ -1,303 +1,396 @@
-﻿import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-// =============================================================================
-// resolve-barcode-product
-//
-// Accepts { barcode: "0037000962601" }
-// Lookup priority:
-//   1. catalog_products (short-circuit if already stored)
-//   2. product_locations crowd-sourced product fields
-//   3. Open Food Facts (free, no API key required)
-//   4. Optional OpenAI normalization for noisy names
-//
-// Success response:
-//   {
-//     found: true,
-//     confidence: 0.85,
-//     source: "barcode_lookup",
-//     catalog_product: { barcode, product_name, brand, category,
-//                         size_value, size_unit, quantity, display_size,
-//                         image_url, verified_image_url, source },
-//     raw_sources: [ { source, product_name, brand, ... }, ... ]
-//   }
-// Failure response: { found: false, reason: "not_found_or_low_confidence" }
-//
-// catalog_product fields map exactly to confirmed catalog_products columns.
-// Fields NOT included: id (auto), canonical_product_key (DB-computed),
-// corrected_by_user (user action only), created_at/updated_at (auto).
-// =============================================================================
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const jsonResponse = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json", ...corsHeaders },
-  });
+type ResolverSource =
+  | "open_food_facts"
+  | "upcitemdb"
+  | "barcode_lookup"
+  | "go_upc"
+  | "product_locations"
+  | "catalog_products";
 
-// -- Validation ----------------------------------------------------------------
-
-function validateBarcode(raw: unknown): string | null {
-  const b = String(raw ?? "").trim().replace(/\s+/g, "");
-  return /^\d{8,14}$/.test(b) ? b : null;
-}
-
-// -- Size parser ---------------------------------------------------------------
-// Handles OFF quantity strings like "500 g", "16 fl oz", "2 lb", "1.5 L"
-
-function parseSizeFromQuantityString(quantity: string): {
-  size_value: string;
-  size_unit: string;
-  display_size: string;
-} {
-  if (!quantity) return { size_value: "", size_unit: "", display_size: "" };
-  const cleaned = quantity.trim();
-  const match = cleaned.match(/^([\d.,]+)\s*([a-zA-Z][a-zA-Z .]*)$/);
-  if (match) {
-    const value = match[1].replace(",", ".").trim();
-    const unit = match[2].trim().toLowerCase().replace(/\.$/, "");
-    return { size_value: value, size_unit: unit, display_size: `${value} ${unit}` };
-  }
-  return { size_value: "", size_unit: "", display_size: cleaned };
-}
-
-// -- Title case helper ---------------------------------------------------------
-
-function toTitleCase(s: string): string {
-  return s
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
-function normalizeDisplayName(raw: string): string {
-  if (!raw) return "";
-  const isAllCaps = raw === raw.toUpperCase() && /[A-Z]/.test(raw);
-  return isAllCaps ? toTitleCase(raw) : raw;
-}
-
-// -- Types ---------------------------------------------------------------------
-// CatalogProductRecord mirrors the confirmed catalog_products columns used for
-// the upsert in App.jsx. No extra fields; no fields that belong elsewhere.
-
-interface CatalogProductRecord {
+type CatalogProduct = {
   barcode: string;
   product_name: string;
   brand: string;
   category: string;
   size_value: string;
   size_unit: string;
-  quantity: string;     // raw size string from source, e.g. "500 g"
-  display_size: string; // formatted display string, e.g. "500 g"
-  image_url: string | null;
-  verified_image_url: string | null;
-  source: string;
-}
+  quantity: string;
+  display_size: string;
+  image_url: string;
+  verified_image_url: string;
+  source: "barcode_resolver";
+};
 
-interface RawSourceEntry {
-  source: string;
-  product_name?: string;
-  brand?: string;
-  category?: string;
-  size_raw?: string;
-  image_url?: string | null;
-  confidence?: number;
-}
-
-// -- Open Food Facts -----------------------------------------------------------
-
-interface OFFProduct {
-  product_name?: string;
-  product_name_en?: string;
-  brands?: string;
-  categories?: string;
-  categories_tags?: string[];
-  quantity?: string;
-  image_front_url?: string;
-  image_url?: string;
-}
-
-async function lookupOpenFoodFacts(barcode: string): Promise<{
-  catalogProduct: Omit<CatalogProductRecord, "barcode" | "source">;
+type LookupResult = {
+  found: true;
+  barcode: string;
   confidence: number;
-  rawSource: RawSourceEntry;
-} | null> {
-  try {
-    const url = `https://world.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`;
-    console.log("BARCODE_RESOLVER: Calling Open Food Facts", { barcode });
+  source: ResolverSource;
+  catalog_product: CatalogProduct;
+  raw_sources: unknown[];
+};
 
-    const resp = await fetch(url, {
-      headers: { "User-Agent": "mvp-barcode-resolver/1.0 (contact@mvp-app.io)" },
-      signal: AbortSignal.timeout(5000),
-    });
+const jsonResponse = (payload: unknown, status = 200) =>
+  new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
 
-    if (!resp.ok) {
-      console.warn("BARCODE_RESOLVER: OFF non-ok response", { status: resp.status });
-      return null;
-    }
+const cleanText = (value: unknown) =>
+  String(value || "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-    const json = await resp.json() as { status: number; product?: OFFProduct };
-
-    if (!json || json.status !== 1 || !json.product) {
-      console.log("BARCODE_RESOLVER: OFF product not found", { barcode });
-      return null;
-    }
-
-    const p = json.product;
-
-    const rawName = String(p.product_name_en || p.product_name || "").trim();
-    if (!rawName) return null;
-    const product_name = normalizeDisplayName(rawName);
-
-    const rawBrands = String(p.brands || "").trim();
-    const brand = normalizeDisplayName(rawBrands.split(",")[0].trim());
-
-    let category = "";
-    if (Array.isArray(p.categories_tags)) {
-      const enTags = (p.categories_tags as string[])
-        .filter((t) => t.startsWith("en:"))
-        .map((t) => t.replace("en:", "").replace(/-/g, " "))
-        .filter((t) => t.length > 2 && t.length < 30);
-      if (enTags.length > 0) category = enTags[0];
-    }
-    if (!category && p.categories) {
-      const firstCat = String(p.categories).split(",")[0].trim();
-      if (firstCat.length > 2 && firstCat.length < 30) category = firstCat;
-    }
-
-    // quantity = raw OFF quantity string (e.g. "500 g")
-    // Also parse into size_value/size_unit for the normalized columns.
-    const quantityStr = String(p.quantity || "").trim();
-    const sizeData = quantityStr
-      ? parseSizeFromQuantityString(quantityStr)
-      : { size_value: "", size_unit: "", display_size: "" };
-
-    const imageCandidate = p.image_front_url || p.image_url || null;
-    const verified_image_url =
-      typeof imageCandidate === "string" && imageCandidate.startsWith("https://")
-        ? imageCandidate
-        : null;
-
-    let confidence = 0.60;
-    if (product_name && brand) confidence = 0.80;
-    if (product_name && brand && sizeData.size_value) confidence = 0.87;
-    if (product_name && brand && sizeData.size_value && verified_image_url) confidence = 0.90;
-
-    console.log("BARCODE_RESOLVER: OFF result", { barcode, product_name, brand, confidence });
-
-    return {
-      catalogProduct: {
-        product_name,
-        brand,
-        category,
-        size_value: sizeData.size_value,
-        size_unit: sizeData.size_unit,
-        quantity: quantityStr,
-        display_size: sizeData.display_size,
-        image_url: null,
-        verified_image_url,
-      },
-      confidence,
-      rawSource: {
-        source: "open_food_facts",
-        product_name: rawName,
-        brand: rawBrands.split(",")[0].trim(),
-        category,
-        size_raw: quantityStr,
-        image_url: verified_image_url,
-        confidence,
-      },
-    };
-  } catch (err) {
-    console.warn(
-      "BARCODE_RESOLVER: OFF lookup failed",
-      err instanceof Error ? err.message : String(err),
-    );
-    return null;
+const firstText = (...values: unknown[]) => {
+  for (const value of values) {
+    const text = cleanText(value);
+    if (text) return text;
   }
-}
+  return "";
+};
 
-// -- Optional OpenAI normalization --------------------------------------------
-// Only called when product name is clearly noisy (all-caps, long, abbreviations).
-// Used to clean returned lookup data only — never to hallucinate product names.
+const toTitleCase = (value: string) =>
+  value
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 
-async function normalizeWithOpenAI(
-  rawProductName: string,
-  rawBrand: string,
-  rawCategory: string,
+const normalizeName = (value: unknown) => {
+  const text = cleanText(value);
+  if (!text) return "";
+  const hasLetters = /[A-Za-z]/.test(text);
+  return hasLetters && text === text.toUpperCase() ? toTitleCase(text) : text;
+};
+
+const isWeakProductName = (value: unknown) => {
+  const normalized = cleanText(value).toLowerCase();
+  return ["", "unknown product", "review needed", "product", "item", "n/a", "na"].includes(normalized);
+};
+
+const isConfidentName = (value: unknown) => {
+  const text = cleanText(value);
+  if (isWeakProductName(text) || text.length < 3) return false;
+  return /[A-Za-z]/.test(text);
+};
+
+const normalizeBarcode = (value: unknown) => {
+  const barcode = cleanText(value);
+  return /^\d{8,14}$/.test(barcode) ? barcode : "";
+};
+
+const normalizeUnit = (value: string) => {
+  const unit = value.trim().toLowerCase().replace(/\./g, "");
+  if (!unit) return "";
+  if (["fl oz", "floz", "fluid oz", "fluid ounce", "fluid ounces"].includes(unit)) return "fl oz";
+  if (["oz", "ounce", "ounces"].includes(unit)) return "oz";
+  if (["lb", "lbs", "pound", "pounds"].includes(unit)) return "lb";
+  if (["g", "gram", "grams"].includes(unit)) return "g";
+  if (["kg", "kilogram", "kilograms"].includes(unit)) return "kg";
+  if (["ml", "milliliter", "milliliters", "millilitre", "millilitres"].includes(unit)) return "ml";
+  if (["l", "liter", "liters", "litre", "litres"].includes(unit)) return "liter";
+  if (["ct", "count"].includes(unit)) return "count";
+  if (["pk", "pack"].includes(unit)) return "pack";
+  return unit;
+};
+
+const parseSize = (raw: unknown) => {
+  const text = cleanText(raw);
+  if (!text) {
+    return { size_value: "", size_unit: "", quantity: "", display_size: "" };
+  }
+
+  const match = text.match(/(\d+(?:[.,]\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|ounces?|lbs?|pounds?|kg|g|grams?|ml|liters?|litres?|l|ct|count|pk|pack)\b/i);
+  if (!match) {
+    return { size_value: "", size_unit: "", quantity: text, display_size: text };
+  }
+
+  const sizeValue = match[1].replace(",", ".");
+  const sizeUnit = normalizeUnit(match[2]);
+  const displayUnit = sizeUnit === "liter" ? "L" : sizeUnit;
+  const displaySize = [sizeValue, displayUnit].filter(Boolean).join(" ");
+  return {
+    size_value: sizeValue,
+    size_unit: sizeUnit,
+    quantity: text,
+    display_size: displaySize,
+  };
+};
+
+const safeImageUrl = (value: unknown) => {
+  const text = cleanText(value);
+  return /^https?:\/\//i.test(text) ? text : "";
+};
+
+const makeCatalogProduct = (
   barcode: string,
-): Promise<{ product_name: string; brand: string; category: string } | null> {
-  const apiKey = Deno.env.get("OPENAI_API_KEY");
+  fields: Partial<CatalogProduct> & { product_name: string },
+): CatalogProduct => ({
+  barcode,
+  product_name: normalizeName(fields.product_name),
+  brand: normalizeName(fields.brand || ""),
+  category: normalizeName(fields.category || ""),
+  size_value: cleanText(fields.size_value),
+  size_unit: cleanText(fields.size_unit),
+  quantity: cleanText(fields.quantity),
+  display_size: cleanText(fields.display_size),
+  image_url: safeImageUrl(fields.image_url),
+  verified_image_url: safeImageUrl(fields.verified_image_url),
+  source: "barcode_resolver",
+});
+
+const foundResponse = (
+  barcode: string,
+  source: ResolverSource,
+  confidence: number,
+  catalogProduct: CatalogProduct,
+  rawSources: unknown[],
+): LookupResult => ({
+  found: true,
+  barcode,
+  confidence,
+  source,
+  catalog_product: catalogProduct,
+  raw_sources: rawSources,
+});
+
+const isMissingOptionalColumnError = (err: unknown) => {
+  const text = JSON.stringify(err || {}).toLowerCase();
+  return (
+    text.includes("column") ||
+    text.includes("schema cache") ||
+    text.includes("does not exist") ||
+    text.includes("could not find") ||
+    text.includes("42703") ||
+    text.includes("pgrst")
+  );
+};
+
+const lookupCatalogProduct = async (supabase: ReturnType<typeof createClient>, barcode: string) => {
+  const { data, error } = await supabase
+    .from("catalog_products")
+    .select("barcode, product_name, brand, category, size_value, size_unit, quantity, image_url, verified_image_url, source")
+    .eq("barcode", barcode)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data || !isConfidentName(data.product_name)) return null;
+
+  const size = parseSize(data.quantity || [data.size_value, data.size_unit].filter(Boolean).join(" "));
+  return foundResponse(
+    barcode,
+    "catalog_products",
+    0.95,
+    makeCatalogProduct(barcode, {
+      product_name: data.product_name,
+      brand: data.brand || "",
+      category: data.category || "",
+      size_value: data.size_value || size.size_value,
+      size_unit: data.size_unit || size.size_unit,
+      quantity: data.quantity || size.quantity,
+      display_size: size.display_size,
+      image_url: data.image_url || "",
+      verified_image_url: data.verified_image_url || "",
+    }),
+    [{ source: "catalog_products", row: data }],
+  );
+};
+
+const lookupProductLocations = async (supabase: ReturnType<typeof createClient>, barcode: string) => {
+  const safeSelect = "product_name, brand, category, size_value, size_unit";
+  const displaySelect = `${safeSelect}, display_size`;
+
+  let rows: Record<string, unknown>[] | null = null;
+  let error: unknown = null;
+
+  const withDisplay = await supabase
+    .from("product_locations")
+    .select(displaySelect)
+    .eq("barcode", barcode)
+    .not("product_name", "is", null)
+    .limit(20);
+
+  if (withDisplay.error && isMissingOptionalColumnError(withDisplay.error)) {
+    const fallback = await supabase
+      .from("product_locations")
+      .select(safeSelect)
+      .eq("barcode", barcode)
+      .not("product_name", "is", null)
+      .limit(20);
+    rows = fallback.data as Record<string, unknown>[] | null;
+    error = fallback.error;
+  } else {
+    rows = withDisplay.data as Record<string, unknown>[] | null;
+    error = withDisplay.error;
+  }
+
+  if (error) throw error;
+
+  const row = (rows || []).find((candidate) => isConfidentName(candidate.product_name));
+  if (!row) return null;
+
+  const displaySize = cleanText(row.display_size) || [row.size_value, row.size_unit].map(cleanText).filter(Boolean).join(" ");
+  return foundResponse(
+    barcode,
+    "product_locations",
+    0.82,
+    makeCatalogProduct(barcode, {
+      product_name: String(row.product_name || ""),
+      brand: String(row.brand || ""),
+      category: String(row.category || ""),
+      size_value: String(row.size_value || ""),
+      size_unit: String(row.size_unit || ""),
+      quantity: displaySize,
+      display_size: displaySize,
+    }),
+    [{ source: "product_locations", row }],
+  );
+};
+
+const lookupOpenFoodFacts = async (barcode: string) => {
+  const response = await fetch(`https://world.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`, {
+    headers: { "User-Agent": "mvp-app-barcode-resolver/1.0" },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const product = json?.status === 1 ? json?.product : null;
+  const productName = firstText(product?.product_name_en, product?.product_name);
+  if (!isConfidentName(productName)) return null;
+
+  const brand = firstText(String(product?.brands || "").split(",")[0]);
+  const category =
+    Array.isArray(product?.categories_tags)
+      ? firstText(
+          ...product.categories_tags
+            .filter((tag: string) => String(tag).startsWith("en:"))
+            .map((tag: string) => String(tag).replace(/^en:/, "").replace(/-/g, " ")),
+          product?.categories,
+        )
+      : firstText(product?.categories);
+  const size = parseSize(product?.quantity);
+  const imageUrl = safeImageUrl(product?.image_front_url || product?.image_url);
+  const confidence = brand && size.size_value ? 0.88 : brand ? 0.82 : 0.72;
+
+  return foundResponse(
+    barcode,
+    "open_food_facts",
+    confidence,
+    makeCatalogProduct(barcode, {
+      product_name: productName,
+      brand,
+      category,
+      ...size,
+      verified_image_url: imageUrl,
+    }),
+    [{ source: "open_food_facts", product }],
+  );
+};
+
+const lookupUpcItemDb = async (barcode: string) => {
+  const apiKey = Deno.env.get("UPCITEMDB_API_KEY");
   if (!apiKey) return null;
 
-  const isNoisy =
-    rawProductName === rawProductName.toUpperCase() ||
-    rawProductName.length > 60 ||
-    /\b\d+CT\b|\bPK\b|\bOZ\b/i.test(rawProductName);
+  const response = await fetch(`https://api.upcitemdb.com/prod/v1/lookup?upc=${encodeURIComponent(barcode)}`, {
+    headers: { user_key: apiKey, key_type: "3scale" },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok) return null;
 
-  if (!isNoisy) return null;
+  const json = await response.json();
+  const item = Array.isArray(json?.items) ? json.items[0] : null;
+  const productName = firstText(item?.title);
+  if (!isConfidentName(productName)) return null;
 
-  try {
-    const prompt = `Clean and normalize this grocery product name for display in a consumer app.
-Input: product_name="${rawProductName}", brand="${rawBrand}", category="${rawCategory}", barcode="${barcode}"
-Return ONLY valid JSON:
-{
-  "product_name": "clean consumer-facing product name, title case, brand-first",
-  "brand": "brand name, title case",
-  "category": "simple category like dairy, produce, frozen, etc."
-}
-Rules:
-- product_name must start with the brand if brand is known
-- Remove size/count from product_name unless it is part of the product identity
-- Use title case, keep it short (max 6 words)
-- Do not invent data not present in the input`;
+  const size = parseSize(item?.size);
+  const imageUrl = safeImageUrl(Array.isArray(item?.images) ? item.images[0] : "");
+  const brand = firstText(item?.brand);
+  return foundResponse(
+    barcode,
+    "upcitemdb",
+    brand ? 0.84 : 0.74,
+    makeCatalogProduct(barcode, {
+      product_name: productName,
+      brand,
+      category: firstText(item?.category),
+      ...size,
+      verified_image_url: imageUrl,
+    }),
+    [{ source: "upcitemdb", item }],
+  );
+};
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0,
-        max_tokens: 150,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
+const lookupBarcodeLookup = async (barcode: string) => {
+  const apiKey = Deno.env.get("BARCODE_LOOKUP_API_KEY");
+  if (!apiKey) return null;
 
-    if (!response.ok) return null;
+  const url = `https://api.barcodelookup.com/v3/products?barcode=${encodeURIComponent(barcode)}&formatted=y&key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!response.ok) return null;
 
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) return null;
+  const json = await response.json();
+  const product = Array.isArray(json?.products) ? json.products[0] : null;
+  const productName = firstText(product?.title, product?.product_name);
+  if (!isConfidentName(productName)) return null;
 
-    const parsed = JSON.parse(content) as Record<string, unknown>;
-    if (!parsed?.product_name) return null;
+  const size = parseSize(firstText(product?.size, product?.description));
+  const imageUrl = safeImageUrl(Array.isArray(product?.images) ? product.images[0] : product?.image);
+  const brand = firstText(product?.brand, product?.manufacturer);
+  return foundResponse(
+    barcode,
+    "barcode_lookup",
+    brand ? 0.84 : 0.74,
+    makeCatalogProduct(barcode, {
+      product_name: productName,
+      brand,
+      category: firstText(product?.category),
+      ...size,
+      verified_image_url: imageUrl,
+    }),
+    [{ source: "barcode_lookup", product }],
+  );
+};
 
-    return {
-      product_name: String(parsed.product_name).trim(),
-      brand: String(parsed.brand || rawBrand).trim(),
-      category: String(parsed.category || rawCategory).trim(),
-    };
-  } catch (err) {
-    console.warn(
-      "BARCODE_RESOLVER: OpenAI normalization failed",
-      err instanceof Error ? err.message : String(err),
-    );
-    return null;
-  }
-}
+const lookupGoUpc = async (barcode: string) => {
+  const apiKey = Deno.env.get("GO_UPC_API_KEY");
+  if (!apiKey) return null;
 
-// -- Main handler --------------------------------------------------------------
+  const response = await fetch(`https://go-upc.com/api/v1/code/${encodeURIComponent(barcode)}?key=${encodeURIComponent(apiKey)}`, {
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const product = json?.product;
+  const productName = firstText(product?.name, product?.title);
+  if (!isConfidentName(productName)) return null;
+
+  const size = parseSize(firstText(product?.size, product?.description));
+  const brand = firstText(product?.brand);
+  return foundResponse(
+    barcode,
+    "go_upc",
+    brand ? 0.84 : 0.74,
+    makeCatalogProduct(barcode, {
+      product_name: productName,
+      brand,
+      category: firstText(product?.category),
+      ...size,
+      verified_image_url: safeImageUrl(product?.imageUrl || product?.image_url),
+    }),
+    [{ source: "go_upc", product }],
+  );
+};
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -305,194 +398,70 @@ serve(async (req) => {
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return jsonResponse({ error: "method_not_allowed" }, 405);
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-
-  let body: unknown;
+  let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400);
+    return jsonResponse({ error: "invalid_json" }, 400);
   }
 
-  const rawBarcode = (body as Record<string, unknown>)?.barcode;
-  const barcode = validateBarcode(rawBarcode);
-
+  const barcode = normalizeBarcode(body?.barcode);
   if (!barcode) {
-    return jsonResponse({ error: "Invalid barcode. Must be 8-14 digits." }, 400);
+    return jsonResponse({ error: "invalid_barcode", message: "Barcode must be 8 to 14 digits." }, 400);
   }
 
   console.log("BARCODE_RESOLVER_START", { barcode });
 
-  const rawSources: RawSourceEntry[] = [];
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabase = supabaseUrl && supabaseServiceRoleKey
+    ? createClient(supabaseUrl, supabaseServiceRoleKey)
+    : null;
 
-  // -- Step 1: catalog_products short-circuit ----------------------------------
-  if (supabaseUrl && supabaseServiceRoleKey) {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
-      const { data: catalogRow } = await supabase
-        .from("catalog_products")
-        .select(
-          "id, barcode, product_name, brand, category, size_value, size_unit, quantity, display_size, image_url, verified_image_url, source",
-        )
-        .eq("barcode", barcode)
-        .maybeSingle();
+  try {
+    if (supabase) {
+      const catalogResult = await lookupCatalogProduct(supabase, barcode);
+      if (catalogResult) {
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source, confidence: catalogResult.confidence });
+        return jsonResponse(catalogResult);
+      }
 
-      if (catalogRow?.product_name) {
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: "catalog" });
-        const cp: CatalogProductRecord = {
+      const locationResult = await lookupProductLocations(supabase, barcode);
+      if (locationResult) {
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source, confidence: locationResult.confidence });
+        return jsonResponse(locationResult);
+      }
+    }
+
+    const externalLookups = [
+      lookupOpenFoodFacts,
+      lookupUpcItemDb,
+      lookupBarcodeLookup,
+      lookupGoUpc,
+    ];
+
+    for (const lookup of externalLookups) {
+      try {
+        const result = await lookup(barcode);
+        if (result && result.confidence >= 0.72 && isConfidentName(result.catalog_product.product_name)) {
+          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: result.source, confidence: result.confidence });
+          return jsonResponse(result);
+        }
+      } catch (err) {
+        console.warn("BARCODE_RESOLVER_LOOKUP_ERROR", {
           barcode,
-          product_name: catalogRow.product_name,
-          brand: catalogRow.brand || "",
-          category: catalogRow.category || "",
-          size_value: catalogRow.size_value || "",
-          size_unit: catalogRow.size_unit || "",
-          quantity: catalogRow.quantity || "",
-          display_size: catalogRow.display_size || "",
-          image_url: catalogRow.image_url || null,
-          verified_image_url: catalogRow.verified_image_url || null,
-          source: catalogRow.source || "catalog",
-        };
-        return jsonResponse({
-          found: true,
-          confidence: 0.95,
-          source: "catalog",
-          catalog_product: cp,
-          raw_sources: [{ source: "catalog", product_name: cp.product_name }],
+          message: err instanceof Error ? err.message : String(err),
         });
       }
-    } catch (dbErr) {
-      console.warn("BARCODE_RESOLVER: catalog_products check failed", dbErr);
     }
-  }
 
-  // -- Step 2: product_locations crowd-sourced product fields ------------------
-  let crowdSourcedData: { product_name: string; brand: string; category: string } | null = null;
-  if (supabaseUrl && supabaseServiceRoleKey) {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
-      const { data: locationRows } = await supabase
-        .from("product_locations")
-        .select("product_name, brand, category, confidence_score")
-        .eq("barcode", barcode)
-        .not("product_name", "is", null)
-        .order("confidence_score", { ascending: false })
-        .limit(1);
-
-      if (locationRows && locationRows.length > 0) {
-        const best = locationRows[0] as {
-          product_name: string;
-          brand?: string;
-          category?: string;
-          confidence_score?: number;
-        };
-        if (best?.product_name) {
-          crowdSourcedData = {
-            product_name: best.product_name,
-            brand: best.brand || "",
-            category: best.category || "",
-          };
-          rawSources.push({
-            source: "product_locations",
-            product_name: best.product_name,
-            brand: best.brand || "",
-            category: best.category || "",
-            confidence: Number(best.confidence_score || 0),
-          });
-          console.log("BARCODE_RESOLVER: Found crowd-sourced data", { barcode });
-        }
-      }
-    } catch (dbErr) {
-      console.warn("BARCODE_RESOLVER: product_locations check failed", dbErr);
-    }
-  }
-
-  // -- Step 3: Open Food Facts -------------------------------------------------
-  const offResult = await lookupOpenFoodFacts(barcode);
-  if (offResult) {
-    rawSources.push(offResult.rawSource);
-  }
-
-  if (!offResult && !crowdSourcedData) {
-    console.log("BARCODE_RESOLVER_NOT_FOUND", { barcode, reason: "not_found_in_any_source" });
+    console.log("BARCODE_RESOLVER_NOT_FOUND", { barcode });
+    return jsonResponse({ found: false, reason: "not_found_or_low_confidence" });
+  } catch (err) {
+    console.error("BARCODE_RESOLVER_ERROR", err);
     return jsonResponse({ found: false, reason: "not_found_or_low_confidence" });
   }
-
-  // -- Merge: prefer OFF, fill gaps from crowd-sourced -------------------------
-  let finalProductName = offResult?.catalogProduct.product_name || crowdSourcedData?.product_name || "";
-  let finalBrand = offResult?.catalogProduct.brand || crowdSourcedData?.brand || "";
-  let finalCategory = offResult?.catalogProduct.category || crowdSourcedData?.category || "";
-  const finalSizeValue = offResult?.catalogProduct.size_value || "";
-  const finalSizeUnit = offResult?.catalogProduct.size_unit || "";
-  const finalQuantity = offResult?.catalogProduct.quantity || "";
-  const finalDisplaySize = offResult?.catalogProduct.display_size || "";
-  const finalImageUrl = offResult?.catalogProduct.image_url || null;
-  const finalVerifiedImageUrl = offResult?.catalogProduct.verified_image_url || null;
-  let finalConfidence = offResult?.confidence ?? 0.65;
-
-  // Small boost when crowd-sourced product name aligns with OFF result.
-  if (crowdSourcedData && offResult && crowdSourcedData.product_name === finalProductName) {
-    finalConfidence = Math.min(1.0, finalConfidence + 0.05);
-  }
-
-  if (finalConfidence < 0.65 || !finalProductName) {
-    console.log("BARCODE_RESOLVER_NOT_FOUND", {
-      barcode,
-      reason: "low_confidence",
-      confidence: finalConfidence,
-    });
-    return jsonResponse({ found: false, reason: "not_found_or_low_confidence" });
-  }
-
-  // -- Step 4: Optional OpenAI normalization -----------------------------------
-  const aiNormalized = await normalizeWithOpenAI(
-    finalProductName,
-    finalBrand,
-    finalCategory,
-    barcode,
-  );
-  if (aiNormalized) {
-    finalProductName = aiNormalized.product_name || finalProductName;
-    finalBrand = aiNormalized.brand || finalBrand;
-    finalCategory = aiNormalized.category || finalCategory;
-    finalConfidence = Math.min(1.0, finalConfidence + 0.03);
-    rawSources.push({
-      source: "openai_normalization",
-      product_name: aiNormalized.product_name,
-      brand: aiNormalized.brand,
-      category: aiNormalized.category,
-    });
-  }
-
-  console.log("BARCODE_RESOLVER_FOUND", {
-    barcode,
-    product_name: finalProductName,
-    brand: finalBrand,
-    confidence: finalConfidence,
-  });
-
-  const catalogProduct: CatalogProductRecord = {
-    barcode,
-    product_name: finalProductName,
-    brand: finalBrand,
-    category: finalCategory,
-    size_value: finalSizeValue,
-    size_unit: finalSizeUnit,
-    quantity: finalQuantity,
-    display_size: finalDisplaySize,
-    image_url: finalImageUrl,
-    verified_image_url: finalVerifiedImageUrl,
-    source: "barcode_resolver",
-  };
-
-  return jsonResponse({
-    found: true,
-    confidence: finalConfidence,
-    source: "barcode_lookup",
-    catalog_product: catalogProduct,
-    raw_sources: rawSources,
-  });
 });

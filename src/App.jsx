@@ -994,6 +994,22 @@ const isValidProductName = (name) => {
   return true;
 };
 
+const isWeakCatalogProduct = (productLike) => {
+  const rawName = String(
+    productLike?.product_name || productLike?.name || ""
+  ).trim().toLowerCase();
+
+  return [
+    "",
+    "unknown product",
+    "review needed",
+    "product",
+    "item",
+    "n/a",
+    "na",
+  ].includes(rawName);
+};
+
 export default function App() {
   // ============================================================================
   // REFS - DOM & Internal State Management
@@ -4266,7 +4282,7 @@ export default function App() {
       loadBestKnownLocation(trimmedBarcode),
     ]);
 
-    if (knownProduct) {
+    if (knownProduct && !isWeakCatalogProduct(knownProduct)) {
       setProduct(knownProduct);
       setCorrectionForm({
         product_name: knownProduct.name || "",
@@ -4310,10 +4326,10 @@ export default function App() {
       // Upsert into catalog_products so future loadKnownProduct calls hit it.
       // Only confirmed catalog_products columns are included.
       // Excluded: id (auto), canonical_product_key (DB-computed), corrected_by_user (user action),
-      //           resolver_confidence (app-level only — not a catalog_products column).
+      //           resolver_confidence (app-level only), display_size (app-level unless schema-confirmed).
       console.info("BARCODE_RESOLVER_SCHEMA_FIELD_SKIPPED", {
-        skipped: ["resolver_confidence", "canonical_product_key"],
-        reason: "resolver_confidence is not a catalog_products column; canonical_product_key is DB-computed",
+        skipped: ["resolver_confidence", "canonical_product_key", "display_size"],
+        reason: "resolver_confidence is not a catalog_products column; canonical_product_key is DB-computed; display_size is kept app-only unless schema-confirmed",
       });
       let catalogId = null;
       try {
@@ -4328,7 +4344,6 @@ export default function App() {
               size_value: resolvedProduct.size_value || null,
               size_unit: resolvedProduct.size_unit || null,
               quantity: resolvedProduct.quantity || null,
-              display_size: resolvedProduct.display_size || null,
               image_url: resolvedProduct.image_url || null,
               verified_image_url: resolvedProduct.verified_image_url || null,
               source: "barcode_resolver",
