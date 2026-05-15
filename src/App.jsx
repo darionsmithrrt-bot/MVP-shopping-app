@@ -4203,30 +4203,39 @@ export default function App() {
         console.warn("BARCODE_RESOLVER_INVOKE_ERROR", error);
         return null;
       }
-      if (!data?.found || !data?.product_name) return null;
+      // Response shape: { found, confidence, source, catalog_product: {...}, raw_sources: [...] }
+      const cp = data?.catalog_product;
+      if (!data?.found || !cp?.product_name) return null;
 
       const scannedImage = getCleanCartImageForProduct({
-        verifiedImageUrl: data.verified_image_url || null,
-        existingImageUrl: null,
-        category: data.category || "",
+        verifiedImageUrl: cp.verified_image_url || null,
+        existingImageUrl: cp.image_url || null,
+        category: cp.category || "",
+      });
+
+      // Fields intentionally excluded from this product object (not catalog_products columns):
+      // resolver_confidence — app-level only, logged but not stored
+      console.info("BARCODE_RESOLVER_SCHEMA_FIELD_SKIPPED", {
+        skipped: ["resolver_confidence", "canonical_product_key"],
+        reason: "not safe to write: resolver_confidence is app-only; canonical_product_key is DB-computed",
       });
 
       return {
         catalog_id: null,
-        name: data.product_name,
+        name: cp.product_name,
         image: scannedImage,
-        image_url: null,
-        verified_image_url: data.verified_image_url || null,
+        image_url: cp.image_url || null,
+        verified_image_url: cp.verified_image_url || null,
         cart_image_url: scannedImage,
         raw_photo_url: null,
         barcode,
-        brand: data.brand || "",
-        category: data.category || "",
-        size_value: data.size_value || "",
-        size_unit: data.size_unit || "",
-        display_size: data.display_size || "",
-        quantity: "",
-        source: data.source || "barcode_lookup",
+        brand: cp.brand || "",
+        category: cp.category || "",
+        size_value: cp.size_value || "",
+        size_unit: cp.size_unit || "",
+        quantity: cp.quantity || "",
+        display_size: cp.display_size || "",
+        source: cp.source || data.source || "barcode_lookup",
         resolver_confidence: data.confidence || 0,
       };
     } catch (err) {
@@ -4299,6 +4308,13 @@ export default function App() {
       });
 
       // Upsert into catalog_products so future loadKnownProduct calls hit it.
+      // Only confirmed catalog_products columns are included.
+      // Excluded: id (auto), canonical_product_key (DB-computed), corrected_by_user (user action),
+      //           resolver_confidence (app-level only — not a catalog_products column).
+      console.info("BARCODE_RESOLVER_SCHEMA_FIELD_SKIPPED", {
+        skipped: ["resolver_confidence", "canonical_product_key"],
+        reason: "resolver_confidence is not a catalog_products column; canonical_product_key is DB-computed",
+      });
       let catalogId = null;
       try {
         const { data: upsertData, error: upsertError } = await supabase
@@ -4311,10 +4327,13 @@ export default function App() {
               category: resolvedProduct.category || null,
               size_value: resolvedProduct.size_value || null,
               size_unit: resolvedProduct.size_unit || null,
+              quantity: resolvedProduct.quantity || null,
+              display_size: resolvedProduct.display_size || null,
+              image_url: resolvedProduct.image_url || null,
               verified_image_url: resolvedProduct.verified_image_url || null,
               source: "barcode_resolver",
             },
-            { onConflict: "barcode", ignoreDuplicates: true },
+            { onConflict: "barcode", ignoreDuplicates: false },
           )
           .select("id")
           .maybeSingle();
