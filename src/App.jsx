@@ -375,8 +375,6 @@ const getCleanCartImageForProduct = ({
   existingImageUrl,
   verifiedImageUrl,
   category,
-  productName,
-  brand,
 } = {}) => {
   // Prefer verified catalog image when available and safe
   if (verifiedImageUrl && !isRawUploadUrl(verifiedImageUrl)) {
@@ -828,7 +826,7 @@ const extractFallbackSizeFromAiText = (aiPayload, aiResponse) => {
   }
 
   // Pattern: primary unit followed by parenthesised/slash secondary, e.g. "1.0 L (33.8 fl oz)"
-  const dualSizePattern = /(\d+(?:\.\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|l|liters?|litres?|ml|qt|quarts?|gal|gallons?|lb|lbs|g|kg)[\s\(\[\/]*((\d+\s+)?\d+(?:\.\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|l|liters?|litres?|ml|qt|quarts?|gal|gallons?|lb|lbs|g|kg)/i;
+  const dualSizePattern = /(\d+(?:\.\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|l|liters?|litres?|ml|qt|quarts?|gal|gallons?|lb|lbs|g|kg)[[\s()/]*((\d+\s+)?\d+(?:\.\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|l|liters?|litres?|ml|qt|quarts?|gal|gallons?|lb|lbs|g|kg)/i;
   const dualMatch = dualSizePattern.exec(allText);
   if (dualMatch && !secondarySizeValue) {
     const pVal = formatPrimaryValue(dualMatch[1], normalizeSizeUnit(dualMatch[2]));
@@ -979,7 +977,7 @@ const isValidProductName = (name) => {
   ];
   if (rejectedPatterns.some((re) => re.test(raw))) return false;
 
-  const words = raw.match(/[A-Za-z][A-Za-z'\-]*/g) || [];
+  const words = raw.match(/[A-Za-z][A-Za-z'-]*/g) || [];
   if (!words.length) return false;
 
   // Require at least one likely real word (>=3 chars with a vowel).
@@ -1048,8 +1046,8 @@ export default function App() {
   const [product, setProduct] = useState(null);
   const [aiDebug, setAiDebug] = useState(null);
   const [aiDetectedRawText, setAiDetectedRawText] = useState("");
-  const [isSavingCorrection, setIsSavingCorrection] = useState(false);
-  const [correctionSaved, setCorrectionSaved] = useState(false);
+  const [_isSavingCorrection, setIsSavingCorrection] = useState(false);
+  const [_correctionSaved, setCorrectionSaved] = useState(false);
 
   // ============================================================================
   // STATE - Location
@@ -1057,7 +1055,7 @@ export default function App() {
   const [bestKnownLocation, setBestKnownLocation] = useState(null);
   const [isLoadingBestLocation, setIsLoadingBestLocation] = useState(false);
   const [isConfirmingBestLocation, setIsConfirmingBestLocation] = useState(false);
-  const [isSavingLocation, setIsSavingLocation] = useState(false);
+  const [_isSavingLocation, setIsSavingLocation] = useState(false);
   const [locationSaved, setLocationSaved] = useState(false);
   const [locationConfirmationCount, setLocationConfirmationCount] = useState(0);
   const [locationConfidenceScore, setLocationConfidenceScore] = useState(0);
@@ -1156,7 +1154,7 @@ export default function App() {
   const [hasCompletedInitialBootstrap, setHasCompletedInitialBootstrap] = useState(false);
   const [hasHydratedLocalShoppingList, setHasHydratedLocalShoppingList] = useState(false);
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
-  const [profileForm, setProfileForm] = useState({
+  const [profileForm, _setProfileForm] = useState({
     display_name: "",
     email: "",
   });
@@ -1861,15 +1859,15 @@ export default function App() {
   const buildStoreComparisonResults = (cartItems, priceIndex) => {
     const storeGroups = {};
     const totalItems = Array.isArray(cartItems) ? cartItems.length : 0;
-    let matchedItemCount = 0;
+    let _matchedItemCount = 0;
 
     (cartItems || []).forEach((cartItem) => {
-      const itemKey = buildComparableProductKey(cartItem);
+      const _itemKey = buildComparableProductKey(cartItem);
       const priceBucket = getComparablePriceBucket(priceIndex, cartItem);
 
       if (!priceBucket) return;
 
-      matchedItemCount += 1;
+      _matchedItemCount += 1;
 
       Object.values(priceBucket.rowsByStore || {}).forEach((row) => {
         const storeId = String(row?.store_id || "").trim();
@@ -1898,7 +1896,7 @@ export default function App() {
 
         // Stable bucket key — never use Math.random()
         const bucketKey =
-          itemKey ||
+          _itemKey ||
           String(
             cartItem?.cart_item_id ||
             cartItem?.id ||
@@ -1937,7 +1935,7 @@ export default function App() {
     return {
       byKey: priceIndex,
       stores: sortedStores,
-      matchedItemCount,
+      matchedItemCount: _matchedItemCount,
       totalItems,
     };
   };
@@ -2719,7 +2717,7 @@ export default function App() {
       } else {
         localStorage.removeItem("shoppingListItems");
       }
-    } catch (_) {
+    } catch {
       localStorage.removeItem("shoppingListItems");
     } finally {
       setHasHydratedLocalShoppingList(true);
@@ -3149,7 +3147,7 @@ export default function App() {
         localStorage.removeItem("selectedStore");
         setSelectedStore(null);
       }
-    } catch (_) {
+    } catch {
       localStorage.removeItem("selectedStore");
       setSelectedStore(null);
       setIsAuthLoading(false);
@@ -3222,7 +3220,6 @@ export default function App() {
 
   const calculateCartTotal = (cart) => {
     return (cart || []).reduce((sum, item) => {
-      const itemKey = buildComparableProductKey(item);
       const routeBarcode = String(item?.barcode || "").trim();
       const selectedStoreId = String(selectedStore?.id || "").trim();
 
@@ -3294,7 +3291,7 @@ export default function App() {
   ).length;
 
   // smartCartItems: used for general cart display (all items, store-agnostic)
-  const smartCartItems = shoppingListItems
+  const _smartCartItems = shoppingListItems
     .map((item, originalIndex) => {
       const lastSeenLocation = item?.last_seen_location || null;
       const aisleText = String(lastSeenLocation?.aisle || "").trim();
@@ -3523,12 +3520,12 @@ export default function App() {
     }
   };
 
-  const normalizeMatchValue = (value) => String(value || "").trim().toLowerCase();
+  const _normalizeMatchValue = (value) => String(value || "").trim().toLowerCase();
 
   const doesCartItemMatchProduct = (item, productLike) => {
     const targetKey = buildComparableProductKey(productLike);
-    const itemKey = buildComparableProductKey(item);
-    if (targetKey && itemKey && targetKey === itemKey) {
+    const _itemKey = buildComparableProductKey(item);
+    if (targetKey && _itemKey && targetKey === _itemKey) {
       return true;
     }
 
@@ -3972,13 +3969,13 @@ export default function App() {
       );
 
       let stream = null;
-      let successfulAttempt = null;
+      let _successfulAttempt = null;
 
       for (let i = 0; i < attempts.length; i += 1) {
         const attempt = attempts[i];
         try {
           stream = await navigator.mediaDevices.getUserMedia(attempt.constraints);
-          successfulAttempt = attempt;
+          _successfulAttempt = attempt;
           break;
         } catch (attemptErr) {
           console.warn(
@@ -5006,7 +5003,7 @@ export default function App() {
         ];
 
         for (const line of lines) {
-          const cleaned = line.replace(/[^\w\s&'\-]/g, " ").replace(/\s+/g, " ").trim();
+          const cleaned = line.replace(/[^\w\s&'-]/g, " ").replace(/\s+/g, " ").trim();
           if (!cleaned || cleaned.length < 3 || cleaned.length > 80) continue;
           if (blockedLine.test(cleaned)) continue;
           if (PHRASE_MARKETING_BLOCKLIST.some((re) => re.test(cleaned))) continue;
@@ -5525,7 +5522,7 @@ export default function App() {
       processingRef.current = false;
       // Revoke object URLs to free memory
       capturedPhotos.forEach((p) => {
-        try { URL.revokeObjectURL(p.previewUrl); } catch {}
+        try { URL.revokeObjectURL(p.previewUrl); } catch { /* ignore object URL revocation errors */ }
       });
     }
   };
@@ -6497,7 +6494,7 @@ export default function App() {
       const rawAiIdentityScore = Number(aiIdentityConfidence ?? 0);
       const normalizedAiIdentityScore = rawAiIdentityScore > 1 ? (rawAiIdentityScore / 100) : rawAiIdentityScore;
       const shouldBlockForLowAiIdentity =
-        !Boolean(finalizedProductForCart?.product_identity_confirmed) &&
+        !finalizedProductForCart?.product_identity_confirmed &&
         normalizedAiIdentityScore < 0.7;
       if (shouldBlockForLowAiIdentity) {
         const reviewProduct = {
@@ -11708,7 +11705,7 @@ export default function App() {
                       const lastSeen = item.last_seen_location || null;
                       const lastSeenLocationText = [lastSeen?.aisle, lastSeen?.section, lastSeen?.shelf].filter(Boolean).join(" • ");
                       const displayImageUrl = resolveProductImage(item);
-                      const itemKey = buildComparableProductKey(item);
+                      const _itemKey = buildComparableProductKey(item);
                       const priceInsight = getComparablePriceBucket(cartPriceInsightsByKey, item);
                       const cheapestKnownRow = priceInsight?.cheapestRow || null;
                       const otherKnownPrices = Object.values(priceInsight?.rowsByStore || {})
