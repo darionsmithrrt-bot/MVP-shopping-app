@@ -13,18 +13,15 @@ import {
   Symbology,
 } from "scandit-capacitor-datacapture-barcode";
 
-// All retail/product symbologies we attempt to enable
-const RETAIL_SYMBOLOGIES = [
-  "EAN13UPCA",
-  "UPCE",
-  "EAN8",
-  "Code128",
-  "Code39",
-  "QR",
-  "DataMatrix",
-  "InterleavedTwoOfFive",
-  "GS1DataBar",
-  "GS1DataBarExpanded",
+// Prioritize common grocery/retail symbologies to reduce false positives.
+const RETAIL_SYMBOLOGY_CANDIDATES = [
+  { name: "EAN13UPCA", value: Symbology.EAN13UPCA },
+  { name: "UPCE", value: Symbology.UPCE },
+  { name: "EAN8", value: Symbology.EAN8 },
+  { name: "Code128", value: Symbology.Code128 },
+  { name: "GS1Databar", value: Symbology.GS1Databar },
+  { name: "GS1DatabarExpanded", value: Symbology.GS1DatabarExpanded },
+  { name: "GS1DatabarLimited", value: Symbology.GS1DatabarLimited },
 ];
 
 function ScanditCapacitorScannerTest({ onClose }) {
@@ -33,6 +30,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
   const cameraRef = useRef(null);
   const barcodeCaptureRef = useRef(null);
   const viewRef = useRef(null);
+  const contextListenerRef = useRef(null);
   const hasScannedRef = useRef(false);
 
   const [status, setStatus] = useState("idle");
@@ -56,6 +54,16 @@ function ScanditCapacitorScannerTest({ onClose }) {
       }
       const context = contextRef.current;
       if (context) {
+        const contextListener = contextListenerRef.current;
+        if (contextListener) {
+          try {
+            if (typeof context.removeListener === "function") {
+              context.removeListener(contextListener);
+            }
+          } catch {
+            // best-effort
+          }
+        }
         try { await context.dispose(); } catch { /* best-effort */ }
       }
     } finally {
@@ -63,6 +71,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
       cameraRef.current = null;
       barcodeCaptureRef.current = null;
       viewRef.current = null;
+      contextListenerRef.current = null;
       hasScannedRef.current = false;
       setStatus("stopped");
     }
@@ -131,34 +140,67 @@ function ScanditCapacitorScannerTest({ onClose }) {
         contextRef.current = context;
         console.info("SCANDIT_BARCODE_CAPTURE_CONTEXT_READY");
 
+        const contextListener = {
+          didChangeStatus: (_ctx, contextStatus) => {
+            const code = String(contextStatus?.code || "");
+            const isValid = Boolean(contextStatus?.isValid);
+            const message = String(contextStatus?.message || "");
+
+            console.info("SCANDIT_CONTEXT_STATUS", { code, isValid, message });
+
+            if (!isValid && isMounted) {
+              setErrorMessage(`Scandit status ${code}: ${message}`);
+            }
+          },
+        };
+        contextListenerRef.current = contextListener;
+        if (typeof context.addListener === "function") {
+          context.addListener(contextListener);
+        }
+
         // 3. Configure camera
         const camera = Camera.default;
         if (!camera) {
           throw new Error("No default camera found on this device.");
         }
         cameraRef.current = camera;
+
+        const cameraSettings = BarcodeCapture.createRecommendedCameraSettings();
+        await camera.applySettings(cameraSettings);
+        console.info("SCANDIT_RECOMMENDED_CAMERA_SETTINGS_APPLIED");
+
         await context.setFrameSource(camera);
         console.info("SCANDIT_BARCODE_CAPTURE_CAMERA_ATTACHED");
 
         const settings = new BarcodeCaptureSettings();
 
-        // Enable each symbology individually so unsupported ones are skipped gracefully
-        const enabled = [];
-        const skipped = [];
-        for (const name of RETAIL_SYMBOLOGIES) {
-          try {
-            const sym = Symbology[name];
-            if (sym !== undefined && sym !== null) {
-              settings.enableSymbologies([sym]);
-              enabled.push(name);
-            } else {
-              skipped.push(name + "(undefined)");
-            }
-          } catch (symErr) {
-            skipped.push(name + "(" + String(symErr?.message || "err") + ")");
+        const enabledSymbologyEntries = RETAIL_SYMBOLOGY_CANDIDATES.filter(
+          (entry) => entry.value !== undefined && entry.value !== null
+        );
+        const enabledSymbologies = enabledSymbologyEntries.map((entry) => entry.value);
+        const enabledSymbologyNames = enabledSymbologyEntries.map((entry) => entry.name);
+        settings.enableSymbologies(enabledSymbologies);
+        console.info("SCANDIT_ENABLED_SYMBOLOGIES", { enabledSymbologyNames });
+        console.info("SCANDIT_BARCODE_CAPTURE_SETTINGS_APPLIED", {
+          enabledSymbologyNames,
+        });
+
+        try {
+          const coreModule = await import("scandit-capacitor-datacapture-core");
+          const maybeScanIntention = coreModule?.ScanIntention;
+          if (maybeScanIntention?.Manual !== undefined) {
+            settings.scanIntention = maybeScanIntention.Manual;
+            console.info("SCANDIT_SCAN_INTENTION_MANUAL_APPLIED");
+          } else {
+            console.info("SCANDIT_SCAN_INTENTION_MANUAL_SKIPPED", {
+              reason: "ScanIntention unavailable",
+            });
           }
+        } catch {
+          console.info("SCANDIT_SCAN_INTENTION_MANUAL_SKIPPED", {
+            reason: "ScanIntention import failed",
+          });
         }
-        console.info("SCANDIT_BARCODE_CAPTURE_SETTINGS_APPLIED", { enabled, skipped });
 
         const barcodeCapture = new BarcodeCapture(settings);
         barcodeCaptureRef.current = barcodeCapture;
@@ -350,14 +392,15 @@ const styles = {
     position: "absolute",
     left: "12px",
     right: "12px",
-    top: "max(86px, calc(env(safe-area-inset-top) + 72px))",
+    bottom: "max(128px, calc(env(safe-area-inset-bottom) + 122px))",
+    top: "auto",
     zIndex: 10,
     borderRadius: "12px",
-    padding: "8px 10px",
+    padding: "7px 9px",
     background: "rgba(0,0,0,0.55)",
     border: "1px solid rgba(255,255,255,0.18)",
     pointerEvents: "none",
-    maxWidth: "min(92vw, 420px)",
+    maxWidth: "min(92vw, 360px)",
   },
   label: {
     fontSize: "0.78rem",
