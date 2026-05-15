@@ -4190,6 +4190,51 @@ export default function App() {
     }
   };
 
+  // Calls the resolve-barcode-product Edge Function.
+  // Returns a product object in the same shape as loadKnownProduct, or null.
+  const resolveBarcodeProductByBarcode = async (barcode) => {
+    if (!barcode) return null;
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "resolve-barcode-product",
+        { body: { barcode } },
+      );
+      if (error) {
+        console.warn("BARCODE_RESOLVER_INVOKE_ERROR", error);
+        return null;
+      }
+      if (!data?.found || !data?.product_name) return null;
+
+      const scannedImage = getCleanCartImageForProduct({
+        verifiedImageUrl: data.verified_image_url || null,
+        existingImageUrl: null,
+        category: data.category || "",
+      });
+
+      return {
+        catalog_id: null,
+        name: data.product_name,
+        image: scannedImage,
+        image_url: null,
+        verified_image_url: data.verified_image_url || null,
+        cart_image_url: scannedImage,
+        raw_photo_url: null,
+        barcode,
+        brand: data.brand || "",
+        category: data.category || "",
+        size_value: data.size_value || "",
+        size_unit: data.size_unit || "",
+        display_size: data.display_size || "",
+        quantity: "",
+        source: data.source || "barcode_lookup",
+        resolver_confidence: data.confidence || 0,
+      };
+    } catch (err) {
+      console.warn("BARCODE_RESOLVER_ERROR", err);
+      return null;
+    }
+  };
+
   const handleScannedBarcodeLookup = async (
     scannedBarcode,
     {
@@ -4235,6 +4280,95 @@ export default function App() {
       return { knownProduct, knownLocation };
     }
 
+    // ── Barcode-first resolver: try before asking for photos ──────────────────
+    console.info("BARCODE_RESOLVER_START", { barcode: trimmedBarcode });
+    setStatus("Barcode detected. Searching product database...");
+    let resolvedProduct = null;
+    try {
+      resolvedProduct = await resolveBarcodeProductByBarcode(trimmedBarcode);
+    } catch (resolverErr) {
+      console.warn("BARCODE_RESOLVER_ERROR", resolverErr);
+    }
+
+    if (resolvedProduct) {
+      console.info("BARCODE_RESOLVER_FOUND", {
+        barcode: trimmedBarcode,
+        product_name: resolvedProduct.name,
+        source: resolvedProduct.source,
+        confidence: resolvedProduct.resolver_confidence,
+      });
+
+      // Upsert into catalog_products so future loadKnownProduct calls hit it.
+      let catalogId = null;
+      try {
+        const { data: upsertData, error: upsertError } = await supabase
+          .from("catalog_products")
+          .upsert(
+            {
+              barcode: trimmedBarcode,
+              product_name: resolvedProduct.name,
+              brand: resolvedProduct.brand || null,
+              category: resolvedProduct.category || null,
+              size_value: resolvedProduct.size_value || null,
+              size_unit: resolvedProduct.size_unit || null,
+              verified_image_url: resolvedProduct.verified_image_url || null,
+              source: "barcode_resolver",
+            },
+            { onConflict: "barcode", ignoreDuplicates: true },
+          )
+          .select("id")
+          .maybeSingle();
+
+        if (upsertError) {
+          console.warn("BARCODE_RESOLVER_UPSERT_ERROR", upsertError);
+        } else if (upsertData?.id) {
+          catalogId = upsertData.id;
+          console.info("BARCODE_RESOLVER_UPSERT_SUCCESS", {
+            id: catalogId,
+            barcode: trimmedBarcode,
+          });
+        }
+      } catch (upsertErr) {
+        console.warn("BARCODE_RESOLVER_UPSERT_ERROR", upsertErr);
+      }
+
+      const finalResolvedProduct = { ...resolvedProduct, catalog_id: catalogId };
+
+      setProduct(finalResolvedProduct);
+      setCorrectionForm({
+        product_name: finalResolvedProduct.name || "",
+        brand: finalResolvedProduct.brand || "",
+        category: finalResolvedProduct.category || "",
+      });
+      setLocationForm((prev) => ({
+        ...prev,
+        size_value: finalResolvedProduct.size_value || "",
+        size_unit: finalResolvedProduct.size_unit || "",
+        quantity: finalResolvedProduct.quantity || "",
+      }));
+      setBestKnownLocation(knownLocation || null);
+      setAwaitingPhoto(false);
+      setSubmissionMethod("barcode_resolver");
+      openLocationPanel();
+      setLocationPanelMode("quick");
+      setLocationStep("aisle");
+      setStatus(
+        "Product identified by barcode. Add location and price to contribute store intelligence.",
+      );
+
+      if (typeof onKnownProduct === "function") {
+        await onKnownProduct({
+          trimmedBarcode,
+          knownProduct: finalResolvedProduct,
+          knownLocation,
+        });
+      }
+
+      return { knownProduct: finalResolvedProduct, knownLocation };
+    }
+
+    // ── Photo fallback: resolver found nothing ────────────────────────────────
+    console.info("BARCODE_RESOLVER_NOT_FOUND", { barcode: trimmedBarcode });
     setProduct(null);
     setAwaitingPhoto(true);
     setStatus(unknownStatusMessage);
