@@ -16,9 +16,13 @@ import {
 // Prioritize common grocery/retail symbologies to reduce false positives.
 const RETAIL_SYMBOLOGY_CANDIDATES = [
   { name: "EAN13UPCA", value: Symbology.EAN13UPCA },
-  { name: "UPCE", value: Symbology.UPCE },
   { name: "EAN8", value: Symbology.EAN8 },
+  { name: "UPCE", value: Symbology.UPCE },
+  { name: "QR", value: Symbology.QR },
+  { name: "DataMatrix", value: Symbology.DataMatrix },
+  { name: "Code39", value: Symbology.Code39 },
   { name: "Code128", value: Symbology.Code128 },
+  { name: "InterleavedTwoOfFive", value: Symbology.InterleavedTwoOfFive },
   { name: "GS1Databar", value: Symbology.GS1Databar },
   { name: "GS1DatabarExpanded", value: Symbology.GS1DatabarExpanded },
   { name: "GS1DatabarLimited", value: Symbology.GS1DatabarLimited },
@@ -38,6 +42,10 @@ function ScanditCapacitorScannerTest({ onClose }) {
   const [symbologyValue, setSymbologyValue] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [didScanFired, setDidScanFired] = useState(false);
+  const [frameUpdateCount, setFrameUpdateCount] = useState(0);
+  const [lastFrameUpdateAt, setLastFrameUpdateAt] = useState("");
+  const [recognizedBarcodeCount, setRecognizedBarcodeCount] = useState(0);
+  const [lastSessionSummary, setLastSessionSummary] = useState("");
 
   const licenseKey = String(import.meta.env.VITE_SCANDIT_LICENSE_KEY || "").trim();
 
@@ -82,6 +90,10 @@ function ScanditCapacitorScannerTest({ onClose }) {
     setScanValue("");
     setSymbologyValue("");
     setDidScanFired(false);
+    setFrameUpdateCount(0);
+    setLastFrameUpdateAt("");
+    setRecognizedBarcodeCount(0);
+    setLastSessionSummary("");
     hasScannedRef.current = false;
 
     const barcodeCapture = barcodeCaptureRef.current;
@@ -109,6 +121,40 @@ function ScanditCapacitorScannerTest({ onClose }) {
       onClose();
     }
   }, [onClose, teardown]);
+
+  const handleCopyDiagnosticSummary = useCallback(async () => {
+    const diagnosticSummary = {
+      status,
+      frameUpdateCount,
+      lastFrameUpdateAt,
+      didScanFired,
+      scanValue,
+      symbologyValue,
+      recognizedBarcodeCount,
+      errorMessage,
+      lastSessionSummary,
+    };
+
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(JSON.stringify(diagnosticSummary, null, 2));
+      }
+    } catch {
+      // Clipboard may be unavailable; console output below is the fallback.
+    }
+
+    console.info("SCANDIT_DIAGNOSTIC_SUMMARY", diagnosticSummary);
+  }, [
+    didScanFired,
+    errorMessage,
+    frameUpdateCount,
+    lastFrameUpdateAt,
+    lastSessionSummary,
+    recognizedBarcodeCount,
+    scanValue,
+    status,
+    symbologyValue,
+  ]);
 
   useEffect(() => {
     let isMounted = true;
@@ -180,6 +226,33 @@ function ScanditCapacitorScannerTest({ onClose }) {
         const enabledSymbologies = enabledSymbologyEntries.map((entry) => entry.value);
         const enabledSymbologyNames = enabledSymbologyEntries.map((entry) => entry.name);
         settings.enableSymbologies(enabledSymbologies);
+
+        try {
+          if (
+            typeof settings.settingsForSymbology === "function" &&
+            Symbology.Code39 !== undefined &&
+            Symbology.Code39 !== null
+          ) {
+            const code39Settings = settings.settingsForSymbology(Symbology.Code39);
+            if (code39Settings) {
+              code39Settings.activeSymbolCounts = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+              console.info("SCANDIT_CODE39_SYMBOL_COUNTS_APPLIED");
+            } else {
+              console.info("SCANDIT_CODE39_SYMBOL_COUNTS_SKIPPED", {
+                reason: "Code39 settings unavailable",
+              });
+            }
+          } else {
+            console.info("SCANDIT_CODE39_SYMBOL_COUNTS_SKIPPED", {
+              reason: "settingsForSymbology or Code39 unavailable",
+            });
+          }
+        } catch {
+          console.info("SCANDIT_CODE39_SYMBOL_COUNTS_SKIPPED", {
+            reason: "Code39 symbol count apply failed",
+          });
+        }
+
         console.info("SCANDIT_ENABLED_SYMBOLOGIES", { enabledSymbologyNames });
         console.info("SCANDIT_BARCODE_CAPTURE_SETTINGS_APPLIED", {
           enabledSymbologyNames,
@@ -208,6 +281,48 @@ function ScanditCapacitorScannerTest({ onClose }) {
         console.info("SCANDIT_BARCODE_CAPTURE_MODE_SET");
 
         barcodeCapture.addListener({
+          didUpdateSession: (_mode, session) => {
+            const nowIso = new Date().toISOString();
+            let sessionKeys = [];
+
+            try {
+              sessionKeys = Object.keys(session || {}).filter(
+                (k) => !k.toLowerCase().includes("image") && !k.toLowerCase().includes("frame")
+              );
+            } catch {
+              // ignore
+            }
+
+            const recognizedFromArray = Array.isArray(session?.newlyRecognizedBarcodes)
+              ? session.newlyRecognizedBarcodes
+              : [];
+            const recognizedSingle = session?.newlyRecognizedBarcode || null;
+            const hasBarcode = Boolean(recognizedSingle) || recognizedFromArray.length > 0;
+            const recognizedCount = recognizedFromArray.length > 0
+              ? recognizedFromArray.length
+              : recognizedSingle
+                ? 1
+                : 0;
+
+            if (isMounted) {
+              setFrameUpdateCount((count) => count + 1);
+              setLastFrameUpdateAt(nowIso);
+              setRecognizedBarcodeCount(recognizedCount);
+              setLastSessionSummary(
+                JSON.stringify({
+                  sessionKeys,
+                  hasBarcode,
+                  recognizedCount,
+                })
+              );
+            }
+
+            console.info("SCANDIT_BARCODE_CAPTURE_DID_UPDATE_SESSION", {
+              sessionKeys,
+              hasBarcode,
+              recognizedCount,
+            });
+          },
           didScan: async (_mode, session) => {
             let sessionKeys = [];
             try {
@@ -246,6 +361,7 @@ function ScanditCapacitorScannerTest({ onClose }) {
             _mode.isEnabled = false;
 
             const symbology = String(recognized.symbology || "");
+            console.info("SCANDIT_BARCODE_CAPTURE_DID_SCAN_CONFIRMED", { data, symbology });
             console.info("SCANDIT_BARCODE_CAPTURE_RESULT", { data, symbology });
 
             if (isMounted) {
@@ -262,10 +378,38 @@ function ScanditCapacitorScannerTest({ onClose }) {
         console.info("SCANDIT_BARCODE_CAPTURE_VIEW_READY");
 
         const overlay = new BarcodeCaptureOverlay(barcodeCapture);
+        try {
+          const coreModule = await import("scandit-capacitor-datacapture-core");
+          const maybeRectangularViewfinder = coreModule?.RectangularViewfinder;
+          const maybeRectangularViewfinderStyle = coreModule?.RectangularViewfinderStyle;
+          const maybeRectangularViewfinderLineStyle = coreModule?.RectangularViewfinderLineStyle;
+
+          if (
+            typeof maybeRectangularViewfinder === "function" &&
+            maybeRectangularViewfinderStyle?.Square !== undefined &&
+            maybeRectangularViewfinderLineStyle?.Light !== undefined
+          ) {
+            overlay.viewfinder = new maybeRectangularViewfinder(
+              maybeRectangularViewfinderStyle.Square,
+              maybeRectangularViewfinderLineStyle.Light
+            );
+            console.info("SCANDIT_VIEWFINDER_APPLIED");
+          } else {
+            console.info("SCANDIT_VIEWFINDER_SKIPPED", {
+              reason: "RectangularViewfinder exports unavailable",
+            });
+          }
+        } catch {
+          console.info("SCANDIT_VIEWFINDER_SKIPPED", {
+            reason: "Viewfinder setup failed",
+          });
+        }
         await view.addOverlay(overlay);
         console.info("SCANDIT_BARCODE_CAPTURE_OVERLAY_ADDED");
 
         await camera.switchToDesiredState(FrameSourceState.On);
+        barcodeCapture.isEnabled = true;
+        console.info("SCANDIT_BARCODE_CAPTURE_EXPLICITLY_ENABLED");
 
         if (isMounted) {
           setStatus("scanning");
@@ -312,6 +456,9 @@ function ScanditCapacitorScannerTest({ onClose }) {
           <div style={styles.symbology}>Symbology: {symbologyValue}</div>
         ) : null}
         <div style={styles.statusText}>Status: {status}</div>
+        <div style={styles.statusText}>Frame updates: {frameUpdateCount}</div>
+        <div style={styles.statusText}>Last frame update: {lastFrameUpdateAt || "none"}</div>
+        <div style={styles.statusText}>Recognized count: {recognizedBarcodeCount}</div>
         <div style={styles.statusText}>didScan fired: {didScanFired ? "YES" : "no"}</div>
         <div style={styles.statusText}>Last error/message: {errorMessage || "none"}</div>
       </div>
@@ -322,6 +469,9 @@ function ScanditCapacitorScannerTest({ onClose }) {
         </button>
         <button type="button" style={styles.secondaryButton} onClick={handleClose}>
           Close Scanner
+        </button>
+        <button type="button" style={styles.secondaryButton} onClick={handleCopyDiagnosticSummary}>
+          Copy Diagnostic Summary
         </button>
       </div>
     </section>
