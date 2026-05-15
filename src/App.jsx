@@ -20,7 +20,6 @@ import {
 import { tryInsertWithPayloads } from "./utils/dbUtils";
 import { blobToFile, extractAiProductData } from "./utils/productUtils";
 import { useRewards } from "./hooks/useRewards";
-import ScanditScannerTest from "./ScanditScannerTest";
 import ScanditCapacitorScannerTest from "./ScanditCapacitorScannerTest";
 import mvpLogo from "./assets/mvp-logo.png";
 
@@ -1090,7 +1089,6 @@ export default function App() {
   });
   const [aiIdentityConfidence, setAiIdentityConfidence] = useState(0);
   const [showAiSummaryCard, setShowAiSummaryCard] = useState(false);
-  const [showScanditScannerTest, setShowScanditScannerTest] = useState(false);
   const [showScanditCapacitorScannerTest, setShowScanditCapacitorScannerTest] = useState(false);
   const [imageDebugResult, setImageDebugResult] = useState(null);
   const [isEggQuantityOther, setIsEggQuantityOther] = useState(false);
@@ -10364,16 +10362,6 @@ export default function App() {
     );
   }
 
-  if (showScanditScannerTest) {
-    return (
-      <ScanditScannerTest
-        onClose={() => {
-          setShowScanditScannerTest(false);
-        }}
-      />
-    );
-  }
-
   if (showScanditCapacitorScannerTest) {
     return (
       <ScanditCapacitorScannerTest
@@ -12419,29 +12407,7 @@ export default function App() {
               Upload from Gallery
             </button>
           </div>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await stopScanner();
-              } catch {
-                // Keep temporary test access resilient if scanner is already stopped.
-              }
-              setShowScanditScannerTest(true);
-            }}
-            style={{
-              ...styles.secondaryButton,
-              width: "100%",
-              minHeight: 52,
-              marginBottom: 10,
-              background: "#f8fafc",
-              color: "#0f172a",
-              border: "1px dashed #94a3b8",
-              fontWeight: 800,
-            }}
-          >
-            Test Scandit Scanner
-          </button>
+
           <button
             type="button"
             onClick={async () => {
