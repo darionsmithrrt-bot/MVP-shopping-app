@@ -7,7 +7,6 @@ import {
   FrameSourceState,
 } from "scandit-capacitor-datacapture-core";
 import {
-  ScanditBarcodePlugin,
   BarcodeCapture,
   BarcodeCaptureSettings,
   BarcodeCaptureOverlay,
