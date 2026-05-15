@@ -11,7 +11,6 @@ import {
   SHELF_OPTIONS,
 } from "./constants";
 import { formatTimestamp } from "./utils/formatUtils";
-import { isIgnorablePlayInterruption } from "./utils/errorUtils";
 import {
   applyLocationFilters,
   calculateConfidenceScore,
@@ -9498,43 +9497,40 @@ export default function App() {
     });
   };
 
-  const handleNativeScanditBarcodeScanned = useCallback(
-    async ({ barcode: scannedBarcode, symbology }) => {
-      console.info("NATIVE_SCANDIT_BARCODE_RECEIVED", { barcode: scannedBarcode, symbology });
-      setSubmissionMethod("native_scandit");
+  const handleNativeScanditBarcodeScanned = async ({ barcode: scannedBarcode, symbology }) => {
+    console.info("NATIVE_SCANDIT_BARCODE_RECEIVED", { barcode: scannedBarcode, symbology });
+    setSubmissionMethod("native_scandit");
 
-      await handleScannedBarcodeLookup(scannedBarcode, {
-        statusMessage: "Barcode detected. Checking product and best known location...",
-        unknownStatusMessage: "Barcode detected. Product not found yet. Capture product photos to identify it.",
-        autoOpenLivePreview: false,
-        onKnownProduct: async ({ knownProduct, knownLocation }) => {
-          setLocationConfirmationCount(knownLocation?.confirmation_count || 0);
-          setLocationConfidenceScore(Number(knownLocation?.confidence_score || 0));
-          setLocationSaved(true);
-          handleAddToContributionItems(knownProduct, {
-            ...knownLocation,
-            store_id: knownLocation?.store_id || selectedStore?.id || null,
-            store_name: knownLocation?.store_name || selectedStore?.name || "",
-          });
-          resolveUnresolvedDesiredListItemFromContribution(knownProduct, knownLocation);
+    await handleScannedBarcodeLookup(scannedBarcode, {
+      statusMessage: "Barcode detected. Checking product and best known location...",
+      unknownStatusMessage: "Barcode detected. Product not found yet. Capture product photos to identify it.",
+      autoOpenLivePreview: false,
+      onKnownProduct: async ({ knownProduct, knownLocation }) => {
+        setLocationConfirmationCount(knownLocation?.confirmation_count || 0);
+        setLocationConfidenceScore(Number(knownLocation?.confidence_score || 0));
+        setLocationSaved(true);
+        handleAddToContributionItems(knownProduct, {
+          ...knownLocation,
+          store_id: knownLocation?.store_id || selectedStore?.id || null,
+          store_name: knownLocation?.store_name || selectedStore?.name || "",
+        });
+        resolveUnresolvedDesiredListItemFromContribution(knownProduct, knownLocation);
 
-          if (!knownLocation) {
-            setLocationSaved(false);
-            openLocationPanel();
-            setLocationPanelMode("quick");
-            setLocationStep("aisle");
-          }
+        if (!knownLocation) {
+          setLocationSaved(false);
+          openLocationPanel();
+          setLocationPanelMode("quick");
+          setLocationStep("aisle");
+        }
 
-          setStatus(
-            knownLocation
-              ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
-              : "Known product found. Add location to contribute store intelligence."
-          );
-        },
-      });
-    },
-    [handleScannedBarcodeLookup]
-  );
+        setStatus(
+          knownLocation
+            ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
+            : "Known product found. Add location to contribute store intelligence."
+        );
+      },
+    });
+  };
 
   const handleOpenLocationFromStatus = () => {
     if (!product || locationSaved) return;
