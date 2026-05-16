@@ -1,0 +1,2 @@
+[functions.resolve-barcode-product]
+verify_jwt = false
