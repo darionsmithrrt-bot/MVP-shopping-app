@@ -7,13 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type ResolverSource =
-  | "open_food_facts"
-  | "upcitemdb"
-  | "barcode_lookup"
-  | "go_upc"
-  | "product_locations"
-  | "catalog_products";
+type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts";
 
 type CatalogProduct = {
   barcode: string;
@@ -27,15 +21,6 @@ type CatalogProduct = {
   image_url: string;
   verified_image_url: string;
   source: "barcode_resolver";
-};
-
-type LookupResult = {
-  found: true;
-  barcode: string;
-  confidence: number;
-  source: ResolverSource;
-  catalog_product: CatalogProduct;
-  raw_sources: unknown[];
 };
 
 const jsonResponse = (payload: unknown, status = 200) =>
@@ -68,8 +53,9 @@ const toTitleCase = (value: string) =>
 const normalizeName = (value: unknown) => {
   const text = cleanText(value);
   if (!text) return "";
-  const hasLetters = /[A-Za-z]/.test(text);
-  return hasLetters && text === text.toUpperCase() ? toTitleCase(text) : text;
+  return /[A-Za-z]/.test(text) && text === text.toUpperCase()
+    ? toTitleCase(text)
+    : text;
 };
 
 const isWeakProductName = (value: unknown) => {
@@ -79,8 +65,7 @@ const isWeakProductName = (value: unknown) => {
 
 const isConfidentName = (value: unknown) => {
   const text = cleanText(value);
-  if (isWeakProductName(text) || text.length < 3) return false;
-  return /[A-Za-z]/.test(text);
+  return !isWeakProductName(text) && text.length >= 3 && /[A-Za-z]/.test(text);
 };
 
 const normalizeBarcode = (value: unknown) => {
@@ -88,8 +73,8 @@ const normalizeBarcode = (value: unknown) => {
   return /^\d{8,14}$/.test(barcode) ? barcode : "";
 };
 
-const normalizeUnit = (value: string) => {
-  const unit = value.trim().toLowerCase().replace(/\./g, "");
+const normalizeUnit = (value: unknown) => {
+  const unit = cleanText(value).toLowerCase().replace(/\./g, "");
   if (!unit) return "";
   if (["fl oz", "floz", "fluid oz", "fluid ounce", "fluid ounces"].includes(unit)) return "fl oz";
   if (["oz", "ounce", "ounces"].includes(unit)) return "oz";
@@ -105,14 +90,10 @@ const normalizeUnit = (value: string) => {
 
 const parseSize = (raw: unknown) => {
   const text = cleanText(raw);
-  if (!text) {
-    return { size_value: "", size_unit: "", quantity: "", display_size: "" };
-  }
+  if (!text) return { size_value: "", size_unit: "", quantity: "", display_size: "" };
 
   const match = text.match(/(\d+(?:[.,]\d+)?)\s*(fl\s*oz|fluid\s*oz|oz|ounces?|lbs?|pounds?|kg|g|grams?|ml|liters?|litres?|l|ct|count|pk|pack)\b/i);
-  if (!match) {
-    return { size_value: "", size_unit: "", quantity: text, display_size: text };
-  }
+  if (!match) return { size_value: "", size_unit: "", quantity: text, display_size: text };
 
   const sizeValue = match[1].replace(",", ".");
   const sizeUnit = normalizeUnit(match[2]);
@@ -150,11 +131,11 @@ const makeCatalogProduct = (
 
 const foundResponse = (
   barcode: string,
-  source: ResolverSource,
   confidence: number,
+  source: ResolverSource,
   catalogProduct: CatalogProduct,
   rawSources: unknown[],
-): LookupResult => ({
+) => ({
   found: true,
   barcode,
   confidence,
@@ -162,6 +143,9 @@ const foundResponse = (
   catalog_product: catalogProduct,
   raw_sources: rawSources,
 });
+
+const notFoundResponse = (reason = "not_found_or_low_confidence") =>
+  jsonResponse({ found: false, reason });
 
 const isMissingOptionalColumnError = (err: unknown) => {
   const text = JSON.stringify(err || {}).toLowerCase();
@@ -175,7 +159,10 @@ const isMissingOptionalColumnError = (err: unknown) => {
   );
 };
 
-const lookupCatalogProduct = async (supabase: ReturnType<typeof createClient>, barcode: string) => {
+const lookupCatalogProducts = async (
+  supabase: ReturnType<typeof createClient>,
+  barcode: string,
+) => {
   const { data, error } = await supabase
     .from("catalog_products")
     .select("barcode, product_name, brand, category, size_value, size_unit, quantity, image_url, verified_image_url, source")
@@ -185,19 +172,19 @@ const lookupCatalogProduct = async (supabase: ReturnType<typeof createClient>, b
   if (error) throw error;
   if (!data || !isConfidentName(data.product_name)) return null;
 
-  const size = parseSize(data.quantity || [data.size_value, data.size_unit].filter(Boolean).join(" "));
+  const fallbackSize = parseSize(data.quantity || [data.size_value, data.size_unit].filter(Boolean).join(" "));
   return foundResponse(
     barcode,
-    "catalog_products",
     0.95,
+    "catalog_products",
     makeCatalogProduct(barcode, {
       product_name: data.product_name,
       brand: data.brand || "",
       category: data.category || "",
-      size_value: data.size_value || size.size_value,
-      size_unit: data.size_unit || size.size_unit,
-      quantity: data.quantity || size.quantity,
-      display_size: size.display_size,
+      size_value: data.size_value || fallbackSize.size_value,
+      size_unit: data.size_unit || fallbackSize.size_unit,
+      quantity: data.quantity || fallbackSize.quantity,
+      display_size: fallbackSize.display_size,
       image_url: data.image_url || "",
       verified_image_url: data.verified_image_url || "",
     }),
@@ -205,7 +192,10 @@ const lookupCatalogProduct = async (supabase: ReturnType<typeof createClient>, b
   );
 };
 
-const lookupProductLocations = async (supabase: ReturnType<typeof createClient>, barcode: string) => {
+const lookupProductLocations = async (
+  supabase: ReturnType<typeof createClient>,
+  barcode: string,
+) => {
   const safeSelect = "product_name, brand, category, size_value, size_unit";
   const displaySelect = `${safeSelect}, display_size`;
 
@@ -238,11 +228,14 @@ const lookupProductLocations = async (supabase: ReturnType<typeof createClient>,
   const row = (rows || []).find((candidate) => isConfidentName(candidate.product_name));
   if (!row) return null;
 
-  const displaySize = cleanText(row.display_size) || [row.size_value, row.size_unit].map(cleanText).filter(Boolean).join(" ");
+  const displaySize =
+    cleanText(row.display_size) ||
+    [row.size_value, row.size_unit].map(cleanText).filter(Boolean).join(" ");
+
   return foundResponse(
     barcode,
-    "product_locations",
     0.82,
+    "product_locations",
     makeCatalogProduct(barcode, {
       product_name: String(row.product_name || ""),
       brand: String(row.brand || ""),
@@ -257,10 +250,14 @@ const lookupProductLocations = async (supabase: ReturnType<typeof createClient>,
 };
 
 const lookupOpenFoodFacts = async (barcode: string) => {
-  const response = await fetch(`https://world.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`, {
-    headers: { "User-Agent": "mvp-app-barcode-resolver/1.0" },
-    signal: AbortSignal.timeout(6000),
-  });
+  const response = await fetch(
+    `https://world.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`,
+    {
+      headers: { "User-Agent": "mvp-app-barcode-resolver/1.0" },
+      signal: AbortSignal.timeout(6000),
+    },
+  );
+
   if (!response.ok) return null;
 
   const json = await response.json();
@@ -269,23 +266,22 @@ const lookupOpenFoodFacts = async (barcode: string) => {
   if (!isConfidentName(productName)) return null;
 
   const brand = firstText(String(product?.brands || "").split(",")[0]);
-  const category =
-    Array.isArray(product?.categories_tags)
-      ? firstText(
-          ...product.categories_tags
-            .filter((tag: string) => String(tag).startsWith("en:"))
-            .map((tag: string) => String(tag).replace(/^en:/, "").replace(/-/g, " ")),
-          product?.categories,
-        )
-      : firstText(product?.categories);
+  const category = Array.isArray(product?.categories_tags)
+    ? firstText(
+        ...product.categories_tags
+          .filter((tag: string) => String(tag).startsWith("en:"))
+          .map((tag: string) => String(tag).replace(/^en:/, "").replace(/-/g, " ")),
+        product?.categories,
+      )
+    : firstText(product?.categories);
   const size = parseSize(product?.quantity);
   const imageUrl = safeImageUrl(product?.image_front_url || product?.image_url);
   const confidence = brand && size.size_value ? 0.88 : brand ? 0.82 : 0.72;
 
   return foundResponse(
     barcode,
-    "open_food_facts",
     confidence,
+    "open_food_facts",
     makeCatalogProduct(barcode, {
       product_name: productName,
       brand,
@@ -297,120 +293,25 @@ const lookupOpenFoodFacts = async (barcode: string) => {
   );
 };
 
-const lookupUpcItemDb = async (barcode: string) => {
-  const apiKey = Deno.env.get("UPCITEMDB_API_KEY");
-  if (!apiKey) return null;
-
-  const response = await fetch(`https://api.upcitemdb.com/prod/v1/lookup?upc=${encodeURIComponent(barcode)}`, {
-    headers: { user_key: apiKey, key_type: "3scale" },
-    signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) return null;
-
-  const json = await response.json();
-  const item = Array.isArray(json?.items) ? json.items[0] : null;
-  const productName = firstText(item?.title);
-  if (!isConfidentName(productName)) return null;
-
-  const size = parseSize(item?.size);
-  const imageUrl = safeImageUrl(Array.isArray(item?.images) ? item.images[0] : "");
-  const brand = firstText(item?.brand);
-  return foundResponse(
-    barcode,
-    "upcitemdb",
-    brand ? 0.84 : 0.74,
-    makeCatalogProduct(barcode, {
-      product_name: productName,
-      brand,
-      category: firstText(item?.category),
-      ...size,
-      verified_image_url: imageUrl,
-    }),
-    [{ source: "upcitemdb", item }],
-  );
-};
-
-const lookupBarcodeLookup = async (barcode: string) => {
-  const apiKey = Deno.env.get("BARCODE_LOOKUP_API_KEY");
-  if (!apiKey) return null;
-
-  const url = `https://api.barcodelookup.com/v3/products?barcode=${encodeURIComponent(barcode)}&formatted=y&key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
-  if (!response.ok) return null;
-
-  const json = await response.json();
-  const product = Array.isArray(json?.products) ? json.products[0] : null;
-  const productName = firstText(product?.title, product?.product_name);
-  if (!isConfidentName(productName)) return null;
-
-  const size = parseSize(firstText(product?.size, product?.description));
-  const imageUrl = safeImageUrl(Array.isArray(product?.images) ? product.images[0] : product?.image);
-  const brand = firstText(product?.brand, product?.manufacturer);
-  return foundResponse(
-    barcode,
-    "barcode_lookup",
-    brand ? 0.84 : 0.74,
-    makeCatalogProduct(barcode, {
-      product_name: productName,
-      brand,
-      category: firstText(product?.category),
-      ...size,
-      verified_image_url: imageUrl,
-    }),
-    [{ source: "barcode_lookup", product }],
-  );
-};
-
-const lookupGoUpc = async (barcode: string) => {
-  const apiKey = Deno.env.get("GO_UPC_API_KEY");
-  if (!apiKey) return null;
-
-  const response = await fetch(`https://go-upc.com/api/v1/code/${encodeURIComponent(barcode)}?key=${encodeURIComponent(apiKey)}`, {
-    signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) return null;
-
-  const json = await response.json();
-  const product = json?.product;
-  const productName = firstText(product?.name, product?.title);
-  if (!isConfidentName(productName)) return null;
-
-  const size = parseSize(firstText(product?.size, product?.description));
-  const brand = firstText(product?.brand);
-  return foundResponse(
-    barcode,
-    "go_upc",
-    brand ? 0.84 : 0.74,
-    makeCatalogProduct(barcode, {
-      product_name: productName,
-      brand,
-      category: firstText(product?.category),
-      ...size,
-      verified_image_url: safeImageUrl(product?.imageUrl || product?.image_url),
-    }),
-    [{ source: "go_upc", product }],
-  );
-};
-
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "method_not_allowed" }, 405);
+    return notFoundResponse("method_not_allowed");
   }
 
   let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: "invalid_json" }, 400);
+    return notFoundResponse("invalid_json");
   }
 
   const barcode = normalizeBarcode(body?.barcode);
   if (!barcode) {
-    return jsonResponse({ error: "invalid_barcode", message: "Barcode must be 8 to 14 digits." }, 400);
+    return notFoundResponse("invalid_barcode");
   }
 
   console.log("BARCODE_RESOLVER_START", { barcode });
@@ -423,45 +324,29 @@ serve(async (req) => {
 
   try {
     if (supabase) {
-      const catalogResult = await lookupCatalogProduct(supabase, barcode);
+      const catalogResult = await lookupCatalogProducts(supabase, barcode);
       if (catalogResult) {
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source, confidence: catalogResult.confidence });
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
         return jsonResponse(catalogResult);
       }
 
       const locationResult = await lookupProductLocations(supabase, barcode);
       if (locationResult) {
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source, confidence: locationResult.confidence });
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
         return jsonResponse(locationResult);
       }
     }
 
-    const externalLookups = [
-      lookupOpenFoodFacts,
-      lookupUpcItemDb,
-      lookupBarcodeLookup,
-      lookupGoUpc,
-    ];
-
-    for (const lookup of externalLookups) {
-      try {
-        const result = await lookup(barcode);
-        if (result && result.confidence >= 0.72 && isConfidentName(result.catalog_product.product_name)) {
-          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: result.source, confidence: result.confidence });
-          return jsonResponse(result);
-        }
-      } catch (err) {
-        console.warn("BARCODE_RESOLVER_LOOKUP_ERROR", {
-          barcode,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
+    const offResult = await lookupOpenFoodFacts(barcode);
+    if (offResult && offResult.confidence >= 0.72) {
+      console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
+      return jsonResponse(offResult);
     }
 
     console.log("BARCODE_RESOLVER_NOT_FOUND", { barcode });
-    return jsonResponse({ found: false, reason: "not_found_or_low_confidence" });
+    return notFoundResponse();
   } catch (err) {
     console.error("BARCODE_RESOLVER_ERROR", err);
-    return jsonResponse({ found: false, reason: "not_found_or_low_confidence" });
+    return notFoundResponse();
   }
 });
