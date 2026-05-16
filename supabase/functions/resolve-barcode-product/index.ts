@@ -22,6 +22,7 @@ type ResolverDiagnostics = {
   sourceAttempts: Record<string, unknown>[];
   sourceHttpStatuses: Record<string, unknown>[];
   sourceMisses: Record<string, unknown>[];
+  upcitemdbMode?: "keyed" | "public_trial" | "skipped";
   finalReason?: string;
 };
 
@@ -496,50 +497,128 @@ const getConfiguredExternalProvider = () => {
 
 const lookupUpcItemDb = async (
   barcode: string,
-  apiKey: string,
+  options: { apiKey?: string; mode: "keyed" | "public_trial" },
   diagnostics: ResolverDiagnostics | null = null,
 ) => {
   const source = "upcitemdb";
+  const isKeyed = options.mode === "keyed" && Boolean(options.apiKey);
+  const url = isKeyed
+    ? `https://api.upcitemdb.com/prod/v1/lookup?upc=${encodeURIComponent(barcode)}`
+    : `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(barcode)}`;
+  const headers: Record<string, string> = {
+    "User-Agent": "mvp-app-barcode-resolver/1.0",
+  };
+
+  if (isKeyed && options.apiKey) {
+    headers.user_key = options.apiKey;
+    headers.key_type = "3scale";
+  }
+
+  console.log("BARCODE_RESOLVER_UPCITEMDB_START", {
+    barcode,
+    mode: options.mode,
+  });
+
   const response = await fetch(
-    `https://api.upcitemdb.com/prod/v1/lookup?upc=${encodeURIComponent(barcode)}`,
+    url,
     {
-      headers: {
-        "User-Agent": "mvp-app-barcode-resolver/1.0",
-        "user_key": apiKey,
-        "key_type": "3scale",
-      },
+      headers,
       signal: AbortSignal.timeout(7000),
     },
   );
 
+  console.log("BARCODE_RESOLVER_UPCITEMDB_HTTP_STATUS", {
+    barcode,
+    status: response.status,
+    ok: response.ok,
+    mode: options.mode,
+  });
   logSourceHttpStatus(source, barcode, response.status, { ok: response.ok }, diagnostics);
-  if (!response.ok) return null;
+  if (!response.ok) {
+    if (options.mode === "public_trial") {
+      throw new Error(`public_trial_unavailable_http_${response.status}`);
+    }
+    return null;
+  }
 
   const json = await response.json();
   const item = Array.isArray(json?.items) ? json.items[0] : null;
-  const productName = firstText(item?.title);
+  const productName = firstText(item?.title, item?.description);
   if (!isConfidentName(productName)) return null;
 
   const size = parseExternalSize(item?.size, item?.description, item?.title);
+  const imageUrl = firstSafeImageUrl(item?.images);
   const catalogProduct = normalizeExternalProduct(barcode, {
     product_name: productName,
     brand: firstText(item?.brand),
-    category: firstText(item?.category),
+    category: firstText(item?.category).toLowerCase(),
     ...size,
-    quantity: size.size_value ? "1" : size.quantity,
-    image_url: firstSafeImageUrl(item?.images),
-    verified_image_url: firstSafeImageUrl(item?.images),
+    quantity: "1",
+    image_url: imageUrl,
+    verified_image_url: imageUrl,
   });
   if (!catalogProduct) return null;
 
+  console.log("BARCODE_RESOLVER_UPCITEMDB_FOUND", {
+    barcode,
+    product_name: catalogProduct.product_name,
+    brand: catalogProduct.brand,
+    mode: options.mode,
+  });
+
   return foundResponse(
     barcode,
-    catalogProduct.size_value ? 0.84 : 0.78,
+    0.86,
     source,
     catalogProduct,
-    [{ source, item }],
+    [],
     diagnostics,
   );
+};
+
+const lookupUpcItemDbFallback = async (
+  barcode: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  const apiKey = cleanText(Deno.env.get("UPCITEMDB_API_KEY"));
+  const mode = apiKey ? "keyed" : "public_trial";
+  if (diagnostics) diagnostics.upcitemdbMode = mode;
+
+  try {
+    const result = await lookupUpcItemDb(barcode, { apiKey, mode }, diagnostics);
+    if (result) return result;
+
+    console.log("BARCODE_RESOLVER_UPCITEMDB_MISS", {
+      barcode,
+      mode,
+      reason: "no_confident_product",
+    });
+    logSourceMiss("upcitemdb", barcode, { reason: "no_confident_product", mode }, diagnostics);
+    return null;
+  } catch (err) {
+    const error = errorMessage(err);
+    if (!apiKey) {
+      if (diagnostics) diagnostics.upcitemdbMode = "skipped";
+      console.log("BARCODE_RESOLVER_UPCITEMDB_SKIPPED", {
+        barcode,
+        reason: "missing_api_key_or_public_unavailable",
+        error,
+      });
+      logSourceMiss("upcitemdb", barcode, {
+        reason: "missing_api_key_or_public_unavailable",
+      }, diagnostics);
+      return null;
+    }
+
+    console.log("BARCODE_RESOLVER_UPCITEMDB_MISS", {
+      barcode,
+      mode,
+      reason: "lookup_error",
+      error,
+    });
+    logSourceMiss("upcitemdb", barcode, { reason: "lookup_error", mode }, diagnostics);
+    return null;
+  }
 };
 
 const lookupBarcodeLookup = async (
@@ -702,7 +781,6 @@ serve(async (req) => {
   const supabase = supabaseUrl && supabaseServiceRoleKey
     ? createClient(supabaseUrl, supabaseServiceRoleKey)
     : null;
-  const externalProvider = getConfiguredExternalProvider();
 
   for (const barcode of barcodeCandidates) {
     if (supabase) {
@@ -761,39 +839,18 @@ serve(async (req) => {
       logSourceMiss("open_food_facts", barcode, { reason: "lookup_error" }, diagnostics);
     }
 
-    if (externalProvider) {
-      logSourceAttempt(diagnostics, externalProvider.source, barcode, {
-        provider: externalProvider.source,
-      });
-      try {
-        const externalResult = await lookupConfiguredExternalProvider(barcode, diagnostics);
-        if (externalResult) {
-          console.log("BARCODE_RESOLVER_EXTERNAL_FOUND", {
-            barcode,
-            source: externalResult.source,
-          });
-          logSourceFound(externalResult.source, barcode, { confidence: externalResult.confidence });
-          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: externalResult.source });
-          if (diagnostics) diagnostics.finalReason = `found_${externalResult.source}`;
-          return jsonResponse(externalResult);
-        }
-        logSourceMiss(externalProvider.source, barcode, { reason: "no_confident_product" }, diagnostics);
-      } catch (err) {
-        console.error("BARCODE_RESOLVER_EXTERNAL_ERROR", {
-          barcode,
-          source: externalProvider.source,
-          error: errorMessage(err),
-        });
-        logSourceMiss(externalProvider.source, barcode, { reason: "lookup_error" }, diagnostics);
-      }
+    logSourceAttempt(diagnostics, "upcitemdb", barcode);
+    const upcItemDbResult = await lookupUpcItemDbFallback(barcode, diagnostics);
+    if (upcItemDbResult) {
+      logSourceFound("upcitemdb", barcode, { confidence: upcItemDbResult.confidence });
+      console.log("BARCODE_RESOLVER_FOUND", { barcode, source: upcItemDbResult.source });
+      if (diagnostics) diagnostics.finalReason = "found_upcitemdb";
+      return jsonResponse(upcItemDbResult);
     }
   }
 
-  if (!externalProvider) {
-    console.log("BARCODE_RESOLVER_EXTERNAL_SKIPPED", {
-      reason: "missing_api_key",
-      checked_env_vars: ["UPCITEMDB_API_KEY", "BARCODE_LOOKUP_API_KEY", "GO_UPC_API_KEY"],
-    });
+  if (diagnostics && !diagnostics.upcitemdbMode) {
+    diagnostics.upcitemdbMode = "skipped";
   }
 
   if (diagnostics) diagnostics.finalReason = "not_found_or_low_confidence";
