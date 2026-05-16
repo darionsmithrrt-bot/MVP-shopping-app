@@ -1010,6 +1010,8 @@ const isWeakCatalogProduct = (productLike) => {
   ].includes(rawName);
 };
 
+const APP_BUILD_MARKER = "barcode-review-debug-2026-05-16-v1";
+
 // ============================================================================
 // BARCODE NORMALIZATION - Handle UPC/EAN mismatch (e.g., leading zero)
 // ============================================================================
@@ -1108,6 +1110,7 @@ export default function App() {
   const [product, setProduct] = useState(null);
   const [barcodeReview, setBarcodeReview] = useState(null);
   const [unknownBarcodeReview, setUnknownBarcodeReview] = useState(null);
+  const [barcodeFlowDebug, setBarcodeFlowDebug] = useState([]);
   const [aiDebug, setAiDebug] = useState(null);
   const [aiDetectedRawText, setAiDetectedRawText] = useState("");
   const [_isSavingCorrection, setIsSavingCorrection] = useState(false);
@@ -2654,7 +2657,24 @@ export default function App() {
   }, [fetchUserPoints]);
 
   useEffect(() => {
-    let isMounted = true;
+    if (barcodeReview) {
+      addBarcodeFlowDebug("BARCODE_REVIEW_STATE_VISIBLE", {
+        barcode: barcodeReview.barcode,
+        productName: barcodeReview.product?.name || barcodeReview.product?.product_name || null,
+      });
+    }
+  }, [barcodeReview]);
+
+  useEffect(() => {
+    if (unknownBarcodeReview) {
+      addBarcodeFlowDebug("UNKNOWN_BARCODE_REVIEW_STATE_VISIBLE", {
+        barcode: unknownBarcodeReview.barcode,
+        candidates: unknownBarcodeReview.candidates,
+      });
+    }
+  }, [unknownBarcodeReview]);
+
+  useEffect(() => {
 
     const loadAuthProfileWithRecovery = async (user) => {
       if (!user?.id) return null;
@@ -3888,6 +3908,16 @@ export default function App() {
     setShowOptionalBarcodeInput(false);
   };
 
+  const addBarcodeFlowDebug = (label, payload = {}) => {
+    const entry = {
+      time: new Date().toLocaleTimeString(),
+      label,
+      payload,
+    };
+    console.info("BARCODE_FLOW_DEBUG", entry);
+    setBarcodeFlowDebug((prev) => [entry, ...prev].slice(0, 8));
+  };
+
   const resetContributionFlow = () => {
     setBarcodeReview(null);
     setUnknownBarcodeReview(null);
@@ -4683,13 +4713,29 @@ export default function App() {
       trimmedBarcode,
       barcodeCandidates,
     });
+    addBarcodeFlowDebug("LOOKUP_STARTED", {
+      rawScannedBarcode,
+      trimmedBarcode,
+      barcodeCandidates,
+    });
 
     const [knownProduct, knownLocation] = await Promise.all([
       loadKnownProduct(rawScannedBarcode),
       loadBestKnownLocation(rawScannedBarcode),
     ]);
 
+    addBarcodeFlowDebug("LOOKUP_RESULTS", {
+      knownProductName: knownProduct?.name || knownProduct?.product_name || null,
+      knownProductBarcode: knownProduct?.barcode || null,
+      hasKnownLocation: Boolean(knownLocation),
+    });
+
     if (knownProduct && !isWeakCatalogProduct(knownProduct)) {
+      addBarcodeFlowDebug("SHOWING_BARCODE_REVIEW_GATE", {
+        barcode: trimmedBarcode,
+        productName: knownProduct?.name || knownProduct?.product_name || null,
+      });
+
       await showBarcodeReviewGate({
         barcode: trimmedBarcode,
         product: knownProduct,
@@ -4719,6 +4765,11 @@ export default function App() {
         confidence: resolvedProduct.resolver_confidence,
       });
 
+      addBarcodeFlowDebug("SHOWING_BARCODE_REVIEW_GATE", {
+        barcode: trimmedBarcode,
+        productName: resolvedProduct?.name || null,
+      });
+
       await showBarcodeReviewGate({
         barcode: trimmedBarcode,
         product: resolvedProduct,
@@ -4732,6 +4783,10 @@ export default function App() {
 
     // ── Unknown barcode: show review card with options ────────────────────────
     console.info("BARCODE_RESOLVER_NOT_FOUND", { barcode: trimmedBarcode });
+    addBarcodeFlowDebug("SHOWING_UNKNOWN_BARCODE_REVIEW", {
+      barcode: trimmedBarcode,
+      candidates: barcodeCandidates,
+    });
     setUnknownBarcodeReview({
       barcode: trimmedBarcode,
       rawBarcode: rawScannedBarcode,
@@ -10088,6 +10143,7 @@ export default function App() {
 
   const handleNativeScanditBarcodeScanned = async ({ barcode: scannedBarcode, symbology }) => {
     console.info("NATIVE_SCANDIT_BARCODE_RECEIVED", { barcode: scannedBarcode, symbology });
+    addBarcodeFlowDebug("NATIVE_SCANDIT_RECEIVED", { scannedBarcode, symbology });
 
     const cleanScannedBarcode = String(scannedBarcode || "").trim();
     if (!cleanScannedBarcode) {
@@ -10107,6 +10163,8 @@ export default function App() {
     setActivePanel(null);
     setError("");
     setStatus("Barcode detected. Preparing confirmation...");
+
+    addBarcodeFlowDebug("SCANDIT_CLOSED_IDENTIFY_SCREEN_REQUESTED", { cleanScannedBarcode });
 
     await new Promise((resolve) => requestAnimationFrame(resolve));
 
@@ -10143,6 +10201,17 @@ export default function App() {
         );
       },
     });
+
+    setTimeout(() => {
+      if (!barcodeReview && !unknownBarcodeReview) {
+        addBarcodeFlowDebug("WARNING_NO_REVIEW_STATE_AFTER_SCAN", {
+          barcode: cleanScannedBarcode,
+          status,
+          activeScreen,
+          showScanditCapacitorScannerTest,
+        });
+      }
+    }, 500);
   };
 
   const handleOpenLocationFromStatus = () => {
@@ -13217,14 +13286,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={async () => {
+                  addBarcodeFlowDebug("SCAN_BARCODE_BUTTON_CLICKED");
                   try {
                     await stopScanner();
                   } catch {
                     // Keep temporary test access resilient if scanner is already stopped.
                   }
                   setShowScanditCapacitorScannerTest(true);
-                }}
-                style={{
+                }}               style={{
                   ...styles.secondaryButton,
                   width: "100%",
                   minHeight: 52,
@@ -13271,6 +13340,24 @@ export default function App() {
           >
             {status}
           </div>
+          {localStorage.getItem("mvpDebug") === "true" && (
+            <div style={{ background: "#0f172a", color: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 12 }}>
+              <div style={{ fontWeight: 900, marginBottom: 6 }}>Barcode Debug</div>
+              <div>Build: {APP_BUILD_MARKER}</div>
+              <div>barcodeReview: {barcodeReview ? "YES" : "NO"}</div>
+              <div>unknownBarcodeReview: {unknownBarcodeReview ? "YES" : "NO"}</div>
+              <div>barcode: {barcode || "none"}</div>
+              <div>submissionMethod: {submissionMethod || "none"}</div>
+              <div style={{ marginTop: 8 }}>
+                {barcodeFlowDebug.map((entry, index) => (
+                  <div key={`${entry.time}-${entry.label}-${index}`} style={{ borderTop: "1px solid #334155", paddingTop: 6, marginTop: 6 }}>
+                    <div>{entry.time} — {entry.label}</div>
+                    <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{JSON.stringify(entry.payload, null, 2)}</pre>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {error ? <div style={styles.errorBox}>{error}</div> : null}
         </div>
 
