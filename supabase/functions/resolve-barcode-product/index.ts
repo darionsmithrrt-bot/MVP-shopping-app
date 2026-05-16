@@ -7,7 +7,20 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts" | "external_barcode_lookup";
+type ResolverSource =
+  | "catalog_products"
+  | "product_locations"
+  | "open_food_facts"
+  | "upcitemdb"
+  | "barcode_lookup"
+  | "go_upc";
+
+type ResolverDiagnostics = {
+  received_barcode: string;
+  candidates: string[];
+  source_attempts: Record<string, unknown>[];
+  final_reason?: string;
+};
 
 type CatalogProduct = {
   barcode: string;
@@ -40,6 +53,9 @@ const firstText = (...values: unknown[]) => {
   }
   return "";
 };
+
+const errorMessage = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
 
 const toTitleCase = (value: string) =>
   value
@@ -227,6 +243,7 @@ const foundResponse = (
   source: ResolverSource,
   catalogProduct: CatalogProduct,
   rawSources: unknown[],
+  diagnostics: ResolverDiagnostics | null = null,
 ) => ({
   found: true,
   barcode,
@@ -234,10 +251,76 @@ const foundResponse = (
   source,
   catalog_product: catalogProduct,
   raw_sources: rawSources,
+  ...(diagnostics ? { debug: diagnostics } : {}),
 });
 
-const notFoundResponse = (reason = "not_found_or_low_confidence") =>
-  jsonResponse({ found: false, reason });
+const notFoundResponse = (
+  reason = "not_found_or_low_confidence",
+  diagnostics: ResolverDiagnostics | null = null,
+) =>
+  jsonResponse({
+    found: false,
+    reason,
+    ...(diagnostics ? { debug: diagnostics } : {}),
+  });
+
+const logDiagnostic = (
+  event: string,
+  payload: Record<string, unknown>,
+  diagnostics?: ResolverDiagnostics | null,
+) => {
+  console.log(event, payload);
+  if (diagnostics && event === "BARCODE_RESOLVER_SOURCE_ATTEMPT") {
+    diagnostics.source_attempts.push({
+      event,
+      ...payload,
+    });
+  }
+};
+
+const logSourceAttempt = (
+  diagnostics: ResolverDiagnostics | null,
+  source: ResolverSource,
+  barcode: string,
+  meta: Record<string, unknown> = {},
+) => {
+  logDiagnostic("BARCODE_RESOLVER_SOURCE_ATTEMPT", { source, barcode, ...meta }, diagnostics);
+};
+
+const logSourceFound = (
+  source: ResolverSource,
+  barcode: string,
+  meta: Record<string, unknown> = {},
+) => {
+  console.log("BARCODE_RESOLVER_SOURCE_FOUND", { source, barcode, ...meta });
+};
+
+const logSourceMiss = (
+  source: ResolverSource,
+  barcode: string,
+  meta: Record<string, unknown> = {},
+) => {
+  console.log("BARCODE_RESOLVER_SOURCE_MISS", { source, barcode, ...meta });
+};
+
+const logSourceHttpStatus = (
+  source: ResolverSource,
+  barcode: string,
+  status: number | string,
+  meta: Record<string, unknown> = {},
+  diagnostics?: ResolverDiagnostics | null,
+) => {
+  console.log("BARCODE_RESOLVER_SOURCE_HTTP_STATUS", { source, barcode, status, ...meta });
+  if (diagnostics) {
+    diagnostics.source_attempts.push({
+      event: "BARCODE_RESOLVER_SOURCE_HTTP_STATUS",
+      source,
+      barcode,
+      status,
+      ...meta,
+    });
+  }
+};
 
 const isMissingOptionalColumnError = (err: unknown) => {
   const text = JSON.stringify(err || {}).toLowerCase();
@@ -254,6 +337,7 @@ const isMissingOptionalColumnError = (err: unknown) => {
 const lookupCatalogProducts = async (
   supabase: ReturnType<typeof createClient>,
   barcode: string,
+  diagnostics: ResolverDiagnostics | null = null,
 ) => {
   const { data, error } = await supabase
     .from("catalog_products")
@@ -280,12 +364,14 @@ const lookupCatalogProducts = async (
       verified_image_url: data.verified_image_url || "",
     }),
     [{ source: "catalog_products", row: data }],
+    diagnostics,
   );
 };
 
 const lookupProductLocations = async (
   supabase: ReturnType<typeof createClient>,
   barcode: string,
+  diagnostics: ResolverDiagnostics | null = null,
 ) => {
   const safeSelect = "product_name, brand, category, size_value, size_unit";
   const displaySelect = `${safeSelect}, display_size`;
@@ -336,10 +422,14 @@ const lookupProductLocations = async (
       quantity: displaySize,
     }),
     [{ source: "product_locations", row }],
+    diagnostics,
   );
 };
 
-const lookupOpenFoodFacts = async (barcode: string) => {
+const lookupOpenFoodFacts = async (
+  barcode: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
   const response = await fetch(
     `https://world.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`,
     {
@@ -347,6 +437,10 @@ const lookupOpenFoodFacts = async (barcode: string) => {
       signal: AbortSignal.timeout(6000),
     },
   );
+
+  logSourceHttpStatus("open_food_facts", barcode, response.status, {
+    ok: response.ok,
+  }, diagnostics);
 
   if (!response.ok) return null;
 
@@ -392,7 +486,184 @@ const lookupOpenFoodFacts = async (barcode: string) => {
     "open_food_facts",
     catalogProduct,
     [{ source: "open_food_facts", product }],
+    diagnostics,
   );
+};
+
+const parseExternalSize = (...values: unknown[]) => {
+  for (const value of values) {
+    const parsed = parseSize(value);
+    if (parsed.size_value || parsed.quantity) return parsed;
+  }
+
+  return parseSize("");
+};
+
+const getConfiguredExternalProvider = () => {
+  const upcitemdbKey = cleanText(Deno.env.get("UPCITEMDB_API_KEY"));
+  if (upcitemdbKey) return { source: "upcitemdb" as const, apiKey: upcitemdbKey };
+
+  const barcodeLookupKey = cleanText(Deno.env.get("BARCODE_LOOKUP_API_KEY"));
+  if (barcodeLookupKey) return { source: "barcode_lookup" as const, apiKey: barcodeLookupKey };
+
+  const goUpcKey = cleanText(Deno.env.get("GO_UPC_API_KEY"));
+  if (goUpcKey) return { source: "go_upc" as const, apiKey: goUpcKey };
+
+  return null;
+};
+
+const lookupUpcItemDb = async (
+  barcode: string,
+  apiKey: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  const source = "upcitemdb";
+  const response = await fetch(
+    `https://api.upcitemdb.com/prod/v1/lookup?upc=${encodeURIComponent(barcode)}`,
+    {
+      headers: {
+        "User-Agent": "mvp-app-barcode-resolver/1.0",
+        "user_key": apiKey,
+        "key_type": "3scale",
+      },
+      signal: AbortSignal.timeout(7000),
+    },
+  );
+
+  logSourceHttpStatus(source, barcode, response.status, { ok: response.ok }, diagnostics);
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const item = Array.isArray(json?.items) ? json.items[0] : null;
+  const productName = firstText(item?.title);
+  if (!isConfidentName(productName)) return null;
+
+  const size = parseExternalSize(item?.size, item?.description, item?.title);
+  const catalogProduct = normalizeExternalProduct(barcode, {
+    product_name: productName,
+    brand: firstText(item?.brand),
+    category: firstText(item?.category),
+    ...size,
+    image_url: firstSafeImageUrl(item?.images),
+    verified_image_url: firstSafeImageUrl(item?.images),
+  });
+  if (!catalogProduct) return null;
+
+  return foundResponse(
+    barcode,
+    catalogProduct.size_value ? 0.84 : 0.78,
+    source,
+    catalogProduct,
+    [{ source, item }],
+    diagnostics,
+  );
+};
+
+const lookupBarcodeLookup = async (
+  barcode: string,
+  apiKey: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  const source = "barcode_lookup";
+  const url = new URL("https://api.barcodelookup.com/v3/products");
+  url.searchParams.set("barcode", barcode);
+  url.searchParams.set("formatted", "y");
+  url.searchParams.set("key", apiKey);
+
+  const response = await fetch(url, {
+    headers: { "User-Agent": "mvp-app-barcode-resolver/1.0" },
+    signal: AbortSignal.timeout(7000),
+  });
+
+  logSourceHttpStatus(source, barcode, response.status, { ok: response.ok }, diagnostics);
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const product = Array.isArray(json?.products) ? json.products[0] : null;
+  const productName = firstText(product?.title, product?.product_name);
+  if (!isConfidentName(productName)) return null;
+
+  const size = parseExternalSize(product?.size, product?.description, product?.title);
+  const catalogProduct = normalizeExternalProduct(barcode, {
+    product_name: productName,
+    brand: firstText(product?.brand, product?.manufacturer),
+    category: firstText(product?.category),
+    ...size,
+    image_url: firstSafeImageUrl(product?.images),
+    verified_image_url: firstSafeImageUrl(product?.images),
+  });
+  if (!catalogProduct) return null;
+
+  return foundResponse(
+    barcode,
+    catalogProduct.size_value ? 0.84 : 0.78,
+    source,
+    catalogProduct,
+    [{ source, product }],
+    diagnostics,
+  );
+};
+
+const lookupGoUpc = async (
+  barcode: string,
+  apiKey: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  const source = "go_upc";
+  const response = await fetch(
+    `https://go-upc.com/api/v1/code/${encodeURIComponent(barcode)}`,
+    {
+      headers: {
+        "User-Agent": "mvp-app-barcode-resolver/1.0",
+        "Authorization": `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(7000),
+    },
+  );
+
+  logSourceHttpStatus(source, barcode, response.status, { ok: response.ok }, diagnostics);
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const product = json?.product || null;
+  const productName = firstText(product?.name, product?.title);
+  if (!isConfidentName(productName)) return null;
+
+  const size = parseExternalSize(product?.size, product?.description, product?.name);
+  const catalogProduct = normalizeExternalProduct(barcode, {
+    product_name: productName,
+    brand: firstText(product?.brand),
+    category: firstText(product?.category),
+    ...size,
+    image_url: firstSafeImageUrl(product?.imageUrl, product?.image_url, product?.images),
+    verified_image_url: firstSafeImageUrl(product?.imageUrl, product?.image_url, product?.images),
+  });
+  if (!catalogProduct) return null;
+
+  return foundResponse(
+    barcode,
+    catalogProduct.size_value ? 0.84 : 0.78,
+    source,
+    catalogProduct,
+    [{ source, product }],
+    diagnostics,
+  );
+};
+
+const lookupConfiguredExternalProvider = async (
+  barcode: string,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  const provider = getConfiguredExternalProvider();
+  if (!provider) return null;
+
+  if (provider.source === "upcitemdb") {
+    return lookupUpcItemDb(barcode, provider.apiKey, diagnostics);
+  }
+  if (provider.source === "barcode_lookup") {
+    return lookupBarcodeLookup(barcode, provider.apiKey, diagnostics);
+  }
+  return lookupGoUpc(barcode, provider.apiKey, diagnostics);
 };
 
 // Test barcode:
@@ -416,12 +687,25 @@ serve(async (req) => {
     return notFoundResponse("invalid_json");
   }
 
+  const receivedBarcode = cleanText(body?.barcode);
+  const wantsDebug = Boolean(body?.debug);
   const barcodeCandidates = buildBarcodeCandidates(body?.barcode);
+  const diagnostics: ResolverDiagnostics | null = wantsDebug
+    ? {
+        received_barcode: receivedBarcode,
+        candidates: barcodeCandidates,
+        source_attempts: [],
+      }
+    : null;
+
+  console.log("BARCODE_RESOLVER_RECEIVED", { barcode: receivedBarcode, debug: wantsDebug });
+
   if (barcodeCandidates.length === 0) {
-    return notFoundResponse("invalid_barcode");
+    if (diagnostics) diagnostics.final_reason = "invalid_barcode";
+    return notFoundResponse("invalid_barcode", diagnostics);
   }
 
-  console.log("BARCODE_RESOLVER_START", { barcode: cleanText(body?.barcode) });
+  console.log("BARCODE_RESOLVER_START", { barcode: receivedBarcode });
   console.log("BARCODE_RESOLVER_CANDIDATES", { candidates: barcodeCandidates });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -429,46 +713,106 @@ serve(async (req) => {
   const supabase = supabaseUrl && supabaseServiceRoleKey
     ? createClient(supabaseUrl, supabaseServiceRoleKey)
     : null;
+  const externalProvider = getConfiguredExternalProvider();
 
-  try {
-    for (const barcode of barcodeCandidates) {
-      if (supabase) {
-        console.log("BARCODE_RESOLVER_CATALOG_START", { barcode });
-        const catalogResult = await lookupCatalogProducts(supabase, barcode);
+  for (const barcode of barcodeCandidates) {
+    if (supabase) {
+      logSourceAttempt(diagnostics, "catalog_products", barcode);
+      console.log("BARCODE_RESOLVER_CATALOG_START", { barcode });
+      try {
+        const catalogResult = await lookupCatalogProducts(supabase, barcode, diagnostics);
         if (catalogResult) {
           console.log("BARCODE_RESOLVER_CATALOG_FOUND", { barcode });
+          logSourceFound("catalog_products", barcode);
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
+          if (diagnostics) diagnostics.final_reason = "found_catalog_products";
           return jsonResponse(catalogResult);
         }
         console.log("BARCODE_RESOLVER_CATALOG_MISS", { barcode });
+        logSourceMiss("catalog_products", barcode, { reason: "no_confident_row" });
+      } catch (err) {
+        console.error("BARCODE_RESOLVER_CATALOG_ERROR", { barcode, error: errorMessage(err) });
+        logSourceMiss("catalog_products", barcode, { reason: "query_error" });
+      }
 
-        console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_START", { barcode });
-        const locationResult = await lookupProductLocations(supabase, barcode);
+      logSourceAttempt(diagnostics, "product_locations", barcode);
+      console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_START", { barcode });
+      try {
+        const locationResult = await lookupProductLocations(supabase, barcode, diagnostics);
         if (locationResult) {
           console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_FOUND", { barcode });
+          logSourceFound("product_locations", barcode);
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
+          if (diagnostics) diagnostics.final_reason = "found_product_locations";
           return jsonResponse(locationResult);
         }
         console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_MISS", { barcode });
+        logSourceMiss("product_locations", barcode, { reason: "no_confident_row" });
+      } catch (err) {
+        console.error("BARCODE_RESOLVER_PRODUCT_LOCATIONS_ERROR", { barcode, error: errorMessage(err) });
+        logSourceMiss("product_locations", barcode, { reason: "query_error" });
       }
+    }
 
+    logSourceAttempt(diagnostics, "open_food_facts", barcode);
+    try {
       console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_START", { barcode });
-      const offResult = await lookupOpenFoodFacts(barcode);
+      const offResult = await lookupOpenFoodFacts(barcode, diagnostics);
       if (offResult && offResult.confidence >= 0.72) {
         console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_FOUND", { barcode });
+        logSourceFound("open_food_facts", barcode, { confidence: offResult.confidence });
         console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
+        if (diagnostics) diagnostics.final_reason = "found_open_food_facts";
         return jsonResponse(offResult);
       }
       console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_MISS", { barcode });
+      logSourceMiss("open_food_facts", barcode, { reason: "no_confident_product" });
+    } catch (err) {
+      console.error("BARCODE_RESOLVER_OPEN_FOOD_FACTS_ERROR", { barcode, error: errorMessage(err) });
+      logSourceMiss("open_food_facts", barcode, { reason: "lookup_error" });
     }
 
-    console.log("BARCODE_RESOLVER_EXTERNAL_SKIPPED", {
-      reason: "no_configured_external_barcode_provider",
-    });
-    console.log("BARCODE_RESOLVER_NOT_FOUND", { candidates: barcodeCandidates });
-    return notFoundResponse();
-  } catch (err) {
-    console.error("BARCODE_RESOLVER_ERROR", err);
-    return notFoundResponse();
+    if (externalProvider) {
+      logSourceAttempt(diagnostics, externalProvider.source, barcode, {
+        provider: externalProvider.source,
+      });
+      try {
+        const externalResult = await lookupConfiguredExternalProvider(barcode, diagnostics);
+        if (externalResult) {
+          console.log("BARCODE_RESOLVER_EXTERNAL_FOUND", {
+            barcode,
+            source: externalResult.source,
+          });
+          logSourceFound(externalResult.source, barcode, { confidence: externalResult.confidence });
+          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: externalResult.source });
+          if (diagnostics) diagnostics.final_reason = `found_${externalResult.source}`;
+          return jsonResponse(externalResult);
+        }
+        logSourceMiss(externalProvider.source, barcode, { reason: "no_confident_product" });
+      } catch (err) {
+        console.error("BARCODE_RESOLVER_EXTERNAL_ERROR", {
+          barcode,
+          source: externalProvider.source,
+          error: errorMessage(err),
+        });
+        logSourceMiss(externalProvider.source, barcode, { reason: "lookup_error" });
+      }
+    }
   }
+
+  if (!externalProvider) {
+    console.log("BARCODE_RESOLVER_EXTERNAL_SKIPPED", {
+      reason: "missing_api_key",
+      checked_env_vars: ["UPCITEMDB_API_KEY", "BARCODE_LOOKUP_API_KEY", "GO_UPC_API_KEY"],
+    });
+  }
+
+  if (diagnostics) diagnostics.final_reason = "not_found_after_all_sources";
+  console.log("BARCODE_RESOLVER_NOT_FOUND", { candidates: barcodeCandidates });
+  console.log("BARCODE_RESOLVER_NOT_FOUND_FINAL", {
+    received_barcode: receivedBarcode,
+    candidates: barcodeCandidates,
+    reason: "not_found_after_all_sources",
+  });
+  return notFoundResponse("not_found_after_all_sources", diagnostics);
 });
