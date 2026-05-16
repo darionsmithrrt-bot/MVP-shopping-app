@@ -6261,6 +6261,15 @@ export default function App() {
       return;
     }
 
+    if (
+      isPhotoVerifiedBarcodeReviewActive() &&
+      (awaitingProductConfirmation || showAiSummaryCard)
+    ) {
+      setError("Confirm the photo result before saving this barcode location.");
+      setStatus("Confirm the product first, then add location.");
+      return;
+    }
+
     if (!locationForm.aisle.trim()) {
       setError("Enter an aisle/area or choose a quick area.");
       return;
@@ -9249,6 +9258,26 @@ export default function App() {
     setProduct((prev) => (prev ? { ...prev, barcode: candidate } : prev));
     setError("");
     setToast({ message: "Barcode attached", type: "success" });
+  };
+
+  const isPhotoVerifiedBarcodeReviewActive = () =>
+    submissionMethod === "photo_verified_barcode" || Boolean(String(photoVerifiedBarcode || "").trim());
+
+  const handleProceedToLocationFromAiReview = async () => {
+    if (showAiSummaryCard) {
+      await handleConfirmAiSummary();
+      return;
+    }
+
+    if (awaitingProductConfirmation || isPhotoVerifiedBarcodeReviewActive()) {
+      await handleConfirmProductFromPhoto();
+      return;
+    }
+
+    openLocationPanel();
+    setLocationPanelMode("quick");
+    setLocationStep("aisle");
+    setStatus("Add item location.");
   };
 
   const handleConfirmProductFromPhoto = async () => {
@@ -13531,13 +13560,11 @@ export default function App() {
                         <button
                           type="button"
                           style={{ ...styles.primaryButton, width: "100%", marginTop: 8 }}
-                          onClick={() => {
-                            openLocationPanel();
-                            setLocationPanelMode("quick");
-                            setLocationStep("aisle");
-                          }}
+                          onClick={handleProceedToLocationFromAiReview}
                         >
-                          Add Item Location
+                          {showAiSummaryCard || awaitingProductConfirmation
+                            ? "Confirm Product & Add Location"
+                            : "Add Item Location"}
                         </button>
                         {correctionForm.brand ? (
                           <div style={styles.aiSummaryBrand}>{correctionForm.brand}</div>
@@ -13607,14 +13634,11 @@ export default function App() {
                         <button
                           type="button"
                           style={{ ...styles.primaryButton, width: "100%", marginTop: 8, fontWeight: 800 }}
-                          onClick={() => {
-                            openLocationPanel();
-                            setLocationPanelMode("quick");
-                            setLocationStep("aisle");
-                            setStatus("Add item location.");
-                          }}
+                          onClick={handleProceedToLocationFromAiReview}
                         >
-                          Add Item Location
+                          {showAiSummaryCard || awaitingProductConfirmation
+                            ? "Confirm Product & Add Location"
+                            : "Add Item Location"}
                         </button>
                       </div>
                     </>
@@ -13639,13 +13663,11 @@ export default function App() {
               <button
                 type="button"
                 style={{ ...styles.primaryButton, width: "100%", marginTop: 0, marginBottom: 12, fontWeight: 800 }}
-                onClick={() => {
-                  openLocationPanel();
-                  setLocationPanelMode("quick");
-                  setLocationStep("aisle");
-                }}
+                onClick={handleProceedToLocationFromAiReview}
               >
-                Add Item Location
+                {showAiSummaryCard || awaitingProductConfirmation
+                  ? "Confirm Product & Add Location"
+                  : "Add Item Location"}
               </button>
 
               {aiDetectedRawText ? (
@@ -14086,16 +14108,11 @@ export default function App() {
               <button
                 type="button"
                 style={{ ...styles.primaryButton, width: "100%", marginTop: 8, background: "#0f766e" }}
-                onClick={() => {
-                  setAwaitingProductConfirmation(false);
-                  setShowAiSummaryCard(false);
-                  openLocationPanel();
-                  setLocationPanelMode("quick");
-                  setLocationStep("aisle");
-                  setStatus("Add this item location in the store.");
-                }}
+                onClick={handleProceedToLocationFromAiReview}
               >
-                Add Store Location
+                {showAiSummaryCard || awaitingProductConfirmation
+                  ? "Confirm Product & Add Location"
+                  : "Add Store Location"}
               </button>
                   </>
                 );
