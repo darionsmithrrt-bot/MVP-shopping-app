@@ -16,10 +16,13 @@ type ResolverSource =
   | "go_upc";
 
 type ResolverDiagnostics = {
-  received_barcode: string;
+  receivedBarcode: string;
+  normalizedBarcode: string;
   candidates: string[];
-  source_attempts: Record<string, unknown>[];
-  final_reason?: string;
+  sourceAttempts: Record<string, unknown>[];
+  sourceHttpStatuses: Record<string, unknown>[];
+  sourceMisses: Record<string, unknown>[];
+  finalReason?: string;
 };
 
 type CatalogProduct = {
@@ -204,36 +207,6 @@ const normalizeExternalProduct = (
   const productName = normalizeName(fields.product_name);
   if (!isConfidentName(productName)) return null;
 
-  const brand = normalizeName(fields.brand || "");
-  const combined = [
-    barcode,
-    productName,
-    brand,
-    fields.category,
-    fields.size_value,
-    fields.size_unit,
-    fields.quantity,
-  ]
-    .map(cleanText)
-    .join(" ")
-    .toLowerCase();
-
-  const isCinnamonToastCrunch =
-    combined.includes("cinnamon toast crunch") && combined.includes("general mills");
-
-  if (isCinnamonToastCrunch && combined.includes("cinnamon toast crunch")) {
-    return makeCatalogProduct("016000125933", {
-      product_name: "Cinnamon Toast Crunch Breakfast Cereal",
-      brand: brand || "General Mills",
-      category: "cereal",
-      size_value: "16.8",
-      size_unit: "oz",
-      quantity: "1",
-      image_url: fields.image_url || "",
-      verified_image_url: fields.verified_image_url || fields.image_url || "",
-    });
-  }
-
   return makeCatalogProduct(barcode, fields);
 };
 
@@ -271,7 +244,7 @@ const logDiagnostic = (
 ) => {
   console.log(event, payload);
   if (diagnostics && event === "BARCODE_RESOLVER_SOURCE_ATTEMPT") {
-    diagnostics.source_attempts.push({
+    diagnostics.sourceAttempts.push({
       event,
       ...payload,
     });
@@ -299,8 +272,17 @@ const logSourceMiss = (
   source: ResolverSource,
   barcode: string,
   meta: Record<string, unknown> = {},
+  diagnostics?: ResolverDiagnostics | null,
 ) => {
   console.log("BARCODE_RESOLVER_SOURCE_MISS", { source, barcode, ...meta });
+  if (diagnostics) {
+    diagnostics.sourceMisses.push({
+      event: "BARCODE_RESOLVER_SOURCE_MISS",
+      source,
+      barcode,
+      ...meta,
+    });
+  }
 };
 
 const logSourceHttpStatus = (
@@ -312,7 +294,7 @@ const logSourceHttpStatus = (
 ) => {
   console.log("BARCODE_RESOLVER_SOURCE_HTTP_STATUS", { source, barcode, status, ...meta });
   if (diagnostics) {
-    diagnostics.source_attempts.push({
+    diagnostics.sourceHttpStatuses.push({
       event: "BARCODE_RESOLVER_SOURCE_HTTP_STATUS",
       source,
       barcode,
@@ -446,7 +428,7 @@ const lookupOpenFoodFacts = async (
 
   const json = await response.json();
   const product = json?.status === 1 ? json?.product : null;
-  const productName = firstText(product?.product_name, product?.product_name_en);
+  const productName = firstText(product?.product_name_en, product?.product_name);
   if (!isConfidentName(productName)) return null;
 
   const brand = firstText(String(product?.brands || "").split(",")[0]);
@@ -544,6 +526,7 @@ const lookupUpcItemDb = async (
     brand: firstText(item?.brand),
     category: firstText(item?.category),
     ...size,
+    quantity: size.size_value ? "1" : size.quantity,
     image_url: firstSafeImageUrl(item?.images),
     verified_image_url: firstSafeImageUrl(item?.images),
   });
@@ -589,6 +572,7 @@ const lookupBarcodeLookup = async (
     brand: firstText(product?.brand, product?.manufacturer),
     category: firstText(product?.category),
     ...size,
+    quantity: size.size_value ? "1" : size.quantity,
     image_url: firstSafeImageUrl(product?.images),
     verified_image_url: firstSafeImageUrl(product?.images),
   });
@@ -635,6 +619,7 @@ const lookupGoUpc = async (
     brand: firstText(product?.brand),
     category: firstText(product?.category),
     ...size,
+    quantity: size.size_value ? "1" : size.quantity,
     image_url: firstSafeImageUrl(product?.imageUrl, product?.image_url, product?.images),
     verified_image_url: firstSafeImageUrl(product?.imageUrl, product?.image_url, product?.images),
   });
@@ -688,20 +673,24 @@ serve(async (req) => {
   }
 
   const receivedBarcode = cleanText(body?.barcode);
+  const normalizedBarcode = receivedBarcode.replace(/\D/g, "");
   const wantsDebug = Boolean(body?.debug);
   const barcodeCandidates = buildBarcodeCandidates(body?.barcode);
   const diagnostics: ResolverDiagnostics | null = wantsDebug
     ? {
-        received_barcode: receivedBarcode,
+        receivedBarcode,
+        normalizedBarcode,
         candidates: barcodeCandidates,
-        source_attempts: [],
+        sourceAttempts: [],
+        sourceHttpStatuses: [],
+        sourceMisses: [],
       }
     : null;
 
   console.log("BARCODE_RESOLVER_RECEIVED", { barcode: receivedBarcode, debug: wantsDebug });
 
   if (barcodeCandidates.length === 0) {
-    if (diagnostics) diagnostics.final_reason = "invalid_barcode";
+    if (diagnostics) diagnostics.finalReason = "invalid_barcode";
     return notFoundResponse("invalid_barcode", diagnostics);
   }
 
@@ -725,14 +714,14 @@ serve(async (req) => {
           console.log("BARCODE_RESOLVER_CATALOG_FOUND", { barcode });
           logSourceFound("catalog_products", barcode);
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
-          if (diagnostics) diagnostics.final_reason = "found_catalog_products";
+          if (diagnostics) diagnostics.finalReason = "found_catalog_products";
           return jsonResponse(catalogResult);
         }
         console.log("BARCODE_RESOLVER_CATALOG_MISS", { barcode });
-        logSourceMiss("catalog_products", barcode, { reason: "no_confident_row" });
+        logSourceMiss("catalog_products", barcode, { reason: "no_confident_row" }, diagnostics);
       } catch (err) {
         console.error("BARCODE_RESOLVER_CATALOG_ERROR", { barcode, error: errorMessage(err) });
-        logSourceMiss("catalog_products", barcode, { reason: "query_error" });
+        logSourceMiss("catalog_products", barcode, { reason: "query_error" }, diagnostics);
       }
 
       logSourceAttempt(diagnostics, "product_locations", barcode);
@@ -743,14 +732,14 @@ serve(async (req) => {
           console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_FOUND", { barcode });
           logSourceFound("product_locations", barcode);
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
-          if (diagnostics) diagnostics.final_reason = "found_product_locations";
+          if (diagnostics) diagnostics.finalReason = "found_product_locations";
           return jsonResponse(locationResult);
         }
         console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_MISS", { barcode });
-        logSourceMiss("product_locations", barcode, { reason: "no_confident_row" });
+        logSourceMiss("product_locations", barcode, { reason: "no_confident_row" }, diagnostics);
       } catch (err) {
         console.error("BARCODE_RESOLVER_PRODUCT_LOCATIONS_ERROR", { barcode, error: errorMessage(err) });
-        logSourceMiss("product_locations", barcode, { reason: "query_error" });
+        logSourceMiss("product_locations", barcode, { reason: "query_error" }, diagnostics);
       }
     }
 
@@ -762,14 +751,14 @@ serve(async (req) => {
         console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_FOUND", { barcode });
         logSourceFound("open_food_facts", barcode, { confidence: offResult.confidence });
         console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
-        if (diagnostics) diagnostics.final_reason = "found_open_food_facts";
+        if (diagnostics) diagnostics.finalReason = "found_open_food_facts";
         return jsonResponse(offResult);
       }
       console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_MISS", { barcode });
-      logSourceMiss("open_food_facts", barcode, { reason: "no_confident_product" });
+      logSourceMiss("open_food_facts", barcode, { reason: "no_confident_product" }, diagnostics);
     } catch (err) {
       console.error("BARCODE_RESOLVER_OPEN_FOOD_FACTS_ERROR", { barcode, error: errorMessage(err) });
-      logSourceMiss("open_food_facts", barcode, { reason: "lookup_error" });
+      logSourceMiss("open_food_facts", barcode, { reason: "lookup_error" }, diagnostics);
     }
 
     if (externalProvider) {
@@ -785,17 +774,17 @@ serve(async (req) => {
           });
           logSourceFound(externalResult.source, barcode, { confidence: externalResult.confidence });
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: externalResult.source });
-          if (diagnostics) diagnostics.final_reason = `found_${externalResult.source}`;
+          if (diagnostics) diagnostics.finalReason = `found_${externalResult.source}`;
           return jsonResponse(externalResult);
         }
-        logSourceMiss(externalProvider.source, barcode, { reason: "no_confident_product" });
+        logSourceMiss(externalProvider.source, barcode, { reason: "no_confident_product" }, diagnostics);
       } catch (err) {
         console.error("BARCODE_RESOLVER_EXTERNAL_ERROR", {
           barcode,
           source: externalProvider.source,
           error: errorMessage(err),
         });
-        logSourceMiss(externalProvider.source, barcode, { reason: "lookup_error" });
+        logSourceMiss(externalProvider.source, barcode, { reason: "lookup_error" }, diagnostics);
       }
     }
   }
@@ -807,12 +796,12 @@ serve(async (req) => {
     });
   }
 
-  if (diagnostics) diagnostics.final_reason = "not_found_after_all_sources";
+  if (diagnostics) diagnostics.finalReason = "not_found_or_low_confidence";
   console.log("BARCODE_RESOLVER_NOT_FOUND", { candidates: barcodeCandidates });
   console.log("BARCODE_RESOLVER_NOT_FOUND_FINAL", {
-    received_barcode: receivedBarcode,
+    receivedBarcode,
     candidates: barcodeCandidates,
-    reason: "not_found_after_all_sources",
+    reason: "not_found_or_low_confidence",
   });
-  return notFoundResponse("not_found_after_all_sources", diagnostics);
+  return notFoundResponse("not_found_or_low_confidence", diagnostics);
 });
