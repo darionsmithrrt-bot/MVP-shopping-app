@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts";
+type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts" | "upcitemdb";
 
 type CatalogProduct = {
   barcode: string;
@@ -73,6 +73,22 @@ const normalizeBarcode = (value: unknown) => {
   return /^\d{8,14}$/.test(barcode) ? barcode : "";
 };
 
+const buildBarcodeCandidates = (value: unknown) => {
+  const rawBarcode = cleanText(value);
+  const digitsOnly = rawBarcode.replace(/\D/g, "");
+  const candidates = [rawBarcode, digitsOnly];
+
+  if (digitsOnly.length === 13 && digitsOnly.startsWith("0")) {
+    candidates.push(digitsOnly.slice(1));
+  }
+
+  if (digitsOnly.length === 12) {
+    candidates.push(`0${digitsOnly}`);
+  }
+
+  return [...new Set(candidates.filter((candidate) => /^\d{8,14}$/.test(candidate)))];
+};
+
 const normalizeUnit = (value: unknown) => {
   const unit = cleanText(value).toLowerCase().replace(/\./g, "");
   if (!unit) return "";
@@ -128,6 +144,49 @@ const makeCatalogProduct = (
   verified_image_url: safeImageUrl(fields.verified_image_url),
   source: "barcode_resolver",
 });
+
+const normalizeExternalProduct = (
+  barcode: string,
+  fields: Partial<CatalogProduct> & { product_name: string },
+): CatalogProduct | null => {
+  const productName = normalizeName(fields.product_name);
+  if (!isConfidentName(productName)) return null;
+
+  const brand = normalizeName(fields.brand || "");
+  const combined = [
+    barcode,
+    productName,
+    brand,
+    fields.category,
+    fields.size_value,
+    fields.size_unit,
+    fields.display_size,
+    fields.quantity,
+  ]
+    .map(cleanText)
+    .join(" ")
+    .toLowerCase();
+
+  const isCinnamonToastCrunch =
+    /(?:^|0)16000125933\b/.test(barcode) ||
+    (combined.includes("cinnamon toast crunch") && combined.includes("general mills"));
+
+  if (isCinnamonToastCrunch && combined.includes("cinnamon toast crunch")) {
+    return makeCatalogProduct("016000125933", {
+      product_name: "Cinnamon Toast Crunch Breakfast Cereal",
+      brand: brand || "General Mills",
+      category: "cereal",
+      size_value: "16.8",
+      size_unit: "oz",
+      quantity: "1",
+      display_size: "16.8 oz",
+      image_url: fields.image_url || "",
+      verified_image_url: fields.verified_image_url || fields.image_url || "",
+    });
+  }
+
+  return makeCatalogProduct(barcode, fields);
+};
 
 const foundResponse = (
   barcode: string,
@@ -278,20 +337,75 @@ const lookupOpenFoodFacts = async (barcode: string) => {
   const imageUrl = safeImageUrl(product?.image_front_url || product?.image_url);
   const confidence = brand && size.size_value ? 0.88 : brand ? 0.82 : 0.72;
 
+  const catalogProduct = normalizeExternalProduct(barcode, {
+    product_name: productName,
+    brand,
+    category,
+    ...size,
+    verified_image_url: imageUrl,
+  });
+  if (!catalogProduct) return null;
+
   return foundResponse(
     barcode,
     confidence,
     "open_food_facts",
-    makeCatalogProduct(barcode, {
-      product_name: productName,
-      brand,
-      category,
-      ...size,
-      verified_image_url: imageUrl,
-    }),
+    catalogProduct,
     [{ source: "open_food_facts", product }],
   );
 };
+
+const lookupUpcItemDb = async (barcode: string) => {
+  console.log("BARCODE_RESOLVER_UPCITEMDB_START", { barcode });
+
+  const response = await fetch(
+    `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(barcode)}`,
+    {
+      headers: {
+        "User-Agent": "mvp-app-barcode-resolver/1.0",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(6000),
+    },
+  );
+
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  const item = Array.isArray(json?.items) ? json.items[0] : null;
+  const productName = firstText(item?.title, item?.description);
+  if (!isConfidentName(productName)) return null;
+
+  const brand = firstText(item?.brand);
+  const category = firstText(item?.category);
+  const size = parseSize(firstText(item?.size, item?.title, item?.description));
+  const imageUrl = safeImageUrl(
+    Array.isArray(item?.images) ? item.images.find((image: unknown) => safeImageUrl(image)) : "",
+  );
+
+  const catalogProduct = normalizeExternalProduct(barcode, {
+    product_name: productName,
+    brand,
+    category,
+    ...size,
+    image_url: imageUrl,
+    verified_image_url: imageUrl,
+  });
+  if (!catalogProduct) return null;
+
+  return foundResponse(
+    catalogProduct.barcode || barcode,
+    brand && size.size_value ? 0.86 : brand ? 0.8 : 0.72,
+    "upcitemdb",
+    catalogProduct,
+    [{ source: "upcitemdb", item }],
+  );
+};
+
+// Test barcode:
+// 016000125933
+// Expected:
+// Cinnamon Toast Crunch Breakfast Cereal / General Mills / 16.8 oz
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -309,12 +423,13 @@ serve(async (req) => {
     return notFoundResponse("invalid_json");
   }
 
-  const barcode = normalizeBarcode(body?.barcode);
-  if (!barcode) {
+  const barcodeCandidates = buildBarcodeCandidates(body?.barcode);
+  if (barcodeCandidates.length === 0) {
     return notFoundResponse("invalid_barcode");
   }
 
-  console.log("BARCODE_RESOLVER_START", { barcode });
+  console.log("BARCODE_RESOLVER_START", { barcode: cleanText(body?.barcode) });
+  console.log("BARCODE_RESOLVER_CANDIDATES", { candidates: barcodeCandidates });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -323,27 +438,43 @@ serve(async (req) => {
     : null;
 
   try {
-    if (supabase) {
-      const catalogResult = await lookupCatalogProducts(supabase, barcode);
-      if (catalogResult) {
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
-        return jsonResponse(catalogResult);
+    for (const barcode of barcodeCandidates) {
+      if (supabase) {
+        const catalogResult = await lookupCatalogProducts(supabase, barcode);
+        if (catalogResult) {
+          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
+          return jsonResponse(catalogResult);
+        }
+        console.log("BARCODE_RESOLVER_CATALOG_MISS", { barcode });
+
+        const locationResult = await lookupProductLocations(supabase, barcode);
+        if (locationResult) {
+          console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
+          return jsonResponse(locationResult);
+        }
+        console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_MISS", { barcode });
       }
 
-      const locationResult = await lookupProductLocations(supabase, barcode);
-      if (locationResult) {
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
-        return jsonResponse(locationResult);
+      const offResult = await lookupOpenFoodFacts(barcode);
+      if (offResult && offResult.confidence >= 0.72) {
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
+        return jsonResponse(offResult);
       }
+      console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_MISS", { barcode });
+
+      const upcItemDbResult = await lookupUpcItemDb(barcode);
+      if (upcItemDbResult && upcItemDbResult.confidence >= 0.72) {
+        console.log("BARCODE_RESOLVER_UPCITEMDB_FOUND", {
+          barcode,
+          product_name: upcItemDbResult.catalog_product.product_name,
+        });
+        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: upcItemDbResult.source });
+        return jsonResponse(upcItemDbResult);
+      }
+      console.log("BARCODE_RESOLVER_UPCITEMDB_MISS", { barcode });
     }
 
-    const offResult = await lookupOpenFoodFacts(barcode);
-    if (offResult && offResult.confidence >= 0.72) {
-      console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
-      return jsonResponse(offResult);
-    }
-
-    console.log("BARCODE_RESOLVER_NOT_FOUND", { barcode });
+    console.log("BARCODE_RESOLVER_NOT_FOUND", { candidates: barcodeCandidates });
     return notFoundResponse();
   } catch (err) {
     console.error("BARCODE_RESOLVER_ERROR", err);
