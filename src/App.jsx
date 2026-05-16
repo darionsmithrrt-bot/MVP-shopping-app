@@ -1154,6 +1154,7 @@ export default function App() {
   const [aiIdentityConfidence, setAiIdentityConfidence] = useState(0);
   const [showAiSummaryCard, setShowAiSummaryCard] = useState(false);
   const [showScanditCapacitorScannerTest, setShowScanditCapacitorScannerTest] = useState(false);
+  const [lastBarcodeScannerSource, setLastBarcodeScannerSource] = useState("");
   const [imageDebugResult, setImageDebugResult] = useState(null);
   const [isEggQuantityOther, setIsEggQuantityOther] = useState(false);
   // Multi-photo capture
@@ -2675,6 +2676,7 @@ export default function App() {
   }, [unknownBarcodeReview]);
 
   useEffect(() => {
+    let isMounted = true;
 
     const loadAuthProfileWithRecovery = async (user) => {
       if (!user?.id) return null;
@@ -4597,7 +4599,11 @@ export default function App() {
     await stopScanner();
 
     setTimeout(() => {
-      startScanner();
+      if (lastBarcodeScannerSource === "native_scandit") {
+        setShowScanditCapacitorScannerTest(true);
+      } else {
+        startScanner();
+      }
     }, 150);
   };
 
@@ -4655,7 +4661,11 @@ export default function App() {
     await stopScanner();
 
     setTimeout(() => {
-      startScanner();
+      if (lastBarcodeScannerSource === "native_scandit") {
+        setShowScanditCapacitorScannerTest(true);
+      } else {
+        startScanner();
+      }
     }, 150);
   };
 
@@ -4821,6 +4831,7 @@ export default function App() {
 
     await stopScanner();
     await ensureCamerasLoaded();
+    setLastBarcodeScannerSource("web_zxing");
 
     try {
       if (!videoRef.current) {
@@ -10158,6 +10169,7 @@ export default function App() {
     });
 
     setSubmissionMethod("native_scandit");
+    setLastBarcodeScannerSource("native_scandit");
     setShowScanditCapacitorScannerTest(false);
     setActiveScreen("identify");
     setActivePanel(null);
@@ -13292,6 +13304,7 @@ export default function App() {
                   } catch {
                     // Keep temporary test access resilient if scanner is already stopped.
                   }
+                  setLastBarcodeScannerSource("native_scandit");
                   setShowScanditCapacitorScannerTest(true);
                 }}               style={{
                   ...styles.secondaryButton,
