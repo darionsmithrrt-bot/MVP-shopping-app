@@ -3840,6 +3840,7 @@ export default function App() {
   };
 
   const resetContributionFlow = () => {
+    setBarcodeReview(null);
     setCorrectionSaved(false);
     setLocationSaved(false);
     setPriceConfirmed(false);
@@ -4594,6 +4595,7 @@ export default function App() {
 
     setError("");
     setStatus("Starting scanner...");
+    setBarcodeReview(null);
     setProduct(null);
     setBarcode("");
     setAwaitingPhoto(false);
@@ -4844,7 +4846,13 @@ export default function App() {
     setAiDebug(null);
 
     const normalizedBarcode = String(barcode || "").trim();
-    const productKey = normalizedBarcode || `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const isPhotoVerifiedBarcodeFlow =
+      submissionMethod === "photo_verified_barcode" && Boolean(normalizedBarcode);
+
+    const temporaryPhotoKey = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const productKey = isPhotoVerifiedBarcodeFlow
+      ? temporaryPhotoKey
+      : normalizedBarcode || temporaryPhotoKey;
     const isPhotoOnlyProduct = !normalizedBarcode;
     console.log("PHOTO-FIRST PRODUCT KEY:", productKey);
     console.log("PHOTO-FIRST HAS REAL BARCODE:", Boolean(normalizedBarcode));
@@ -5772,6 +5780,24 @@ export default function App() {
       setProduct(finalProduct);
       if (!normalizedBarcode && finalProduct?.barcode) {
         setBarcode(finalProduct.barcode);
+      }
+
+      if (isPhotoVerifiedBarcodeFlow) {
+        setProduct(finalProduct);
+        setCorrectionForm({
+          product_name: finalProduct.name === "Unknown product" ? "" : (finalProduct.name || ""),
+          brand: finalProduct.brand || "",
+          category: finalProduct.category || "",
+        });
+        setAwaitingProductConfirmation(true);
+        setShowAiSummaryCard(true);
+        setLocationSaved(false);
+        setStatus("Review the photo result before attaching it to the scanned barcode.");
+        setToast({ message: "Review photo result before saving barcode", type: "warning" });
+        setPhotoAnalysisStatus("done");
+        setAwaitingPhoto(false);
+        await stopScanner();
+        return;
       }
 
       // Low-confidence review gate: if AI identity confidence is below 70%,
@@ -9181,6 +9207,7 @@ export default function App() {
 
   const handleStartPhotoFirst = async () => {
     setError("");
+    setBarcodeReview(null);
     setSubmissionMethod("photo-first");
     setBarcode("");
     resetAiPhotoState();
@@ -9211,7 +9238,7 @@ export default function App() {
     setToast({ message: "Barcode attached", type: "success" });
   };
 
-  const handleConfirmProductFromPhoto = () => {
+  const handleConfirmProductFromPhoto = async () => {
     const productName = (
       correctionForm.product_name ||
       product?.name ||
@@ -9245,6 +9272,19 @@ export default function App() {
       product_identity_confirmed: true,
     };
 
+    if (
+      submissionMethod === "photo_verified_barcode" &&
+      confirmedBarcode &&
+      productName &&
+      !["unknown product", "review needed", "product", "item", "n/a", "na"].includes(productName.toLowerCase())
+    ) {
+      await upsertVerifiedBarcodeCatalogProduct(
+        confirmedProduct,
+        confirmedBarcode,
+        "photo_verified_barcode"
+      );
+    }
+
     setCorrectionForm((prev) => ({
       ...prev,
       product_name: productName,
@@ -9270,7 +9310,7 @@ export default function App() {
     setStatus("Product confirmed. Add location and price.");
   };
 
-  const handleConfirmAiSummary = () => {
+  const handleConfirmAiSummary = async () => {
     const confirmedBarcode = optionalBarcodeInput.trim() || product?.barcode || null;
 
     const confirmedProduct = {
@@ -9285,6 +9325,21 @@ export default function App() {
       needs_review: false,
       product_identity_confirmed: true,
     };
+
+    const confirmedName = String(confirmedProduct?.name || confirmedProduct?.product_name || "").trim();
+
+    if (
+      submissionMethod === "photo_verified_barcode" &&
+      confirmedBarcode &&
+      confirmedName &&
+      !["unknown product", "review needed", "product", "item", "n/a", "na"].includes(confirmedName.toLowerCase())
+    ) {
+      await upsertVerifiedBarcodeCatalogProduct(
+        confirmedProduct,
+        confirmedBarcode,
+        "photo_verified_barcode"
+      );
+    }
 
     setProduct(confirmedProduct);
     setBarcode(confirmedBarcode || "");
