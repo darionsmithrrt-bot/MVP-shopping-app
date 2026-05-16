@@ -13455,7 +13455,7 @@ export default function App() {
               <canvas ref={canvasRef} style={{ display: "none" }} />
             </div>
 
-            {!barcodeReview ? (
+            {!barcodeReview && !unknownBarcodeReview ? (
               <div style={styles.scannerControls}>
                 {!awaitingPhoto ? (!isScanning ? (
                   <div style={{ width: "100%" }}>
