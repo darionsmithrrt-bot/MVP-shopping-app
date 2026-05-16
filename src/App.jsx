@@ -1010,6 +1010,52 @@ const isWeakCatalogProduct = (productLike) => {
   ].includes(rawName);
 };
 
+// ============================================================================
+// BARCODE NORMALIZATION - Handle UPC/EAN mismatch (e.g., leading zero)
+// ============================================================================
+
+const normalizeBarcodeValue = (value) =>
+  String(value || "").trim().replace(/[^0-9A-Za-z]/g, "");
+
+const buildBarcodeLookupCandidates = (value) => {
+  const clean = normalizeBarcodeValue(value);
+  const candidates = [];
+
+  const add = (candidate) => {
+    const normalized = normalizeBarcodeValue(candidate);
+    if (normalized && !candidates.includes(normalized)) {
+      candidates.push(normalized);
+    }
+  };
+
+  add(clean);
+
+  // Scandit/native scanners may report UPC-A as EAN-13 by adding a leading zero.
+  // Example: UPC-A 037000962601 may scan as EAN-13 0037000962601.
+  if (/^0\d{12}$/.test(clean)) {
+    add(clean.slice(1));
+  }
+
+  // Also allow searching the EAN-13 form when the stored value might include the prefix.
+  if (/^\d{12}$/.test(clean)) {
+    add(`0${clean}`);
+  }
+
+  return candidates;
+};
+
+const getPreferredBarcodeCandidate = (value) => {
+  const candidates = buildBarcodeLookupCandidates(value);
+  const clean = normalizeBarcodeValue(value);
+
+  // Prefer UPC-A when Scandit returned an EAN-13 leading-zero version.
+  if (/^0\d{12}$/.test(clean)) {
+    return clean.slice(1);
+  }
+
+  return candidates[0] || clean;
+};
+
 export default function App() {
   // ============================================================================
   // REFS - DOM & Internal State Management
@@ -1061,6 +1107,7 @@ export default function App() {
   // ============================================================================
   const [product, setProduct] = useState(null);
   const [barcodeReview, setBarcodeReview] = useState(null);
+  const [unknownBarcodeReview, setUnknownBarcodeReview] = useState(null);
   const [aiDebug, setAiDebug] = useState(null);
   const [aiDetectedRawText, setAiDetectedRawText] = useState("");
   const [_isSavingCorrection, setIsSavingCorrection] = useState(false);
@@ -3843,6 +3890,7 @@ export default function App() {
 
   const resetContributionFlow = () => {
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setCorrectionSaved(false);
     setLocationSaved(false);
     setPriceConfirmed(false);
@@ -4053,8 +4101,11 @@ export default function App() {
     if (!scannedBarcode) return null;
     if (!selectedStore) return null;
 
+    const candidates = buildBarcodeLookupCandidates(scannedBarcode);
+
     console.info("BEST LOCATION: checking store-specific location", {
       barcode: scannedBarcode,
+      candidates,
       store_id: selectedStore.id,
       store_name: selectedStore.name,
     });
@@ -4067,11 +4118,10 @@ export default function App() {
         .select(
           "id, barcode, aisle, section, shelf, notes, price, price_type, confidence_score, last_confirmed_at, source, avg_price, price_count, price_confidence"
         )
-        .eq("barcode", scannedBarcode)
+        .in("barcode", candidates)
         .eq("store_id", selectedStore.id)
         .order("confidence_score", { ascending: false })
-        .order("last_confirmed_at", { ascending: false })
-        .limit(1);
+        .order("last_confirmed_at", { ascending: false });
 
       if (bestLocationError) {
         throw bestLocationError;
@@ -4087,7 +4137,7 @@ export default function App() {
       let countQuery = supabase
         .from("location_confirmations")
         .select("id", { count: "exact", head: true })
-        .eq("barcode", scannedBarcode)
+        .eq("barcode", bestLocationRow.barcode)
         .eq("action_type", "confirm")
         .eq("aisle", bestLocationRow.aisle)
         .eq("store_id", selectedStore.id);
@@ -4115,6 +4165,12 @@ export default function App() {
         confirmation_count: Number(count || 0),
       };
 
+      console.info("BEST_LOCATION_BARCODE_CANDIDATES", {
+        scannedBarcode,
+        candidates,
+        matchedBarcode: bestLocationRow?.barcode || null,
+      });
+
       setBestKnownLocation(result);
       return result;
     } catch (err) {
@@ -4134,6 +4190,9 @@ export default function App() {
     if (!scannedBarcode) return null;
 
     try {
+      const candidates = buildBarcodeLookupCandidates(scannedBarcode);
+      const preferredCandidate = getPreferredBarcodeCandidate(scannedBarcode);
+
       let data = null;
       let productError = null;
 
@@ -4157,8 +4216,8 @@ export default function App() {
       const preferredResult = await supabase
         .from("catalog_products")
         .select("id, barcode, product_name, image_url, verified_image_url, brand, source, size_value, size_unit, quantity, category")
-        .eq("barcode", scannedBarcode)
-        .maybeSingle();
+        .in("barcode", candidates)
+        .order("barcode", { ascending: true });
 
       data = preferredResult.data;
       productError = preferredResult.error;
@@ -4167,8 +4226,8 @@ export default function App() {
         const fallbackResult = await supabase
           .from("catalog_products")
           .select("id, barcode, product_name, image_url, brand, source, size_value, size_unit, quantity")
-          .eq("barcode", scannedBarcode)
-          .maybeSingle();
+          .in("barcode", candidates)
+          .order("barcode", { ascending: true });
 
         data = fallbackResult.data;
         productError = fallbackResult.error;
@@ -4178,31 +4237,53 @@ export default function App() {
         throw productError;
       }
 
-      if (!data) {
+      let selectedRow = null;
+      if (data && data.length > 0) {
+        // Priority 1: exact match with preferred candidate
+        selectedRow = data.find(row => row.barcode === preferredCandidate);
+        // Priority 2: exact match with original cleaned barcode
+        if (!selectedRow) {
+          const cleanBarcode = normalizeBarcodeValue(scannedBarcode);
+          selectedRow = data.find(row => row.barcode === cleanBarcode);
+        }
+        // Priority 3: first returned row
+        if (!selectedRow) {
+          selectedRow = data[0];
+        }
+      }
+
+      if (!selectedRow) {
         return null;
       }
+
+      console.info("BARCODE_CANDIDATE_LOOKUP", {
+        scannedBarcode,
+        candidates,
+        matchedBarcode: selectedRow?.barcode || null,
+      });
+
       const _scannedImage = getCleanCartImageForProduct({
-        verifiedImageUrl: data?.verified_image_url || null,
-        existingImageUrl: data?.image_url || "",
-        category: data?.category || "",
-        productName: data?.product_name || "",
-        brand: data?.brand || "",
+        verifiedImageUrl: selectedRow?.verified_image_url || null,
+        existingImageUrl: selectedRow?.image_url || "",
+        category: selectedRow?.category || "",
+        productName: selectedRow?.product_name || "",
+        brand: selectedRow?.brand || "",
       });
       return {
-        catalog_id: data?.id || null,
-        name: data?.product_name || "Unknown product",
+        catalog_id: selectedRow?.id || null,
+        name: selectedRow?.product_name || "Unknown product",
         image: _scannedImage,
-        image_url: data?.image_url || null,
-        verified_image_url: data?.verified_image_url || null,
+        image_url: selectedRow?.image_url || null,
+        verified_image_url: selectedRow?.verified_image_url || null,
         cart_image_url: _scannedImage,
-        raw_photo_url: data?.image_url || null,
-        barcode: data?.barcode || scannedBarcode,
-        brand: data?.brand || "",
-        category: data?.category || "",
-        size_value: data?.size_value || "",
-        size_unit: data?.size_unit || "",
-        quantity: data?.quantity || "",
-        source: data?.source || "catalog",
+        raw_photo_url: selectedRow?.image_url || null,
+        barcode: selectedRow?.barcode || scannedBarcode,
+        brand: selectedRow?.brand || "",
+        category: selectedRow?.category || "",
+        size_value: selectedRow?.size_value || "",
+        size_unit: selectedRow?.size_unit || "",
+        quantity: selectedRow?.quantity || "",
+        source: selectedRow?.source || "catalog",
       };
     } catch (err) {
       console.error("KNOWN PRODUCT LOAD ERROR:", err);
@@ -4215,49 +4296,65 @@ export default function App() {
   const resolveBarcodeProductByBarcode = async (barcode) => {
     if (!barcode) return null;
     try {
-      const { data, error } = await supabase.functions.invoke(
-        "resolve-barcode-product",
-        { body: { barcode } },
-      );
-      if (error) {
-        console.warn("BARCODE_RESOLVER_INVOKE_ERROR", error);
-        return null;
+      const candidates = buildBarcodeLookupCandidates(barcode);
+      console.info("BARCODE_RESOLVER_CANDIDATES", { barcode, candidates });
+
+      for (const candidate of candidates) {
+        const { data, error } = await supabase.functions.invoke(
+          "resolve-barcode-product",
+          { body: { barcode: candidate } },
+        );
+
+        const found = !error && data?.found;
+        const cp = data?.catalog_product;
+
+        console.info("BARCODE_RESOLVER_CANDIDATE_RESULT", {
+          requestedBarcode: candidate,
+          found: Boolean(found),
+          product_name: cp?.product_name || null,
+        });
+
+        if (error) {
+          console.warn("BARCODE_RESOLVER_INVOKE_ERROR", error);
+          continue;
+        }
+
+        if (!found || !cp?.product_name) continue;
+
+        const scannedImage = getCleanCartImageForProduct({
+          verifiedImageUrl: cp.verified_image_url || null,
+          existingImageUrl: cp.image_url || null,
+          category: cp.category || "",
+        });
+
+        // Fields intentionally excluded from this product object (not catalog_products columns):
+        // resolver_confidence — app-level only, logged but not stored
+        console.info("BARCODE_RESOLVER_SCHEMA_FIELD_SKIPPED", {
+          skipped: ["resolver_confidence", "canonical_product_key"],
+          reason: "not safe to write: resolver_confidence is app-only; canonical_product_key is DB-computed",
+        });
+
+        return {
+          catalog_id: null,
+          name: cp.product_name,
+          image: scannedImage,
+          image_url: cp.image_url || null,
+          verified_image_url: cp.verified_image_url || null,
+          cart_image_url: scannedImage,
+          raw_photo_url: null,
+          barcode: candidate,
+          brand: cp.brand || "",
+          category: cp.category || "",
+          size_value: cp.size_value || "",
+          size_unit: cp.size_unit || "",
+          quantity: cp.quantity || "",
+          display_size: cp.display_size || "",
+          source: cp.source || data.source || "barcode_lookup",
+          resolver_confidence: data.confidence || 0,
+        };
       }
-      // Response shape: { found, confidence, source, catalog_product: {...}, raw_sources: [...] }
-      const cp = data?.catalog_product;
-      if (!data?.found || !cp?.product_name) return null;
 
-      const scannedImage = getCleanCartImageForProduct({
-        verifiedImageUrl: cp.verified_image_url || null,
-        existingImageUrl: cp.image_url || null,
-        category: cp.category || "",
-      });
-
-      // Fields intentionally excluded from this product object (not catalog_products columns):
-      // resolver_confidence — app-level only, logged but not stored
-      console.info("BARCODE_RESOLVER_SCHEMA_FIELD_SKIPPED", {
-        skipped: ["resolver_confidence", "canonical_product_key"],
-        reason: "not safe to write: resolver_confidence is app-only; canonical_product_key is DB-computed",
-      });
-
-      return {
-        catalog_id: null,
-        name: cp.product_name,
-        image: scannedImage,
-        image_url: cp.image_url || null,
-        verified_image_url: cp.verified_image_url || null,
-        cart_image_url: scannedImage,
-        raw_photo_url: null,
-        barcode,
-        brand: cp.brand || "",
-        category: cp.category || "",
-        size_value: cp.size_value || "",
-        size_unit: cp.size_unit || "",
-        quantity: cp.quantity || "",
-        display_size: cp.display_size || "",
-        source: cp.source || data.source || "barcode_lookup",
-        resolver_confidence: data.confidence || 0,
-      };
+      return null;
     } catch (err) {
       console.warn("BARCODE_RESOLVER_ERROR", err);
       return null;
@@ -4454,6 +4551,7 @@ export default function App() {
     });
 
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setProduct(null);
     setCorrectionForm({
       product_name: "",
@@ -4482,6 +4580,7 @@ export default function App() {
     });
 
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setProduct(null);
     setCorrectionForm({
       product_name: "",
@@ -4503,6 +4602,62 @@ export default function App() {
     await startLivePreview();
   };
 
+  const handleUnknownBarcodeScanAgain = async () => {
+    const scannedBarcode = unknownBarcodeReview?.barcode || "";
+
+    console.info("UNKNOWN_BARCODE_SCAN_AGAIN", {
+      barcode: scannedBarcode || null,
+    });
+
+    setUnknownBarcodeReview(null);
+    setProduct(null);
+    setCorrectionForm({
+      product_name: "",
+      brand: "",
+      category: "",
+    });
+    setBestKnownLocation(null);
+    setLocationSaved(false);
+    setAwaitingPhoto(false);
+    setError("");
+    setStatus("Scan again. Point camera at the correct barcode.");
+
+    await stopScanner();
+
+    setTimeout(() => {
+      startScanner();
+    }, 150);
+  };
+
+  const handleUnknownBarcodeUsePhotos = async () => {
+    const scannedBarcode = unknownBarcodeReview?.barcode || "";
+
+    console.info("UNKNOWN_BARCODE_PHOTO_FALLBACK", {
+      barcode: scannedBarcode || null,
+    });
+
+    setUnknownBarcodeReview(null);
+    setProduct(null);
+    setCorrectionForm({
+      product_name: "",
+      brand: "",
+      category: "",
+    });
+    setBestKnownLocation(null);
+    setLocationSaved(false);
+    setOptionalBarcodeInput(scannedBarcode);
+    setPhotoVerifiedBarcode(scannedBarcode);
+    setShowOptionalBarcodeInput(Boolean(scannedBarcode));
+    setBarcode(scannedBarcode);
+    setSubmissionMethod("photo_verified_barcode");
+    setAwaitingPhoto(true);
+    setError("");
+    setStatus("Use photos to identify this item. The scanned barcode will be attached after confirmation.");
+
+    await stopScanner();
+    await startLivePreview();
+  };
+
   const handleScannedBarcodeLookup = async (
     scannedBarcode,
     {
@@ -4514,15 +4669,24 @@ export default function App() {
       onUnknownBarcode = null,
     } = {}
   ) => {
-    const trimmedBarcode = String(scannedBarcode || "").trim();
+    const rawScannedBarcode = String(scannedBarcode || "").trim();
+    const trimmedBarcode = getPreferredBarcodeCandidate(rawScannedBarcode);
+    const barcodeCandidates = buildBarcodeLookupCandidates(rawScannedBarcode);
+
     if (!trimmedBarcode) return { knownProduct: null, knownLocation: null };
 
     setBarcode(trimmedBarcode);
     setStatus(statusMessage);
 
+    console.info("BARCODE_LOOKUP_NORMALIZED", {
+      rawScannedBarcode,
+      trimmedBarcode,
+      barcodeCandidates,
+    });
+
     const [knownProduct, knownLocation] = await Promise.all([
-      loadKnownProduct(trimmedBarcode),
-      loadBestKnownLocation(trimmedBarcode),
+      loadKnownProduct(rawScannedBarcode),
+      loadBestKnownLocation(rawScannedBarcode),
     ]);
 
     if (knownProduct && !isWeakCatalogProduct(knownProduct)) {
@@ -4542,7 +4706,7 @@ export default function App() {
     setStatus("Barcode detected. Searching product database...");
     let resolvedProduct = null;
     try {
-      resolvedProduct = await resolveBarcodeProductByBarcode(trimmedBarcode);
+      resolvedProduct = await resolveBarcodeProductByBarcode(rawScannedBarcode);
     } catch (resolverErr) {
       console.warn("BARCODE_RESOLVER_ERROR", resolverErr);
     }
@@ -4566,25 +4730,18 @@ export default function App() {
       return { knownProduct: resolvedProduct, knownLocation, awaitingConfirmation: true };
     }
 
-    // ── Photo fallback: resolver found nothing ────────────────────────────────
+    // ── Unknown barcode: show review card with options ────────────────────────
     console.info("BARCODE_RESOLVER_NOT_FOUND", { barcode: trimmedBarcode });
+    setUnknownBarcodeReview({
+      barcode: trimmedBarcode,
+      rawBarcode: rawScannedBarcode,
+      candidates: barcodeCandidates,
+    });
     setProduct(null);
-    setAwaitingPhoto(true);
-    setStatus(unknownStatusMessage);
-
-    if (autoOpenLivePreview && previewDelayMs > 0) {
-      transitionTimeoutRef.current = setTimeout(() => {
-        startLivePreview();
-      }, previewDelayMs);
-    } else if (autoOpenLivePreview) {
-      await startLivePreview();
-    }
-
-    if (typeof onUnknownBarcode === "function") {
-      await onUnknownBarcode({ trimmedBarcode });
-    }
-
-    return { knownProduct: null, knownLocation: null };
+    setAwaitingPhoto(false);
+    setStatus("Barcode not recognized. Scan again or use photos.");
+    await stopScanner();
+    return { knownProduct: null, knownLocation: null, awaitingUnknownBarcodeDecision: true };
   };
 
   const startScanner = async () => {
@@ -4599,6 +4756,7 @@ export default function App() {
     setError("");
     setStatus("Starting scanner...");
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setProduct(null);
     setBarcode("");
     setAwaitingPhoto(false);
@@ -9230,6 +9388,7 @@ export default function App() {
   const handleStartPhotoFirst = async () => {
     setError("");
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setSubmissionMethod("photo-first");
     setBarcode("");
     resetAiPhotoState();
@@ -12977,7 +13136,60 @@ export default function App() {
             </div>
           )}
 
-          {!barcodeReview ? (
+          {unknownBarcodeReview && (
+            <div
+              style={{
+                border: "2px solid #fca5a5",
+                background: "#fef2f2",
+                borderRadius: 18,
+                padding: 16,
+                marginBottom: 16,
+                boxShadow: "0 10px 24px rgba(15, 23, 42, 0.08)",
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 900, color: "#dc2626", textTransform: "uppercase", letterSpacing: 0.5 }}>
+                Barcode not recognized
+              </div>
+
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
+                We scanned this barcode, but could not match it to a product yet.
+              </div>
+
+              <div style={{ marginTop: 14, padding: 12, background: "#fff", borderRadius: 12, border: "1px solid #fed7aa" }}>
+                <div style={{ fontSize: 13, color: "#64748b", marginBottom: 4 }}>
+                  Barcode:
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", fontFamily: "monospace" }}>
+                  {unknownBarcodeReview.barcode}
+                </div>
+                {unknownBarcodeReview.candidates && unknownBarcodeReview.candidates.length > 1 && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#64748b" }}>
+                    Also trying: {unknownBarcodeReview.candidates.slice(1).join(", ")}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+                <button
+                  type="button"
+                  onClick={handleUnknownBarcodeScanAgain}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Scan again
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleUnknownBarcodeUsePhotos}
+                  style={{ ...styles.libraryButton, width: "100%", minHeight: 50 }}
+                >
+                  Use photos to identify item
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!barcodeReview && !unknownBarcodeReview ? (
             <>
               <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 10 }}>
                 <button
@@ -13211,7 +13423,7 @@ export default function App() {
             ) : null}
           </div>
 
-          {!barcodeReview && (awaitingPhoto || capturedPhotos.length > 0) && (
+          {!barcodeReview && !unknownBarcodeReview && (awaitingPhoto || capturedPhotos.length > 0) && (
             <div style={styles.photoPromptBox}>
               {/* -- Header -- */}
               <div style={{
