@@ -2676,6 +2676,18 @@ export default function App() {
   }, [unknownBarcodeReview]);
 
   useEffect(() => {
+    if (barcodeReview || unknownBarcodeReview) {
+      setActivePanel(null);
+      setLocationStep("aisle");
+      setStatus(
+        barcodeReview
+          ? "Confirm the barcode result before adding location or price."
+          : "Barcode not recognized. Scan again or use photos."
+      );
+    }
+  }, [barcodeReview, unknownBarcodeReview]);
+
+  useEffect(() => {
     let isMounted = true;
 
     const loadAuthProfileWithRecovery = async (user) => {
@@ -3654,7 +3666,15 @@ export default function App() {
       brand: currentProductBrand,
     })
   );
-  const effectiveScreen = activePanel === "location" ? "location" : activeScreen;
+  const isBarcodeDecisionBlocking = () =>
+    Boolean(barcodeReview || unknownBarcodeReview);
+
+  const effectiveScreen =
+    isBarcodeDecisionBlocking()
+      ? "identify"
+      : activePanel === "location"
+        ? "location"
+        : activeScreen;
 
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -4500,7 +4520,7 @@ export default function App() {
       source,
       onKnownProduct,
     });
-    setStatus("Confirm the barcode result before continuing.");
+    setStatus("Confirm the barcode result before adding location or price.");
   };
 
   const handleAcceptBarcodeReview = async () => {
@@ -4562,7 +4582,17 @@ export default function App() {
 
     if (!confirmedLocation) {
       setLocationSaved(false);
-      openLocationPanel();
+      const barcodeWasConfirmed = true;
+
+      if (!barcodeWasConfirmed) {
+        console.info("BARCODE_REVIEW_BLOCKED_LOCATION_OPEN", {
+          reason: "not_confirmed",
+          barcode: confirmedBarcode,
+        });
+        return;
+      }
+
+      openLocationPanel({ allowConfirmedBarcodeReview: barcodeWasConfirmed });
       setLocationPanelMode("quick");
       setLocationStep("aisle");
       setStatus("Barcode confirmed. Add location to contribute store intelligence.");
@@ -4875,9 +4905,7 @@ export default function App() {
 
                 if (!knownLocation) {
                   setLocationSaved(false);
-                  openLocationPanel();
-                  setLocationPanelMode("quick");
-                  setLocationStep("aisle");
+                  setStatus("Barcode confirmed. Add location after product confirmation.");
                 }
 
                 setAwaitingPhoto(false);
@@ -4886,7 +4914,7 @@ export default function App() {
                 setStatus(
                   knownLocation
                     ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
-                    : "Known product found. Add location to contribute store intelligence."
+                    : "Barcode confirmed. Add location after product confirmation."
                 );
 
                 await stopScanner();
@@ -8690,7 +8718,16 @@ export default function App() {
     }
   }
 
-  const openLocationPanel = () => {
+  const openLocationPanel = ({ allowConfirmedBarcodeReview = false } = {}) => {
+    if (isBarcodeDecisionBlocking() && !allowConfirmedBarcodeReview) {
+      console.info("BARCODE_REVIEW_BLOCKED_LOCATION_OPEN", {
+        barcode: barcodeReview?.barcode || unknownBarcodeReview?.barcode || barcode || null,
+      });
+      setError("Confirm the scanned product before adding location or price.");
+      setStatus("Confirm the barcode result first.");
+      return;
+    }
+
     setActiveScreen("identify");
     setActivePanel("location");
     setError("");
@@ -10165,15 +10202,13 @@ export default function App() {
         }
 
         if (!knownLocation) {
-          openLocationPanel();
-          setLocationPanelMode("quick");
-          setLocationStep("aisle");
+          setStatus("Barcode confirmed. Add location after product confirmation.");
         }
 
         setStatus(
           knownLocation
             ? "Known product found from barcode. Added to scan contributions. Add to your shopping list if needed."
-            : "Known product found from barcode. Add location to contribute store intelligence."
+            : "Barcode confirmed. Add location after product confirmation."
         );
       },
     });
@@ -10228,15 +10263,13 @@ export default function App() {
 
         if (!knownLocation) {
           setLocationSaved(false);
-          openLocationPanel();
-          setLocationPanelMode("quick");
-          setLocationStep("aisle");
+          setStatus("Barcode confirmed. Add location after product confirmation.");
         }
 
         setStatus(
           knownLocation
             ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
-            : "Known product found. Add location to contribute store intelligence."
+            : "Barcode confirmed. Add location after product confirmation."
         );
       },
     });
@@ -10257,7 +10290,7 @@ export default function App() {
     if (!product || locationSaved) return;
 
     if (
-      barcodeReview ||
+      isBarcodeDecisionBlocking() ||
       showAiSummaryCard ||
       awaitingProductConfirmation ||
       isPhotoVerifiedBarcodeReviewActive()
@@ -10275,6 +10308,7 @@ export default function App() {
 
   const statusOpensLocationPanel =
     Boolean(product) &&
+    !isBarcodeDecisionBlocking() &&
     !locationSaved &&
     [
       "Add the location for this item",
@@ -13188,7 +13222,7 @@ export default function App() {
               </div>
 
               <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
-                Confirm the barcode result before continuing.
+                Confirm the barcode result before adding location or price.
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "72px 1fr", gap: 12, alignItems: "center", marginTop: 14 }}>
