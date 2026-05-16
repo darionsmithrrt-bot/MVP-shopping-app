@@ -1114,6 +1114,7 @@ export default function App() {
   const [photoAnalysisStatus, setPhotoAnalysisStatus] = useState('idle'); // 'idle'|'uploading'|'analyzing'|'done'|'error'
   const [awaitingProductConfirmation, setAwaitingProductConfirmation] = useState(false);
   const [optionalBarcodeInput, setOptionalBarcodeInput] = useState("");
+  const [photoVerifiedBarcode, setPhotoVerifiedBarcode] = useState("");
   const [showOptionalBarcodeInput, setShowOptionalBarcodeInput] = useState(false);
   const [editingCartItemIndex, setEditingCartItemIndex] = useState(null);
   const [cartEditForm, setCartEditForm] = useState(null);
@@ -3836,6 +3837,7 @@ export default function App() {
     setShowAiSummaryCard(false);
     setAwaitingProductConfirmation(false);
     setOptionalBarcodeInput("");
+    setPhotoVerifiedBarcode("");
     setShowOptionalBarcodeInput(false);
   };
 
@@ -4489,6 +4491,7 @@ export default function App() {
     setBestKnownLocation(null);
     setLocationSaved(false);
     setOptionalBarcodeInput(rejectedBarcode);
+    setPhotoVerifiedBarcode(rejectedBarcode);
     setShowOptionalBarcodeInput(Boolean(rejectedBarcode));
     setBarcode(rejectedBarcode);
     setSubmissionMethod("photo_verified_barcode");
@@ -4752,7 +4755,11 @@ export default function App() {
       console.log("FILES RECEIVED:", [file]);
       console.log("FILE TYPES:", [file].map((f) => f.type));
       console.log("FILE SIZE:", [file].map((f) => f.size));
-      setSubmissionMethod("camera");
+      setSubmissionMethod((prev) =>
+        prev === "photo_verified_barcode" || String(photoVerifiedBarcode || "").trim()
+          ? "photo_verified_barcode"
+          : "camera"
+      );
       setCapturedPhotos((prev) => {
         if (prev.length >= MAX_PHOTOS) return prev;
         const role = getRoleByPhotoIndex(prev.length);
@@ -4788,7 +4795,11 @@ export default function App() {
     console.log("FILES RECEIVED:", files);
     console.log("FILE TYPES:", files.map((f) => f.type));
     console.log("FILE SIZE:", files.map((f) => f.size));
-    setSubmissionMethod(source);
+    setSubmissionMethod((prev) =>
+      prev === "photo_verified_barcode" || String(photoVerifiedBarcode || "").trim()
+        ? "photo_verified_barcode"
+        : source
+    );
     setCapturedPhotos((prev) => {
       if (prev.length >= MAX_PHOTOS) return prev;
       const slotsLeft = Math.max(MAX_PHOTOS - prev.length, 0);
@@ -4845,9 +4856,11 @@ export default function App() {
     setError("");
     setAiDebug(null);
 
-    const normalizedBarcode = String(barcode || "").trim();
+    const pendingPhotoVerifiedBarcode = String(photoVerifiedBarcode || "").trim();
+    const normalizedBarcode = String(pendingPhotoVerifiedBarcode || barcode || "").trim();
     const isPhotoVerifiedBarcodeFlow =
-      submissionMethod === "photo_verified_barcode" && Boolean(normalizedBarcode);
+      Boolean(pendingPhotoVerifiedBarcode) ||
+      (submissionMethod === "photo_verified_barcode" && Boolean(normalizedBarcode));
 
     const temporaryPhotoKey = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const productKey = isPhotoVerifiedBarcodeFlow
@@ -9272,8 +9285,11 @@ export default function App() {
       product_identity_confirmed: true,
     };
 
+    const isConfirmedPhotoVerifiedBarcode =
+      submissionMethod === "photo_verified_barcode" || Boolean(String(photoVerifiedBarcode || "").trim());
+
     if (
-      submissionMethod === "photo_verified_barcode" &&
+      isConfirmedPhotoVerifiedBarcode &&
       confirmedBarcode &&
       productName &&
       !["unknown product", "review needed", "product", "item", "n/a", "na"].includes(productName.toLowerCase())
@@ -9307,6 +9323,7 @@ export default function App() {
       shelf: "",
       notes: "",
     }));
+    setPhotoVerifiedBarcode("");
     setStatus("Product confirmed. Add location and price.");
   };
 
@@ -9327,9 +9344,11 @@ export default function App() {
     };
 
     const confirmedName = String(confirmedProduct?.name || confirmedProduct?.product_name || "").trim();
+    const isConfirmedPhotoVerifiedBarcode =
+      submissionMethod === "photo_verified_barcode" || Boolean(String(photoVerifiedBarcode || "").trim());
 
     if (
-      submissionMethod === "photo_verified_barcode" &&
+      isConfirmedPhotoVerifiedBarcode &&
       confirmedBarcode &&
       confirmedName &&
       !["unknown product", "review needed", "product", "item", "n/a", "na"].includes(confirmedName.toLowerCase())
@@ -9351,6 +9370,7 @@ export default function App() {
     setLocationPanelMode("quick");
     setLocationStep("aisle");
     setLocationSaved(false);
+    setPhotoVerifiedBarcode("");
     setStatus("AI summary confirmed. Add location and price.");
   };
 
@@ -9880,9 +9900,33 @@ export default function App() {
 
   const handleNativeScanditBarcodeScanned = async ({ barcode: scannedBarcode, symbology }) => {
     console.info("NATIVE_SCANDIT_BARCODE_RECEIVED", { barcode: scannedBarcode, symbology });
-    setSubmissionMethod("native_scandit");
 
-    await handleScannedBarcodeLookup(scannedBarcode, {
+    const cleanScannedBarcode = String(scannedBarcode || "").trim();
+    if (!cleanScannedBarcode) {
+      setError("No barcode value was received from the scanner.");
+      setStatus("Scan failed. Try again.");
+      return;
+    }
+
+    console.info("SCANDIT_SCANNER_CLOSED_FOR_REVIEW", {
+      barcode: cleanScannedBarcode,
+      symbology,
+    });
+
+    setSubmissionMethod("native_scandit");
+    setShowScanditCapacitorScannerTest(false);
+    setActiveScreen("identify");
+    setActivePanel(null);
+    setError("");
+    setStatus("Barcode detected. Preparing confirmation...");
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    console.info("NATIVE_SCANDIT_HANDOFF_TO_REVIEW_GATE", {
+      barcode: cleanScannedBarcode,
+    });
+
+    await handleScannedBarcodeLookup(cleanScannedBarcode, {
       statusMessage: "Barcode detected. Checking product and best known location...",
       unknownStatusMessage: "Barcode detected. Product not found yet. Capture product photos to identify it.",
       autoOpenLivePreview: false,
