@@ -4577,7 +4577,6 @@ export default function App() {
         knownProduct: finalProduct,
         knownLocation: confirmedLocation,
       });
-      return;
     }
 
     if (!confirmedLocation) {
