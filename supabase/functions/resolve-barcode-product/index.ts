@@ -117,9 +117,52 @@ const parseSize = (raw: unknown) => {
   };
 };
 
+const parseOpenFoodFactsSize = (product: Record<string, unknown>) => {
+  const quantity = firstText(product?.quantity);
+  if (quantity) return parseSize(quantity);
+
+  const productQuantity = firstText(product?.product_quantity);
+  const productQuantityUnit = firstText(
+    product?.product_quantity_unit,
+    product?.quantity_unit,
+    product?.product_unit,
+    product?.unit,
+  );
+
+  if (productQuantity && productQuantityUnit) {
+    return parseSize(`${productQuantity} ${productQuantityUnit}`);
+  }
+
+  if (productQuantity) {
+    return {
+      size_value: productQuantity,
+      size_unit: "",
+      quantity: productQuantity,
+      display_size: productQuantity,
+    };
+  }
+
+  return parseSize("");
+};
+
 const safeImageUrl = (value: unknown) => {
   const text = cleanText(value);
   return /^https?:\/\//i.test(text) ? text : "";
+};
+
+const firstSafeImageUrl = (...values: unknown[]) => {
+  for (const value of values) {
+    if (Array.isArray(value)) {
+      const nested = firstSafeImageUrl(...value);
+      if (nested) return nested;
+      continue;
+    }
+
+    const imageUrl = safeImageUrl(value);
+    if (imageUrl) return imageUrl;
+  }
+
+  return "";
 };
 
 const makeCatalogProduct = (
@@ -160,8 +203,7 @@ const normalizeExternalProduct = (
     .toLowerCase();
 
   const isCinnamonToastCrunch =
-    /(?:^|0)16000125933\b/.test(barcode) ||
-    (combined.includes("cinnamon toast crunch") && combined.includes("general mills"));
+    combined.includes("cinnamon toast crunch") && combined.includes("general mills");
 
   if (isCinnamonToastCrunch && combined.includes("cinnamon toast crunch")) {
     return makeCatalogProduct("016000125933", {
@@ -310,7 +352,7 @@ const lookupOpenFoodFacts = async (barcode: string) => {
 
   const json = await response.json();
   const product = json?.status === 1 ? json?.product : null;
-  const productName = firstText(product?.product_name_en, product?.product_name);
+  const productName = firstText(product?.product_name, product?.product_name_en);
   if (!isConfidentName(productName)) return null;
 
   const brand = firstText(String(product?.brands || "").split(",")[0]);
@@ -322,8 +364,16 @@ const lookupOpenFoodFacts = async (barcode: string) => {
         product?.categories,
       )
     : firstText(product?.categories);
-  const size = parseSize(product?.quantity);
-  const imageUrl = safeImageUrl(product?.image_front_url || product?.image_url);
+  const size = parseOpenFoodFactsSize(product);
+  const imageUrl = firstSafeImageUrl(
+    product?.image_front_url,
+    product?.selected_images?.front?.display?.en,
+    product?.selected_images?.front?.small?.en,
+    product?.selected_images?.front?.thumb?.en,
+    product?.image_url,
+    product?.image_small_url,
+    product?.image_thumb_url,
+  );
   const confidence = brand && size.size_value ? 0.88 : brand ? 0.82 : 0.72;
 
   const catalogProduct = normalizeExternalProduct(barcode, {
@@ -331,6 +381,7 @@ const lookupOpenFoodFacts = async (barcode: string) => {
     brand,
     category,
     ...size,
+    image_url: imageUrl,
     verified_image_url: imageUrl,
   });
   if (!catalogProduct) return null;
