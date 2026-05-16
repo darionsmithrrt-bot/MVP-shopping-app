@@ -6474,6 +6474,33 @@ export default function App() {
   };
 
   const handleSaveLocation = async () => {
+    if (barcodeReview) {
+      console.info("BARCODE_REVIEW_BLOCKED_LOCATION_SAVE", {
+        barcode: barcodeReview?.barcode || barcode || null,
+      });
+      setError("Confirm the scanned product before saving location or price.");
+      setStatus("Confirm the barcode result first.");
+      return;
+    }
+
+    if (unknownBarcodeReview) {
+      setError("Confirm the barcode result first.");
+      setStatus("Confirm the barcode result first.");
+      return;
+    }
+
+    if (awaitingProductConfirmation) {
+      setError("Confirm the photo result before saving location or price.");
+      setStatus("Confirm the barcode result first.");
+      return;
+    }
+
+    if (submissionMethod === "photo_verified_barcode" && showAiSummaryCard) {
+      setError("Confirm the photo result before saving location or price.");
+      setStatus("Confirm the barcode result first.");
+      return;
+    }
+
     if (!selectedStore) {
       setError("Select a store before saving item location");
       return;
@@ -13157,11 +13184,11 @@ export default function App() {
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 900, color: "#2563eb", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                Confirm barcode result
+                Is this the right item?
               </div>
 
               <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
-                Is this the product you scanned?
+                Confirm the barcode result before continuing.
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "72px 1fr", gap: 12, alignItems: "center", marginTop: 14 }}>
@@ -13195,7 +13222,7 @@ export default function App() {
                   onClick={handleAcceptBarcodeReview}
                   style={{ ...styles.scanButton, width: "100%", minHeight: 52 }}
                 >
-                  Yes, continue
+                  Yes, this is correct
                 </button>
 
                 <button
@@ -13203,7 +13230,7 @@ export default function App() {
                   onClick={handleBarcodeReviewScanAgain}
                   style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
                 >
-                  Wrong item - scan again
+                  No, scan again
                 </button>
 
                 <button
@@ -13211,7 +13238,7 @@ export default function App() {
                   onClick={handleBarcodeReviewUsePhotos}
                   style={{ ...styles.libraryButton, width: "100%", minHeight: 50 }}
                 >
-                  Wrong item - use photos
+                  No, use photos
                 </button>
               </div>
             </div>
