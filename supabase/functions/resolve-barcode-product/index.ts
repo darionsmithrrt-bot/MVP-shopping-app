@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts" | "upcitemdb";
+type ResolverSource = "catalog_products" | "product_locations" | "open_food_facts" | "external_barcode_lookup";
 
 type CatalogProduct = {
   barcode: string;
@@ -17,9 +17,8 @@ type CatalogProduct = {
   size_value: string;
   size_unit: string;
   quantity: string;
-  display_size: string;
-  image_url: string;
-  verified_image_url: string;
+  image_url: string | null;
+  verified_image_url: string | null;
   source: "barcode_resolver";
 };
 
@@ -66,11 +65,6 @@ const isWeakProductName = (value: unknown) => {
 const isConfidentName = (value: unknown) => {
   const text = cleanText(value);
   return !isWeakProductName(text) && text.length >= 3 && /[A-Za-z]/.test(text);
-};
-
-const normalizeBarcode = (value: unknown) => {
-  const barcode = cleanText(value);
-  return /^\d{8,14}$/.test(barcode) ? barcode : "";
 };
 
 const buildBarcodeCandidates = (value: unknown) => {
@@ -139,9 +133,8 @@ const makeCatalogProduct = (
   size_value: cleanText(fields.size_value),
   size_unit: cleanText(fields.size_unit),
   quantity: cleanText(fields.quantity),
-  display_size: cleanText(fields.display_size),
-  image_url: safeImageUrl(fields.image_url),
-  verified_image_url: safeImageUrl(fields.verified_image_url),
+  image_url: safeImageUrl(fields.image_url) || null,
+  verified_image_url: safeImageUrl(fields.verified_image_url) || null,
   source: "barcode_resolver",
 });
 
@@ -160,7 +153,6 @@ const normalizeExternalProduct = (
     fields.category,
     fields.size_value,
     fields.size_unit,
-    fields.display_size,
     fields.quantity,
   ]
     .map(cleanText)
@@ -179,7 +171,6 @@ const normalizeExternalProduct = (
       size_value: "16.8",
       size_unit: "oz",
       quantity: "1",
-      display_size: "16.8 oz",
       image_url: fields.image_url || "",
       verified_image_url: fields.verified_image_url || fields.image_url || "",
     });
@@ -243,7 +234,6 @@ const lookupCatalogProducts = async (
       size_value: data.size_value || fallbackSize.size_value,
       size_unit: data.size_unit || fallbackSize.size_unit,
       quantity: data.quantity || fallbackSize.quantity,
-      display_size: fallbackSize.display_size,
       image_url: data.image_url || "",
       verified_image_url: data.verified_image_url || "",
     }),
@@ -302,7 +292,6 @@ const lookupProductLocations = async (
       size_value: String(row.size_value || ""),
       size_unit: String(row.size_unit || ""),
       quantity: displaySize,
-      display_size: displaySize,
     }),
     [{ source: "product_locations", row }],
   );
@@ -355,53 +344,6 @@ const lookupOpenFoodFacts = async (barcode: string) => {
   );
 };
 
-const lookupUpcItemDb = async (barcode: string) => {
-  console.log("BARCODE_RESOLVER_UPCITEMDB_START", { barcode });
-
-  const response = await fetch(
-    `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(barcode)}`,
-    {
-      headers: {
-        "User-Agent": "mvp-app-barcode-resolver/1.0",
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(6000),
-    },
-  );
-
-  if (!response.ok) return null;
-
-  const json = await response.json();
-  const item = Array.isArray(json?.items) ? json.items[0] : null;
-  const productName = firstText(item?.title, item?.description);
-  if (!isConfidentName(productName)) return null;
-
-  const brand = firstText(item?.brand);
-  const category = firstText(item?.category);
-  const size = parseSize(firstText(item?.size, item?.title, item?.description));
-  const imageUrl = safeImageUrl(
-    Array.isArray(item?.images) ? item.images.find((image: unknown) => safeImageUrl(image)) : "",
-  );
-
-  const catalogProduct = normalizeExternalProduct(barcode, {
-    product_name: productName,
-    brand,
-    category,
-    ...size,
-    image_url: imageUrl,
-    verified_image_url: imageUrl,
-  });
-  if (!catalogProduct) return null;
-
-  return foundResponse(
-    catalogProduct.barcode || barcode,
-    brand && size.size_value ? 0.86 : brand ? 0.8 : 0.72,
-    "upcitemdb",
-    catalogProduct,
-    [{ source: "upcitemdb", item }],
-  );
-};
-
 // Test barcode:
 // 016000125933
 // Expected:
@@ -440,40 +382,38 @@ serve(async (req) => {
   try {
     for (const barcode of barcodeCandidates) {
       if (supabase) {
+        console.log("BARCODE_RESOLVER_CATALOG_START", { barcode });
         const catalogResult = await lookupCatalogProducts(supabase, barcode);
         if (catalogResult) {
+          console.log("BARCODE_RESOLVER_CATALOG_FOUND", { barcode });
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: catalogResult.source });
           return jsonResponse(catalogResult);
         }
         console.log("BARCODE_RESOLVER_CATALOG_MISS", { barcode });
 
+        console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_START", { barcode });
         const locationResult = await lookupProductLocations(supabase, barcode);
         if (locationResult) {
+          console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_FOUND", { barcode });
           console.log("BARCODE_RESOLVER_FOUND", { barcode, source: locationResult.source });
           return jsonResponse(locationResult);
         }
         console.log("BARCODE_RESOLVER_PRODUCT_LOCATIONS_MISS", { barcode });
       }
 
+      console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_START", { barcode });
       const offResult = await lookupOpenFoodFacts(barcode);
       if (offResult && offResult.confidence >= 0.72) {
+        console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_FOUND", { barcode });
         console.log("BARCODE_RESOLVER_FOUND", { barcode, source: offResult.source });
         return jsonResponse(offResult);
       }
       console.log("BARCODE_RESOLVER_OPEN_FOOD_FACTS_MISS", { barcode });
-
-      const upcItemDbResult = await lookupUpcItemDb(barcode);
-      if (upcItemDbResult && upcItemDbResult.confidence >= 0.72) {
-        console.log("BARCODE_RESOLVER_UPCITEMDB_FOUND", {
-          barcode,
-          product_name: upcItemDbResult.catalog_product.product_name,
-        });
-        console.log("BARCODE_RESOLVER_FOUND", { barcode, source: upcItemDbResult.source });
-        return jsonResponse(upcItemDbResult);
-      }
-      console.log("BARCODE_RESOLVER_UPCITEMDB_MISS", { barcode });
     }
 
+    console.log("BARCODE_RESOLVER_EXTERNAL_SKIPPED", {
+      reason: "no_configured_external_barcode_provider",
+    });
     console.log("BARCODE_RESOLVER_NOT_FOUND", { candidates: barcodeCandidates });
     return notFoundResponse();
   } catch (err) {
