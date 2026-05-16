@@ -9989,6 +9989,17 @@ export default function App() {
   const handleOpenLocationFromStatus = () => {
     if (!product || locationSaved) return;
 
+    if (
+      barcodeReview ||
+      showAiSummaryCard ||
+      awaitingProductConfirmation ||
+      isPhotoVerifiedBarcodeReviewActive()
+    ) {
+      setError("Confirm the product first, then add location.");
+      setStatus("Confirm the product first, then add location.");
+      return;
+    }
+
     setError("");
     openLocationPanel();
     setLocationPanelMode("quick");
@@ -13466,7 +13477,13 @@ export default function App() {
             </button>
           ) : null}
 
-          {product && !locationSaved && activePanel !== "location" ? (
+          {product &&
+          !locationSaved &&
+          activePanel !== "location" &&
+          !barcodeReview &&
+          !showAiSummaryCard &&
+          !awaitingProductConfirmation &&
+          !isPhotoVerifiedBarcodeReviewActive() ? (
             <div style={{ ...styles.infoBox, marginTop: 12, borderColor: "#f59e0b", background: "#fffbeb", color: "#92400e" }}>
               <div style={{ fontWeight: 800, marginBottom: 8 }}>
                 Location needed: help other shoppers find this item.
@@ -13474,11 +13491,7 @@ export default function App() {
               <button
                 type="button"
                 style={{ ...styles.primaryButton, width: "100%" }}
-                onClick={() => {
-                  openLocationPanel();
-                  setLocationPanelMode("quick");
-                  setLocationStep("aisle");
-                }}
+                onClick={handleProceedToLocationFromAiReview}
               >
                 Add Location
               </button>
