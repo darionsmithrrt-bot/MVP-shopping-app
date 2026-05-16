@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserMultiFormatReader } from "@zxing/browser";
 import { supabase, supabaseAnonKey, supabaseUrl } from "./supabaseClient";
 import {
@@ -4387,7 +4387,7 @@ export default function App() {
       setLocationPanelMode("quick");
       setLocationStep("aisle");
       setStatus(
-        "Product identified by barcode. Add location and price to contribute store intelligence.",
+        "Product identified by barcode. Add aisle/location and shelf price to continue.",
       );
 
       if (typeof onKnownProduct === "function") {
@@ -12649,7 +12649,7 @@ export default function App() {
               fontWeight: 800,
             }}
           >
-            Native Scandit Test
+            Scan Barcode
           </button>
           <div style={{ ...styles.infoBox, marginTop: 6, marginBottom: 10 }}>
             <div style={{ fontWeight: 800, marginBottom: 4 }}>Best results</div>

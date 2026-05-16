@@ -49,6 +49,9 @@ function ScanditCapacitorScannerTest({ onClose, onBarcodeScanned }) {
   const [lastSessionSummary, setLastSessionSummary] = useState("");
 
   const licenseKey = String(import.meta.env.VITE_SCANDIT_LICENSE_KEY || "").trim();
+  const scannerDiagnosticsEnabled = Boolean(
+    import.meta.env.DEV || window.localStorage.getItem("mvpDebug") === "true"
+  );
 
   const teardown = useCallback(async () => {
     setStatus("stopping");
@@ -458,13 +461,15 @@ function ScanditCapacitorScannerTest({ onClose, onBarcodeScanned }) {
   }, [licenseKey, teardown]);
 
   return (
-    <section style={styles.sheet} aria-label="Native Scandit Capacitor scanner test">
+    <section style={styles.sheet} aria-label="Scan barcode">
       {/* The native camera view is rendered on top of this element by the Capacitor SDK */}
       <div ref={containerRef} style={styles.cameraContainer} />
 
       <div style={styles.overlayTop}>
-        <h2 style={styles.title}>Native Scandit Test</h2>
-        <div style={styles.badge}>CAPACITOR SDK 8.3.1</div>
+        <h2 style={styles.title}>Scan Barcode</h2>
+        {scannerDiagnosticsEnabled ? (
+          <div style={styles.badge}>CAPACITOR SDK 8.3.1</div>
+        ) : null}
         {errorMessage ? (
           <div style={styles.errorBox} role="alert">
             {errorMessage}
@@ -479,11 +484,15 @@ function ScanditCapacitorScannerTest({ onClose, onBarcodeScanned }) {
           <div style={styles.symbology}>Symbology: {symbologyValue}</div>
         ) : null}
         <div style={styles.statusText}>Status: {status}</div>
-        <div style={styles.statusText}>Frame updates: {frameUpdateCount}</div>
-        <div style={styles.statusText}>Last frame update: {lastFrameUpdateAt || "none"}</div>
-        <div style={styles.statusText}>Recognized count: {recognizedBarcodeCount}</div>
-        <div style={styles.statusText}>didScan fired: {didScanFired ? "YES" : "no"}</div>
-        <div style={styles.statusText}>Last error/message: {errorMessage || "none"}</div>
+        {scannerDiagnosticsEnabled ? (
+          <>
+            <div style={styles.statusText}>Frame updates: {frameUpdateCount}</div>
+            <div style={styles.statusText}>Last frame update: {lastFrameUpdateAt || "none"}</div>
+            <div style={styles.statusText}>Recognized count: {recognizedBarcodeCount}</div>
+            <div style={styles.statusText}>didScan fired: {didScanFired ? "YES" : "no"}</div>
+            <div style={styles.statusText}>Last error/message: {errorMessage || "none"}</div>
+          </>
+        ) : null}
       </div>
 
       <div style={styles.actions}>
@@ -493,9 +502,11 @@ function ScanditCapacitorScannerTest({ onClose, onBarcodeScanned }) {
         <button type="button" style={styles.secondaryButton} onClick={handleClose}>
           Close Scanner
         </button>
-        <button type="button" style={styles.secondaryButton} onClick={handleCopyDiagnosticSummary}>
-          Copy Diagnostic Summary
-        </button>
+        {scannerDiagnosticsEnabled ? (
+          <button type="button" style={styles.secondaryButton} onClick={handleCopyDiagnosticSummary}>
+            Copy Diagnostic Summary
+          </button>
+        ) : null}
       </div>
     </section>
   );
