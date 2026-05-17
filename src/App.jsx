@@ -13637,7 +13637,7 @@ export default function App() {
               ) : null}
             </>
           ) : null}
-          {!shouldHideIdleBarcodeStatus ? (
+          {!shouldHideIdleBarcodeStatus && !barcodeReview && !unknownBarcodeReview ? (
             <div
               style={{
                 display: "inline-flex",
