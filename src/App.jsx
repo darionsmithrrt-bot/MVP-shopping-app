@@ -4519,6 +4519,18 @@ export default function App() {
     try {
       const selectedPhysicalStoreIds = await loadSelectedPhysicalStoreIdCandidates();
       const selectedPhysicalStoreIdSet = new Set((selectedPhysicalStoreIds || []).map((id) => String(id || "")));
+      
+      console.info("LOAD_BEST_KNOWN_LOCATION_VALIDATION", {
+        hasScannedBarcode: Boolean(scannedBarcode),
+        hasSelectedStore: Boolean(selectedStore),
+        selectedStoreId: selectedStore?.id || "MISSING",
+        selectedStoreName: selectedStore?.name || "MISSING",
+        selectedPhysicalStoreIdsCount: (selectedPhysicalStoreIds || []).length,
+        selectedPhysicalStoreIds: selectedPhysicalStoreIds || [],
+        barcodeCandidatesCount: (candidates || []).length,
+        barcodeCandidates: candidates || [],
+        hasProductContext: Boolean(productContext),
+      });
 
       console.info("SELECTED_STORE_LOCATION_LOOKUP_START", {
         selected_store_id: selectedStore.id,
@@ -4552,6 +4564,13 @@ export default function App() {
         if (barcodeError) throw barcodeError;
         barcodeRows = barcodeData || [];
         bestLocationRow = barcodeRows[0] || null;
+      } else {
+        console.warn("SKIPPED_BARCODE_LOOKUP", {
+          candidatesEmpty: candidates.length === 0,
+          selectedPhysicalStoreIdsEmpty: selectedPhysicalStoreIds.length === 0,
+          candidates: candidates || [],
+          selectedPhysicalStoreIds: selectedPhysicalStoreIds || [],
+        });
       }
 
       console.info("SELECTED_STORE_LOCATION_LOOKUP_BARCODE_RESULT", {
@@ -4587,6 +4606,12 @@ export default function App() {
 
         productIdRows = productIdError ? [] : (productIdData || []);
         bestLocationRow = productIdRows[0] || null;
+      } else if (!bestLocationRow && contextProductId && selectedPhysicalStoreIds.length === 0) {
+        console.warn("SKIPPED_PRODUCT_ID_LOOKUP", {
+          reason: "selectedPhysicalStoreIds is empty",
+          contextProductId,
+          selectedPhysicalStoreIds: selectedPhysicalStoreIds || [],
+        });
       }
 
       console.info("SELECTED_STORE_LOCATION_LOOKUP_PRODUCT_ID_RESULT", {
@@ -4648,6 +4673,17 @@ export default function App() {
         const contextDisplaySize = String(productContext?.display_size || "").trim();
         const contextSizeValue = String(productContext?.size_value || "").trim();
         const contextSizeUnit = String(productContext?.size_unit || "").trim();
+
+        if (selectedPhysicalStoreIds.length === 0) {
+          console.warn("SKIPPED_ALL_IDENTITY_LOOKUPS", {
+            reason: "selectedPhysicalStoreIds is empty after all lookup stages",
+            contextName,
+            contextBrand,
+            contextDisplaySize,
+            contextSizeValue,
+            selectedPhysicalStoreIds: selectedPhysicalStoreIds || [],
+          });
+        }
 
         if (contextName && selectedPhysicalStoreIds.length > 0) {
           identityQueries.push(
