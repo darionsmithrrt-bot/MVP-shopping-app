@@ -17171,7 +17171,7 @@ export default function App() {
         </div>
       )}
 
-      {renderStoreVerificationModal()}
+      {shouldShowSecondGateCard ? renderStoreVerificationModal() : null}
       </div>
     );
   }
