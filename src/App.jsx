@@ -1011,6 +1011,7 @@ const isWeakCatalogProduct = (productLike) => {
 };
 
 const APP_BUILD_MARKER = "barcode-review-debug-2026-05-16-v1";
+const PHOTO_ANALYSIS_REMINDER = "Best for produce, meat, poultry & fish — store barcodes may vary.";
 
 // ============================================================================
 // BARCODE NORMALIZATION - Handle UPC/EAN mismatch (e.g., leading zero)
@@ -1155,6 +1156,7 @@ export default function App() {
   const [showAiSummaryCard, setShowAiSummaryCard] = useState(false);
   const [showScanditCapacitorScannerTest, setShowScanditCapacitorScannerTest] = useState(false);
   const [lastBarcodeScannerSource, setLastBarcodeScannerSource] = useState("");
+  const [identifyMode, setIdentifyMode] = useState("barcode");
   const [imageDebugResult, setImageDebugResult] = useState(null);
   const [isEggQuantityOther, setIsEggQuantityOther] = useState(false);
   // Multi-photo capture
@@ -3675,6 +3677,12 @@ export default function App() {
       : activePanel === "location"
         ? "location"
         : activeScreen;
+  const shouldShowPhotoAnalysisControls =
+    identifyMode === "photo" ||
+    awaitingPhoto ||
+    capturedPhotos.length > 0 ||
+    showAiSummaryCard ||
+    awaitingProductConfirmation;
 
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -4622,6 +4630,7 @@ export default function App() {
     setBestKnownLocation(null);
     setLocationSaved(false);
     setAwaitingPhoto(false);
+    setIdentifyMode("barcode");
     setError("");
     setStatus("Scan again. Point camera at the correct barcode.");
 
@@ -4660,6 +4669,7 @@ export default function App() {
     setBarcode(rejectedBarcode);
     setSubmissionMethod("photo_verified_barcode");
     setAwaitingPhoto(true);
+    setIdentifyMode("photo");
     setError("");
     setStatus("Use photos to identify this item. The scanned barcode will be attached after confirmation.");
 
@@ -4684,6 +4694,7 @@ export default function App() {
     setBestKnownLocation(null);
     setLocationSaved(false);
     setAwaitingPhoto(false);
+    setIdentifyMode("barcode");
     setError("");
     setStatus("Scan again. Point camera at the correct barcode.");
 
@@ -4720,6 +4731,7 @@ export default function App() {
     setBarcode(scannedBarcode);
     setSubmissionMethod("photo_verified_barcode");
     setAwaitingPhoto(true);
+    setIdentifyMode("photo");
     setError("");
     setStatus("Use photos to identify this item. The scanned barcode will be attached after confirmation.");
 
@@ -13203,8 +13215,59 @@ export default function App() {
         <div style={styles.card}>
           <div style={styles.sectionTitle}>Identify Item</div>
           <div style={{ fontSize: 14, color: "#64748b", marginBottom: 10 }}>
-            Take up to 3 photos: product label, size, and shelf price.
+            {identifyMode === "barcode"
+              ? "Scan packaged items first, then confirm the result before adding location or price."
+              : "Photo analysis mode for produce, meat, poultry, fish, bakery, deli, and store-labeled items."}
           </div>
+          {!barcodeReview && !unknownBarcodeReview ? (
+            <div style={{ marginBottom: 12 }}>
+              <div style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 8,
+                padding: 6,
+                borderRadius: 14,
+                border: "1px solid #dbeafe",
+                background: "#f8fafc",
+              }}>
+                <button
+                  type="button"
+                  onClick={() => setIdentifyMode("barcode")}
+                  style={{
+                    ...styles.secondaryButton,
+                    minHeight: 42,
+                    margin: 0,
+                    background: identifyMode === "barcode" ? "#1d4ed8" : "#eef2ff",
+                    color: identifyMode === "barcode" ? "#fff" : "#334155",
+                    border: identifyMode === "barcode" ? "1px solid #1d4ed8" : "1px solid #cbd5e1",
+                    fontWeight: 800,
+                  }}
+                >
+                  Barcode Scan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIdentifyMode("photo")}
+                  style={{
+                    ...styles.secondaryButton,
+                    minHeight: 42,
+                    margin: 0,
+                    background: identifyMode === "photo" ? "#1d4ed8" : "#eef2ff",
+                    color: identifyMode === "photo" ? "#fff" : "#334155",
+                    border: identifyMode === "photo" ? "1px solid #1d4ed8" : "1px solid #cbd5e1",
+                    fontWeight: 800,
+                  }}
+                >
+                  Photo Analysis
+                </button>
+              </div>
+              {identifyMode === "photo" ? (
+                <div style={{ marginTop: 10, fontWeight: 800, color: "#1e3a8a" }}>
+                  {PHOTO_ANALYSIS_REMINDER}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {barcodeReview && (
             <div
               style={{
@@ -13332,70 +13395,77 @@ export default function App() {
 
           {!barcodeReview && !unknownBarcodeReview ? (
             <>
-              <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    logButtonClick("Start Camera");
-                    handleStartPhotoFirst();
-                  }}
-                  style={{ ...styles.primaryButton, flex: 1, minHeight: 56, fontWeight: 800 }}
-                >
-                  Start Camera
-                </button>
-                <button
-                  type="button"
-                  style={{ ...styles.libraryButton, flex: 1 }}
-                  onClick={() => {
-                    logButtonClick("Upload from Gallery");
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  Upload from Gallery
-                </button>
-              </div>
+              {identifyMode === "barcode" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      addBarcodeFlowDebug("SCAN_BARCODE_BUTTON_CLICKED");
+                      setIdentifyMode("barcode");
+                      try {
+                        await stopScanner();
+                      } catch {
+                        // Keep temporary test access resilient if scanner is already stopped.
+                      }
+                      setLastBarcodeScannerSource("native_scandit");
+                      setShowScanditCapacitorScannerTest(true);
+                    }}
+                    style={{
+                      ...styles.secondaryButton,
+                      width: "100%",
+                      minHeight: 52,
+                      marginBottom: 10,
+                      background: "#e8f0fe",
+                      color: "#1a3a6e",
+                      border: "1px dashed #5b8def",
+                      fontWeight: 800,
+                    }}
+                  >
+                    Scan Barcode
+                  </button>
+                  <div style={{ ...styles.infoBox, marginTop: 6, marginBottom: 10 }}>
+                    Packaged items scan fastest. Confirm the result before adding location or price.
+                  </div>
+                </>
+              ) : null}
 
-              <button
-                type="button"
-                onClick={async () => {
-                  addBarcodeFlowDebug("SCAN_BARCODE_BUTTON_CLICKED");
-                  try {
-                    await stopScanner();
-                  } catch {
-                    // Keep temporary test access resilient if scanner is already stopped.
-                  }
-                  setLastBarcodeScannerSource("native_scandit");
-                  setShowScanditCapacitorScannerTest(true);
-                }}               style={{
-                  ...styles.secondaryButton,
-                  width: "100%",
-                  minHeight: 52,
-                  marginBottom: 10,
-                  background: "#e8f0fe",
-                  color: "#1a3a6e",
-                  border: "1px dashed #5b8def",
-                  fontWeight: 800,
-                }}
-              >
-                Scan Barcode
-              </button>
-              <div style={{ ...styles.infoBox, marginTop: 6, marginBottom: 10 }}>
-                <div style={{ fontWeight: 800, marginBottom: 4 }}>Best results</div>
-                <div>- Photo 1: front label</div>
-                <div>- Photo 2: size / net weight</div>
-                <div>- Photo 3: shelf price</div>
-              </div>
-              {error || String(status || "").includes("Use Gallery") ? (
-                <button
-                  type="button"
-                  style={{ ...styles.libraryButton, width: "100%", marginBottom: 10 }}
-                  onClick={() => {
-                    logButtonClick("Use Gallery Instead");
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  Use Gallery Instead
-                </button>
+              {shouldShowPhotoAnalysisControls ? (
+                <>
+                  <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logButtonClick("Start Camera");
+                        handleStartPhotoFirst();
+                      }}
+                      style={{ ...styles.primaryButton, flex: 1, minHeight: 56, fontWeight: 800 }}
+                    >
+                      Start Camera
+                    </button>
+                    <button
+                      type="button"
+                      style={{ ...styles.libraryButton, flex: 1 }}
+                      onClick={() => {
+                        logButtonClick("Upload from Gallery");
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      Upload from Gallery
+                    </button>
+                  </div>
+                  {error || String(status || "").includes("Use Gallery") ? (
+                    <button
+                      type="button"
+                      style={{ ...styles.libraryButton, width: "100%", marginBottom: 10 }}
+                      onClick={() => {
+                        logButtonClick("Use Gallery Instead");
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      Use Gallery Instead
+                    </button>
+                  ) : null}
+                </>
               ) : null}
             </>
           ) : null}
@@ -13478,9 +13548,13 @@ export default function App() {
                 ) : (
                   <div style={styles.overlay}>
                     <div style={styles.overlayIcon}>[ ]</div>
-                    <div style={styles.overlayText}>Start with a product photo</div>
+                    <div style={styles.overlayText}>
+                      {identifyMode === "photo" ? "Photo Analysis" : "Scan product barcode"}
+                    </div>
                     <div style={styles.overlaySubtext}>
-                      Take or upload clear photos of the front label, size or weight, and shelf price when available. Barcode is optional.
+                      {identifyMode === "photo"
+                        ? PHOTO_ANALYSIS_REMINDER
+                        : "Packaged items scan fastest. Confirm the result before adding location or price."}
                     </div>
                   </div>
                 )}
@@ -13488,7 +13562,7 @@ export default function App() {
               <canvas ref={canvasRef} style={{ display: "none" }} />
             </div>
 
-            {!barcodeReview && !unknownBarcodeReview ? (
+            {!barcodeReview && !unknownBarcodeReview && shouldShowPhotoAnalysisControls ? (
               <div style={styles.scannerControls}>
                 {!awaitingPhoto ? (!isScanning ? (
                   <div style={{ width: "100%" }}>
@@ -13583,7 +13657,7 @@ export default function App() {
             ) : null}
           </div>
 
-          {!barcodeReview && !unknownBarcodeReview && (awaitingPhoto || capturedPhotos.length > 0) && (
+          {!barcodeReview && !unknownBarcodeReview && shouldShowPhotoAnalysisControls && (awaitingPhoto || capturedPhotos.length > 0) && (
             <div style={styles.photoPromptBox}>
               {/* -- Header -- */}
               <div style={{
@@ -13853,6 +13927,7 @@ export default function App() {
           !locationSaved &&
           activePanel !== "location" &&
           !barcodeReview &&
+          !unknownBarcodeReview &&
           !showAiSummaryCard &&
           !awaitingProductConfirmation &&
           !isPhotoVerifiedBarcodeReviewActive() ? (
