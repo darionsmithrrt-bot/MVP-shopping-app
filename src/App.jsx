@@ -1236,6 +1236,7 @@ export default function App() {
   const [toast, setToast] = useState({ message: '', type: '' });
   const [toastIsExiting, setToastIsExiting] = useState(false);
   const [showNextItemPrompt, setShowNextItemPrompt] = useState(false);
+  const [showLocationConfirmedScreen, setShowLocationConfirmedScreen] = useState(false);
   const [showItemConfirmedScreen, setShowItemConfirmedScreen] = useState(false);
   const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [aiDetectedPrice, setAiDetectedPrice] = useState(null);
@@ -3780,13 +3781,20 @@ export default function App() {
         ? "location"
         : activeScreen;
   const shouldShowPhotoAnalysisControls =
-    identifyMode === "photo" ||
-    awaitingPhoto ||
-    capturedPhotos.length > 0 ||
-    showAiSummaryCard ||
-    awaitingProductConfirmation;
-  const shouldRenderIdentifyMediaArea =
+    !showLocationConfirmedScreen &&
     !showItemConfirmedScreen &&
+    !bestKnownLocation &&
+    (
+      identifyMode === "photo" ||
+      awaitingPhoto ||
+      capturedPhotos.length > 0 ||
+      showAiSummaryCard ||
+      awaitingProductConfirmation
+    );
+  const shouldRenderIdentifyMediaArea =
+    !showLocationConfirmedScreen &&
+    !showItemConfirmedScreen &&
+    !bestKnownLocation &&
     (
       awaitingPhoto ||
       isScanning ||
@@ -3801,13 +3809,16 @@ export default function App() {
     !shouldRenderIdentifyMediaArea;
 
   const shouldRenderIdentifySecondaryCard =
+    !showLocationConfirmedScreen &&
     !showItemConfirmedScreen &&
+    !bestKnownLocation &&
     !barcodeReview &&
     !unknownBarcodeReview &&
     (
       shouldRenderIdentifyMediaArea ||
       (availableCameras.length > 0 && identifyMode === "photo")
     );
+  const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
 
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -4082,6 +4093,7 @@ export default function App() {
     setLocationConfirmationCount(0);
     setLocationConfidenceScore(0);
     setBestKnownLocation(null);
+    setShowLocationConfirmedScreen(false);
     setShowItemConfirmedScreen(false);
     setCorrectionForm({
       product_name: "",
@@ -5120,11 +5132,6 @@ export default function App() {
                 setLocationConfirmationCount(knownLocation?.confirmation_count || 0);
                 setLocationConfidenceScore(Number(knownLocation?.confidence_score || 0));
                 setLocationSaved(true);
-                handleAddToContributionItems(knownProduct, {
-                  ...knownLocation,
-                  store_id: knownLocation?.store_id || selectedStore?.id || null,
-                  store_name: knownLocation?.store_name || selectedStore?.name || "",
-                });
                 resolveUnresolvedDesiredListItemFromContribution(knownProduct, knownLocation);
 
                 if (!knownLocation) {
@@ -5137,7 +5144,7 @@ export default function App() {
 
                 setStatus(
                   knownLocation
-                    ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
+                    ? "Known product found. Review the store location and choose what to do next."
                     : "Barcode confirmed. Add location after product confirmation."
                 );
 
@@ -6308,10 +6315,8 @@ export default function App() {
         setAwaitingProductConfirmation(true);
         setShowAiSummaryCard(true);
         setLocationSaved(false);
-        setStatus(
-          `AI confidence is ${Math.round(aiConfidenceScore * 100)}%. Please review the product name, brand, and size before continuing.`
-        );
-        setToast({ message: "Low confidence — please review product details", type: "warning" });
+        setStatus("Please review the product details before continuing.");
+        setToast({ message: "Please confirm the product details.", type: "warning" });
         setPhotoAnalysisStatus("done");
         setAwaitingPhoto(false);
         await stopScanner();
@@ -6528,66 +6533,16 @@ export default function App() {
       setLocationConfirmationCount(strongConfirmationCount);
       setLocationConfidenceScore(confidenceScore);
       setLocationSaved(true);
-
-      const locationMemory = {
-        store_id: selectedStore.id,
-        store_name: selectedStore.name,
-        aisle,
-        section,
-        shelf,
-        price: bestKnownLocation?.price ?? null,
-        avg_price: bestKnownLocation?.avg_price ?? null,
-        price_type: bestKnownLocation?.price_type || "each",
-        notes: bestKnownLocation?.notes ?? "",
-        updated_at: nowIso,
-      };
-
-      const locationMatchCandidate = {
-        barcode,
-        product_name: product?.product_name || product?.name || bestKnownLocation?.product_name || "Unknown product",
-        brand: product?.brand || bestKnownLocation?.brand || "",
-        size_value: product?.size_value || bestKnownLocation?.size_value || "",
-        size_unit: product?.size_unit || bestKnownLocation?.size_unit || "",
-        display_size: product?.display_size || bestKnownLocation?.display_size || "",
-      };
-
-      setShoppingListItems((prev) => {
-        const existingIndex = prev.findIndex((item) =>
-          doesCartItemMatchProduct(item, locationMatchCandidate)
-        );
-
-        if (existingIndex >= 0) {
-          const next = [...prev];
-          next[existingIndex] = {
-            ...next[existingIndex],
-            last_seen_location: locationMemory,
-          };
-          return next;
-        }
-
-        return [
-          ...prev,
-          {
-            barcode,
-            product_name: product?.name || "Unknown product",
-            brand: product?.brand || "",
-            size_value: product?.size_value || "",
-            size_unit: product?.size_unit || "",
-            display_size: product?.display_size || "",
-            quantity: product?.quantity || "1",
-            last_seen_location: locationMemory,
-          },
-        ];
-      });
-
-      // TODO: Future Google Maps directions hook.
-
-      setStatus(
-        `Location confirmed and added to your cart memory • ${strongConfirmationCount} ${
-          strongConfirmationCount === 1 ? "confirmation" : "confirmations"
-        } • confidence ${confidenceScore}%`
-      );
-      setToast({ message: 'Location confirmed and added to cart memory!', type: 'success' });
+      setShowLocationConfirmedScreen(true);
+      setShowItemConfirmedScreen(false);
+      setActivePanel(null);
+      setActiveScreen("identify");
+      setAwaitingPhoto(false);
+      setShowAiSummaryCard(false);
+      setAwaitingProductConfirmation(false);
+      setPhotoAnalysisStatus("idle");
+      setStatus("Location confirmed.");
+      setToast({ message: 'Location confirmed.', type: 'success' });
     } catch (err) {
       console.error("BEST LOCATION CONFIRM ERROR:", err);
       setError(err.message || "Failed to confirm best known location");
@@ -7394,9 +7349,9 @@ export default function App() {
         }));
         setAwaitingProductConfirmation(true);
         setShowAiSummaryCard(true);
-        setStatus(`AI identity confidence ${Math.round(normalizedAiIdentityScore * 100)}% is below threshold. Confirm details before cart insertion.`);
+        setStatus("Please review the product details before continuing.");
         setError("");
-        setToast({ message: "Low-confidence result requires confirmation", type: "warning" });
+        setToast({ message: "Please confirm the product details.", type: "warning" });
         return;
       }
 
@@ -7437,9 +7392,9 @@ export default function App() {
         store_id: selectedStore.id,
         store_name: selectedStore.name,
       };
-      handleAddToContributionItems(finalizedProductForCart, contributionLocation);
       resolveUnresolvedDesiredListItemFromContribution(finalizedProductForCart, contributionLocation);
 
+      setShowLocationConfirmedScreen(false);
       setAwaitingProductConfirmation(false);
       setShowAiSummaryCard(false);
       setStatus("Item confirmed. Location and price saved.");
@@ -10422,11 +10377,6 @@ export default function App() {
         setSubmissionMethod("manual barcode");
         if (knownLocation) {
           setLocationSaved(true);
-          handleAddToContributionItems(knownProduct, {
-            ...knownLocation,
-            store_id: knownLocation?.store_id || selectedStore?.id || null,
-            store_name: knownLocation?.store_name || selectedStore?.name || "",
-          });
           resolveUnresolvedDesiredListItemFromContribution(knownProduct, knownLocation);
         } else {
           setLocationSaved(false);
@@ -10438,7 +10388,7 @@ export default function App() {
 
         setStatus(
           knownLocation
-            ? "Known product found from barcode. Added to scan contributions. Add to your shopping list if needed."
+            ? "Known product found from barcode. Review the store location and choose what to do next."
             : "Barcode confirmed. Add location after product confirmation."
         );
       },
@@ -10485,11 +10435,6 @@ export default function App() {
         setLocationConfirmationCount(knownLocation?.confirmation_count || 0);
         setLocationConfidenceScore(Number(knownLocation?.confidence_score || 0));
         setLocationSaved(true);
-        handleAddToContributionItems(knownProduct, {
-          ...knownLocation,
-          store_id: knownLocation?.store_id || selectedStore?.id || null,
-          store_name: knownLocation?.store_name || selectedStore?.name || "",
-        });
         resolveUnresolvedDesiredListItemFromContribution(knownProduct, knownLocation);
 
         if (!knownLocation) {
@@ -10499,7 +10444,7 @@ export default function App() {
 
         setStatus(
           knownLocation
-            ? "Known product found. Added to scan contributions. Add to your shopping list if needed."
+            ? "Known product found. Review the store location and choose what to do next."
             : "Barcode confirmed. Add location after product confirmation."
         );
       },
@@ -11991,9 +11936,11 @@ export default function App() {
               border: activeScreen === "cart" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
               color: activeScreen === "cart" ? "#1e3a8a" : "#0f172a",
               fontWeight: 800,
+              fontSize: 12,
+              lineHeight: 1.1,
             }}
           >
-            Cart
+            User ID Shopping List
           </button>
         </div>
 
@@ -12010,7 +11957,7 @@ export default function App() {
           {/* Header */}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 10 }}>
             <div>
-              <div style={{ fontSize: 19, fontWeight: 900, color: "#0f172a" }}>Shopping List (Desired Items)</div>
+              <div style={{ fontSize: 19, fontWeight: 900, color: "#0f172a" }}>User ID Shopping List</div>
               <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
                 Comparison uses shared product intelligence; route remains selected-store only.
               </div>
@@ -12349,7 +12296,7 @@ export default function App() {
 
         {effectiveScreen === "cart" && (
         <div style={{ ...styles.rewardsSection }}>
-          <div style={styles.rewardsSectionHeader}>Shopping List / Smart Cart</div>
+          <div style={styles.rewardsSectionHeader}>User ID Shopping List / In-Store Cart</div>
           <button
             type="button"
             onClick={() => {
@@ -12522,7 +12469,7 @@ export default function App() {
                     const displayPriceLabel = selectedPrice != null
                       ? "$" + Number(selectedPrice).toFixed(2) + " " + formatPriceType(location?.price_type)
                       : (displayPrice != null
-                        ? `Best known price: $${Number(displayPrice).toFixed(2)}${bestKnownStoreName ? ` at ${bestKnownStoreName}` : ""}`
+                        ? `Found near you: $${Number(displayPrice).toFixed(2)}${bestKnownStoreName ? ` at ${bestKnownStoreName}` : ""}`
                         : null);
 
                     return (
@@ -12594,7 +12541,7 @@ export default function App() {
 
           <div style={{ marginTop: 4, marginBottom: 14 }}>
             <div style={{ fontSize: 13, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.5, color: "#475569", margin: "2px 2px 8px" }}>
-              In-Store Scanned Cart
+              In-Store Cart
             </div>
 
             {scanCartItems.length === 0 ? (
@@ -12673,14 +12620,14 @@ export default function App() {
                               await handleAddToShoppingList(item, contributionLocation || item?.location || null);
                             }}
                           >
-                            Add to Shopping List
+                            Add to User ID Shopping List
                           </button>
                           <button
                             type="button"
                             style={{ ...styles.editButton, width: "auto", minHeight: 32, padding: "0 10px", fontSize: 12, marginBottom: 0 }}
                             onClick={() => handleRemoveFromContributionItems(item?.contribution_key)}
                           >
-                            Remove from Scanned Cart
+                            Remove from In-Store Cart
                           </button>
                         </div>
                       </div>
@@ -12781,7 +12728,7 @@ export default function App() {
                   ) : null}
                   {bestOfferPrice != null ? (
                     <div style={{ fontSize: 12, color: "#166534", fontWeight: 800, marginBottom: 3 }}>
-                      Best known price: ${bestOfferPrice.toFixed(2)} at {bestOfferStore || "Unknown store"}
+                      Found near you: ${bestOfferPrice.toFixed(2)} at {bestOfferStore || "Unknown store"}
                     </div>
                   ) : cheapestKnownPrice != null ? (
                     <div style={{ fontSize: 12, color: "#166534", fontWeight: 800, marginBottom: 3 }}>
@@ -13616,6 +13563,80 @@ export default function App() {
             </div>
           )}
 
+          {showLocationConfirmedScreen && (
+            <div
+              style={{
+                border: "2px solid #bfdbfe",
+                background: "#eff6ff",
+                borderRadius: 18,
+                padding: 16,
+                marginBottom: 16,
+                boxShadow: "0 10px 24px rgba(15, 23, 42, 0.08)",
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 900, color: "#2563eb", textTransform: "uppercase", letterSpacing: 0.5 }}>
+                Location Confirmed
+              </div>
+
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
+                Thanks for confirming this item.
+              </div>
+
+              <div style={{ marginTop: 14, padding: 12, background: "#fff", borderRadius: 12, border: "1px solid #dbeafe" }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                  {product?.name || product?.product_name || bestKnownLocation?.product_name || "Item"}
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logButtonClick("Add to In-Store Cart");
+                    handleAddToContributionItems(product, bestKnownLocation);
+                    setToast({ message: "Added to In-Store Cart", type: "success" });
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.scanButton, width: "100%", minHeight: 52 }}
+                >
+                  Add to In-Store Cart
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    logButtonClick("Add to User ID Shopping List");
+                    await handleAddToShoppingList(product, bestKnownLocation);
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Add to User ID Shopping List
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    logButtonClick("Scan Another Item");
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Scan Another Item
+                </button>
+              </div>
+            </div>
+          )}
+
           {showItemConfirmedScreen && (
             <div
               style={{
@@ -13628,11 +13649,11 @@ export default function App() {
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 900, color: "#059669", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                Item Confirmed
+                Item Saved
               </div>
 
               <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
-                Location and price saved.
+                Location and price saved for this store.
               </div>
 
               <div style={{ marginTop: 14, padding: 12, background: "#fff", borderRadius: 12, border: "1px solid #d1fae5" }}>
@@ -13664,18 +13685,27 @@ export default function App() {
                   </div>
                 )}
 
-                <div style={{ fontSize: 12, color: "#64748b", marginTop: 8, paddingTop: 8, borderTop: "1px solid #e2e8f0", display: "flex", gap: 12 }}>
-                  <span>{locationConfirmationCount || 1} confirm</span>
-                  <span>{locationConfidenceScore || 20}% confidence</span>
-                </div>
+                {isDebugMode ? (
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 8, paddingTop: 8, borderTop: "1px solid #e2e8f0", display: "flex", gap: 12 }}>
+                    <span>{locationConfirmationCount || 1} confirm</span>
+                    <span>{locationConfidenceScore || 20}% confidence</span>
+                  </div>
+                ) : null}
               </div>
 
               <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
                 <button
                   type="button"
                   onClick={() => {
-                    logButtonClick("Add Another Item");
-                    setShowItemConfirmedScreen(false);
+                    logButtonClick("Add to In-Store Cart");
+                    handleAddToContributionItems(product, bestKnownLocation || {
+                      ...locationForm,
+                      store_id: selectedStore?.id || null,
+                      store_name: selectedStore?.name || "",
+                      price: locationForm.price ? Number(locationForm.price) / 100 : null,
+                      price_type: locationForm.price_type || "each",
+                    });
+                    setToast({ message: "Added to In-Store Cart", type: "success" });
                     resetContributionFlow();
                     setIdentifyMode("barcode");
                     setActiveScreen("identify");
@@ -13683,26 +13713,52 @@ export default function App() {
                   }}
                   style={{ ...styles.scanButton, width: "100%", minHeight: 52 }}
                 >
-                  Add Another Item
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    logButtonClick("Go to Cart");
-                    setShowItemConfirmedScreen(false);
-                    setActiveScreen("cart");
-                  }}
-                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
-                >
-                  Go to Cart
+                  Add to In-Store Cart
                 </button>
 
                 <button
                   type="button"
                   onClick={async () => {
-                    logButtonClick("Improve with Photos");
+                    logButtonClick("Add to User ID Shopping List");
+                    await handleAddToShoppingList(product, bestKnownLocation || {
+                      ...locationForm,
+                      store_id: selectedStore?.id || null,
+                      store_name: selectedStore?.name || "",
+                      price: locationForm.price ? Number(locationForm.price) / 100 : null,
+                      price_type: locationForm.price_type || "each",
+                    });
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Add to User ID Shopping List
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    logButtonClick("Scan Another Item");
                     setShowItemConfirmedScreen(false);
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Scan Another Item
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    logButtonClick("Use Photo Analysis");
+                    setShowItemConfirmedScreen(false);
+                    setShowLocationConfirmedScreen(false);
+                    setBestKnownLocation(null);
                     setIdentifyMode("photo");
                     setAwaitingPhoto(true);
                     setStatus("Use photos to improve item details.");
@@ -13719,13 +13775,13 @@ export default function App() {
                     fontSize: 13,
                   }}
                 >
-                  Improve with Photos
+                  Use Photo Analysis
                 </button>
               </div>
             </div>
           )}
 
-          {!barcodeReview && !unknownBarcodeReview && !showItemConfirmedScreen ? (
+          {!barcodeReview && !unknownBarcodeReview && !showLocationConfirmedScreen && !showItemConfirmedScreen && !bestKnownLocation ? (
             <>
               {shouldShowPhotoAnalysisControls ? (
                 <>
@@ -13767,7 +13823,7 @@ export default function App() {
               ) : null}
             </>
           ) : null}
-          {!shouldHideIdleBarcodeStatus && !barcodeReview && !unknownBarcodeReview ? (
+          {!shouldHideIdleBarcodeStatus && !barcodeReview && !unknownBarcodeReview && !showLocationConfirmedScreen && !showItemConfirmedScreen && !bestKnownLocation ? (
             <div
               style={{
                 display: "inline-flex",
@@ -14182,12 +14238,12 @@ export default function App() {
                 {userPoints} pts
               </div>
             )}
-            {locationConfirmationCount > 0 && (
+            {isDebugMode && locationConfirmationCount > 0 && (
               <div style={styles.confirmChip}>
                 {locationConfirmationCount} confirms
               </div>
             )}
-            {locationConfidenceScore > 0 && (
+            {isDebugMode && locationConfidenceScore > 0 && (
               <div style={styles.confidenceChip}>
                 {locationConfidenceScore}% confidence
               </div>
@@ -14195,24 +14251,24 @@ export default function App() {
           </div>
           ) : null}
 
-          {product && locationSaved && !isCurrentProductInCart ? (
+          {product && locationSaved && !isCurrentProductInCart && !showLocationConfirmedScreen && !showItemConfirmedScreen && !bestKnownLocation ? (
             <button
               onClick={() => handleAddToShoppingList(product)}
               style={{ ...styles.secondaryButton, width: "100%", marginTop: 12 }}
             >
-              Add to Shopping List
+              Add to User ID Shopping List
             </button>
           ) : null}
 
-          {product && isCurrentProductInCart ? (
+          {product && isCurrentProductInCart && !showLocationConfirmedScreen && !showItemConfirmedScreen && !bestKnownLocation ? (
             <button
               onClick={() => {
-                logButtonClick("Remove from Cart", { productName: product?.name });
+                logButtonClick("Remove from User ID Shopping List", { productName: product?.name });
                 handleRemoveProductFromCart();
               }}
               style={{ ...styles.secondaryButton, width: "100%", marginTop: 12 }}
             >
-              Remove from Cart
+              Remove from User ID Shopping List
             </button>
           ) : null}
 
@@ -14327,32 +14383,34 @@ export default function App() {
                         <div style={styles.aiSummaryMeta}>Qty: {summaryQuantityText}</div>
                         <div style={styles.aiSummaryPrice}>{summaryPriceText}</div>
 
-                        {imageDebugResult ? (
+                        {isDebugMode && imageDebugResult ? (
                           <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>
                             {JSON.stringify(imageDebugResult, null, 2)}
                           </pre>
                         ) : null}
 
-                        <div style={styles.aiSummaryConfidenceRow}>
-                          {summaryConfidenceItems.map((item) => {
-                            const isHigh = item.value >= 0.85;
-                            const pct = `${Math.round(item.value * 100)}%`;
-                            return (
-                              <div
-                                key={item.key}
-                                style={{
-                                  ...styles.aiSummaryConfidencePill,
-                                  ...(isHigh ? styles.aiSummaryConfidencePillHigh : null),
-                                }}
-                              >
-                                <span>{item.label}: {pct}</span>
-                                {item.autoLocked ? (
-                                  <span style={styles.aiSummaryConfidenceAutoTag}>Auto-locked</span>
-                                ) : null}
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {isDebugMode ? (
+                          <div style={styles.aiSummaryConfidenceRow}>
+                            {summaryConfidenceItems.map((item) => {
+                              const isHigh = item.value >= 0.85;
+                              const pct = `${Math.round(item.value * 100)}%`;
+                              return (
+                                <div
+                                  key={item.key}
+                                  style={{
+                                    ...styles.aiSummaryConfidencePill,
+                                    ...(isHigh ? styles.aiSummaryConfidencePillHigh : null),
+                                  }}
+                                >
+                                  <span>{item.label}: {pct}</span>
+                                  {item.autoLocked ? (
+                                    <span style={styles.aiSummaryConfidenceAutoTag}>Auto-locked</span>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
 
                         {shouldReviewSuggested ? (
                           <div style={styles.aiSummaryReviewLabel}>Review suggested</div>
@@ -14876,116 +14934,98 @@ export default function App() {
           {error ? <div style={styles.errorBox}>{error}</div> : null}
 
           {isLoadingBestLocation ? (
-            <div style={styles.infoBox}>Checking best known location...</div>
+            <div style={styles.infoBox}>Checking store location...</div>
           ) : null}
 
-          {bestKnownLocation && (
+          {bestKnownLocation && !showLocationConfirmedScreen && !showItemConfirmedScreen && (
             <div style={{ ...styles.bestKnownLocationCard, opacity: 1, transform: 'translateY(0)', transition: 'opacity 0.5s ease, transform 0.5s ease' }}>
               <div style={styles.locationCardHeader}>
                 <div>
-                  <div style={styles.locationCardTitle}>Best Known Location</div>
-                  <div style={styles.locationCardSubtitle}>We found {bestKnownLocation.confirmation_count ?? 0} {(bestKnownLocation.confirmation_count ?? 0) === 1 ? 'confirmation' : 'confirmations'}</div>
+                  <div style={styles.locationCardTitle}>Is this still the correct location and price?</div>
+                  <div style={styles.locationCardSubtitle}>
+                    {product?.name || product?.product_name || bestKnownLocation?.product_name || "Item"}
+                  </div>
                 </div>
-                <div style={styles.confidenceBadge}>{bestKnownLocation.confidence_score ?? 0}%</div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    borderRadius: 999,
+                    padding: "6px 10px",
+                    background: (bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf) ? "#dcfce7" : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null) ? "#fef3c7" : "#e2e8f0",
+                    color: (bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf) ? "#166534" : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null) ? "#92400e" : "#334155",
+                  }}
+                >
+                  {(bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf)
+                    ? "Found at this store"
+                    : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null)
+                    ? "Price known, location needed"
+                    : "Location needed"}
+                </div>
               </div>
 
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: 14, marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: bestKnownLocation.avg_price != null ? 8 : 0, gap: 8 }}>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a" }}>Best Known Price</div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 700,
-                      borderRadius: 999,
-                      padding: "4px 10px",
-                      border:
-                        Number(bestKnownLocation.price_confidence || 0) >= 60
-                          ? "1px solid #86efac"
-                          : Number(bestKnownLocation.price_confidence || 0) >= 30
-                          ? "1px solid #fcd34d"
-                          : "1px solid #d1d5db",
-                      background:
-                        Number(bestKnownLocation.price_confidence || 0) >= 60
-                          ? "#dcfce7"
-                          : Number(bestKnownLocation.price_confidence || 0) >= 30
-                          ? "#fef3c7"
-                          : "#f3f4f6",
-                      color:
-                        Number(bestKnownLocation.price_confidence || 0) >= 60
-                          ? "#166534"
-                          : Number(bestKnownLocation.price_confidence || 0) >= 30
-                          ? "#92400e"
-                          : "#374151",
-                    }}
-                  >
-                    {Number(bestKnownLocation.price_confidence || 0)}% confidence
+                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginBottom: 10 }}>
+                  {(bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf)
+                    ? "Found at this store"
+                    : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null)
+                    ? "Price known, location needed"
+                    : "Location needed"}
+                </div>
+
+                <div style={styles.locationDetailsGrid}>
+                  <div style={styles.locationDetail}>
+                    <div style={styles.locationDetailLabel}>Aisle / Area</div>
+                    <div style={styles.locationDetailValue}>{bestKnownLocation.aisle || "Not set"}</div>
+                  </div>
+                  <div style={styles.locationDetail}>
+                    <div style={styles.locationDetailLabel}>Section</div>
+                    <div style={styles.locationDetailValue}>{bestKnownLocation.section || "Not set"}</div>
+                  </div>
+                  <div style={styles.locationDetail}>
+                    <div style={styles.locationDetailLabel}>Shelf</div>
+                    <div style={styles.locationDetailValue}>{bestKnownLocation.shelf || "Not set"}</div>
                   </div>
                 </div>
 
-                {bestKnownLocation.avg_price != null ? (
-                  (() => {
-                    return (
-                      <>
-                        <div style={{ fontSize: 30, fontWeight: 800, color: "#065f46", lineHeight: 1.1, marginBottom: 8 }}>
-                          ${Number(bestKnownLocation.price).toFixed(2)} {formatPriceType(bestKnownLocation.price_type)}
-                        </div>
-                        <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.5, marginBottom: 10 }}>
-                          ? {Number(bestKnownLocation.price_count || 0)} {Number(bestKnownLocation.price_count || 0) === 1 ? "confirmation" : "confirmations"}
-                          <br />
-                          ? {Number(bestKnownLocation.price_confidence || 0)}% confidence
-                        </div>
-                        <button
-                          type="button"
-                          style={{ ...styles.secondaryButton, minHeight: 44, fontSize: 14, fontWeight: 700 }}
-                        >
-                          Use This Price
-                        </button>
-                      </>
-                    );
-                  })()
-                ) : (
-                  <div style={{ fontSize: 14, color: "#64748b" }}>
-                    No price data yet - be the first to add
+                <div style={{ marginTop: 12, fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
+                  Price: {bestKnownLocation.price != null
+                    ? `$${Number(bestKnownLocation.price).toFixed(2)} ${formatPriceType(bestKnownLocation.price_type)}`
+                    : bestKnownLocation.avg_price != null
+                    ? `$${Number(bestKnownLocation.avg_price).toFixed(2)} ${formatPriceType(bestKnownLocation.price_type)}`
+                    : "Not set"}
+                </div>
+
+                {isDebugMode ? (
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 10 }}>
+                    Confirmations: {bestKnownLocation.confirmation_count ?? 0} • Confidence: {bestKnownLocation.confidence_score ?? 0}% • Price confidence: {Number(bestKnownLocation.price_confidence || 0)}%
                   </div>
-                )}
+                ) : null}
               </div>
 
-              <div style={styles.locationDetailsGrid}>
-                <div style={styles.locationDetail}>
-                  <div style={styles.locationDetailLabel}>Aisle</div>
-                  <div style={styles.locationDetailValue}>{bestKnownLocation.aisle || "Not set"}</div>
-                </div>
-                <div style={styles.locationDetail}>
-                  <div style={styles.locationDetailLabel}>Section</div>
-                  <div style={styles.locationDetailValue}>{bestKnownLocation.section || "Not set"}</div>
-                </div>
-                <div style={styles.locationDetail}>
-                  <div style={styles.locationDetailLabel}>Shelf</div>
-                  <div style={styles.locationDetailValue}>{bestKnownLocation.shelf || "Not set"}</div>
-                </div>
-              </div>
-
-              {bestKnownLocation.notes && (
+              {isDebugMode && bestKnownLocation.notes ? (
                 <div style={styles.locationNotesBox}>
                   <strong>Note:</strong> {bestKnownLocation.notes}
                 </div>
-              )}
+              ) : null}
 
-              <div style={styles.locationMetaRow}>
-                <div style={styles.locationMeta}>
-                  <span style={styles.metaText}>Last confirmed {formatTimestamp(bestKnownLocation.last_confirmed_at)}</span>
+              {isDebugMode ? (
+                <div style={styles.locationMetaRow}>
+                  <div style={styles.locationMeta}>
+                    <span style={styles.metaText}>Last confirmed {formatTimestamp(bestKnownLocation.last_confirmed_at)}</span>
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
-              <div style={styles.buttonRow}>
+              <div style={{ display: "grid", gap: 10 }}>
                 <button
                   onClick={handleUseBestKnownLocation}
-                  style={styles.primaryButton}
+                  style={{ ...styles.primaryButton, width: "100%" }}
                   disabled={isConfirmingBestLocation}
                 >
                   {isConfirmingBestLocation
                     ? "Confirming..."
-                    : "Use This Location"}
+                    : "Yes, still correct"}
                 </button>
                 <button
                   onClick={() => {
@@ -14995,14 +15035,43 @@ export default function App() {
                       section: bestKnownLocation.section || "",
                       shelf: bestKnownLocation.shelf || "",
                       notes: bestKnownLocation.notes || "",
+                      price: bestKnownLocation.price != null ? String(Math.round(Number(bestKnownLocation.price) * 100)) : prev.price,
+                      price_type: bestKnownLocation.price_type || prev.price_type,
                     }));
                     setActivePanel('location');
                     setLocationPanelMode('quick');
                     setLocationStep("aisle");
                   }}
-                  style={styles.secondaryButton}
+                  style={{ ...styles.secondaryButton, width: "100%" }}
                 >
-                  Add / Correct Location
+                  Update location/price
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddToContributionItems(product, bestKnownLocation);
+                    setToast({ message: "Added to In-Store Cart", type: "success" });
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%" }}
+                >
+                  Add to In-Store Cart
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleAddToShoppingList(product, bestKnownLocation);
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%" }}
+                >
+                  Add to User ID Shopping List
                 </button>
               </div>
             </div>
