@@ -4970,7 +4970,11 @@ export default function App() {
     if (!confirmedBarcode || !selectedStore?.id) return null;
 
     const barcodeCandidates = buildBarcodeLookupCandidates(confirmedBarcode);
-    const selectedPhysicalStoreIds = await loadSelectedPhysicalStoreIdCandidates();
+    const selectedPhysicalStoreIdsRaw = await loadSelectedPhysicalStoreIdCandidates();
+    const selectedPhysicalStoreIds =
+      (selectedPhysicalStoreIdsRaw || []).length > 0
+        ? selectedPhysicalStoreIdsRaw
+        : [String(selectedStore?.id || "").trim()].filter(Boolean);
     const locationSelect = [
       "id",
       "barcode",
@@ -4997,16 +5001,63 @@ export default function App() {
       "canonical_product_key",
       "product_id",
     ].join(", ");
+    const fallbackLocationSelect = [
+      "id",
+      "barcode",
+      "product_name",
+      "brand",
+      "category",
+      "size_value",
+      "size_unit",
+      "display_size",
+      "store_id",
+      "store_name",
+      "aisle",
+      "section",
+      "shelf",
+      "notes",
+      "price",
+      "avg_price",
+      "price_type",
+      "confidence_score",
+      "last_confirmed_at",
+      "source",
+    ].join(", ");
 
-    try {
-      const { data, error } = await supabase
+    const isMissingOptionalColumnError = (err) => {
+      const message = String(err?.message || "").toLowerCase();
+      const details = String(err?.details || "").toLowerCase();
+      const hint = String(err?.hint || "").toLowerCase();
+      const code = String(err?.code || "").toLowerCase();
+      const combined = `${message} ${details} ${hint} ${code}`;
+      return (
+        combined.includes("column") ||
+        combined.includes("schema cache") ||
+        combined.includes("does not exist") ||
+        combined.includes("could not find") ||
+        combined.includes("pgrst") ||
+        combined.includes("42703")
+      );
+    };
+
+    const runDirectLookup = async (selectClause) =>
+      supabase
         .from("product_locations")
-        .select(locationSelect)
+        .select(selectClause)
         .in("barcode", barcodeCandidates)
         .in("store_id", selectedPhysicalStoreIds)
         .order("confidence_score", { ascending: false })
         .order("last_confirmed_at", { ascending: false })
         .limit(10);
+
+    try {
+      let { data, error } = await runDirectLookup(locationSelect);
+
+      if (error && isMissingOptionalColumnError(error)) {
+        const retry = await runDirectLookup(fallbackLocationSelect);
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) {
         console.warn("SECOND_GATE_DIRECT_FALLBACK_QUERY_ERROR", {
@@ -5032,6 +5083,23 @@ export default function App() {
       const directRows = error ? [] : (data || []);
       const directMatch = directRows[0] || null;
 
+      console.info("SECOND_GATE_DIRECT_FALLBACK_LOOKUP_RESULT", {
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        selectedPhysicalStoreIds,
+        confirmedBarcode,
+        barcodeCandidates,
+        found: Boolean(directMatch),
+        row_count: directRows.length,
+        matched_row_store_id: directMatch?.store_id || null,
+        matched_row_store_name: directMatch?.store_name || null,
+        matched_row_barcode: directMatch?.barcode || null,
+        matched_row_aisle: directMatch?.aisle || null,
+        matched_row_section: directMatch?.section || null,
+        matched_row_shelf: directMatch?.shelf || null,
+        matched_row_price: directMatch?.price ?? directMatch?.avg_price ?? null,
+      });
+
       if (!directMatch) {
         const selectedStoreCountQuery = await supabase
           .from("product_locations")
@@ -5047,6 +5115,25 @@ export default function App() {
         const selectedStoreRowCount = Number(selectedStoreCountQuery?.count || 0);
         const anyBarcodeRowCount = Number(anyBarcodeCountQuery?.count || 0);
 
+        const selectedIdSet = new Set((selectedPhysicalStoreIds || []).map((id) => String(id || "")));
+        let otherStoreOnly = false;
+        let otherStoreSample = null;
+
+        if (anyBarcodeRowCount > 0) {
+          const { data: otherStoreRows } = await supabase
+            .from("product_locations")
+            .select("id, store_id, store_name, barcode, aisle, section, shelf, price, avg_price")
+            .in("barcode", barcodeCandidates)
+            .order("last_confirmed_at", { ascending: false })
+            .limit(25);
+
+          otherStoreSample = (otherStoreRows || []).find(
+            (row) => !selectedIdSet.has(String(row?.store_id || ""))
+          ) || null;
+          otherStoreOnly = selectedStoreRowCount === 0 && Boolean(otherStoreSample);
+          selectedStoreLookupOtherStoreOnlyRef.current = otherStoreOnly;
+        }
+
         console.info("SECOND_GATE_RLS_OR_DATA_DIAGNOSTIC", {
           selected_store_id: selectedStore?.id || null,
           selected_store_name: selectedStore?.name || null,
@@ -5054,6 +5141,14 @@ export default function App() {
           barcodeCandidates,
           selectedStoreRowCount,
           anyBarcodeRowCount,
+          other_store_only: otherStoreOnly,
+          other_store_id: otherStoreSample?.store_id || null,
+          other_store_name: otherStoreSample?.store_name || null,
+          other_store_barcode: otherStoreSample?.barcode || null,
+          other_store_aisle: otherStoreSample?.aisle || null,
+          other_store_section: otherStoreSample?.section || null,
+          other_store_shelf: otherStoreSample?.shelf || null,
+          other_store_price: otherStoreSample?.price ?? otherStoreSample?.avg_price ?? null,
           selectedStoreCountError: selectedStoreCountQuery?.error
             ? {
                 message: selectedStoreCountQuery.error?.message || null,
@@ -5081,6 +5176,9 @@ export default function App() {
       }
 
       const selectedPhysicalStoreIdSet = new Set((selectedPhysicalStoreIds || []).map((id) => String(id || "")));
+      selectedStoreLookupOtherStoreOnlyRef.current = false;
+      setLastSelectedStoreLookupFound(true);
+      setLastSelectedStoreLookupMatchedStoreId(directMatch?.store_id || null);
       return {
         ...directMatch,
         selected_store_id: selectedStore.id,
