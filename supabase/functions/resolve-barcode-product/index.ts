@@ -39,6 +39,67 @@ type CatalogProduct = {
   source: string;
 };
 
+const RESTAURANT_CHAIN_TERMS = [
+  "cfa",
+  "chick-fil-a",
+  "chick fil a",
+  "mcdonald",
+  "mcdonalds",
+  "burger king",
+  "wendy",
+  "taco bell",
+  "kfc",
+  "popeyes",
+  "subway",
+  "starbucks",
+  "dunkin",
+  "dunkin donuts",
+  "domino",
+  "pizza hut",
+  "little caesars",
+  "panda express",
+  "chipotle",
+  "panera",
+  "sonic",
+  "arbys",
+  "arby's",
+  "dairy queen",
+  "jack in the box",
+  "five guys",
+  "shake shack",
+  "in-n-out",
+  "in n out",
+];
+
+const RESTAURANT_RETAIL_ALLOWED_TERMS = [
+  "sauce",
+  "dressing",
+  "condiment",
+  "seasoning",
+  "marinade",
+  "dip",
+  "bottle",
+  "jar",
+  "can",
+  "box",
+  "bag",
+  "pack",
+  "packet",
+  "retail",
+  "grocery",
+  "frozen",
+  "coffee",
+  "ground coffee",
+  "k-cup",
+  "pods",
+  "creamer",
+  "chips",
+  "snack",
+  "ice cream",
+  "pint",
+  "multipack",
+];
+
 const jsonResponse = (payload: unknown, status = 200) =>
   new Response(JSON.stringify(payload), {
     status,
@@ -211,6 +272,42 @@ const normalizeExternalProduct = (
   return makeCatalogProduct(barcode, fields);
 };
 
+const isRestaurantChainCandidate = (product: Partial<CatalogProduct> = {}) => {
+  const text = [
+    product?.product_name,
+    product?.brand,
+    product?.category,
+    product?.source,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  return RESTAURANT_CHAIN_TERMS.some((term) => text.includes(term));
+};
+
+const hasRetailPackagedSignal = (product: Partial<CatalogProduct> = {}) => {
+  const text = [
+    product?.product_name,
+    product?.brand,
+    product?.category,
+    product?.size_value,
+    product?.size_unit,
+    product?.quantity,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const hasAllowedRetailTerm = RESTAURANT_RETAIL_ALLOWED_TERMS.some((term) => text.includes(term));
+  const hasSize = Boolean(cleanText(product?.size_value) && cleanText(product?.size_unit));
+
+  return hasAllowedRetailTerm || hasSize;
+};
+
+const isBlockedRestaurantBarcodeCandidate = (product: Partial<CatalogProduct> = {}) =>
+  isRestaurantChainCandidate(product) && !hasRetailPackagedSignal(product);
+
 const foundResponse = (
   barcode: string,
   confidence: number,
@@ -227,6 +324,13 @@ const foundResponse = (
             .filter(Boolean),
         ),
       ).map((attemptSource) => {
+        const rejection = diagnostics.sourceAttempts.find((entry) => {
+          const asRecord = entry as Record<string, unknown>;
+          return (
+            String(asRecord?.source || "").trim() === attemptSource &&
+            Boolean(asRecord?.rejected)
+          );
+        }) as Record<string, unknown> | undefined;
         const miss = diagnostics.sourceMisses.find(
           (entry) => String((entry as Record<string, unknown>)?.source || "").trim() === attemptSource,
         ) as Record<string, unknown> | undefined;
@@ -235,9 +339,23 @@ const foundResponse = (
           source: attemptSource,
           attempted: true,
           found: isWinner,
-          product_name: isWinner ? catalogProduct?.product_name || null : null,
-          image_url: isWinner ? catalogProduct?.image_url || null : null,
-          verified_image_url: isWinner ? catalogProduct?.verified_image_url || null : null,
+          rejected: Boolean(rejection),
+          rejection_reason: rejection?.rejection_reason || null,
+          product_name: isWinner
+            ? catalogProduct?.product_name || null
+            : rejection?.product_name || null,
+          brand: isWinner
+            ? catalogProduct?.brand || null
+            : rejection?.brand || null,
+          category: isWinner
+            ? catalogProduct?.category || null
+            : rejection?.category || null,
+          image_url: isWinner
+            ? catalogProduct?.image_url || null
+            : rejection?.image_url || null,
+          verified_image_url: isWinner
+            ? catalogProduct?.verified_image_url || null
+            : rejection?.verified_image_url || null,
           reason: miss?.reason || null,
         };
       })
@@ -339,6 +457,38 @@ const logSourceHttpStatus = (
   }
 };
 
+const rejectRestaurantCandidate = (
+  source: ResolverSource,
+  barcode: string,
+  product: Partial<CatalogProduct>,
+  diagnostics: ResolverDiagnostics | null = null,
+) => {
+  console.log("BARCODE_RESOLVER_REJECTED_RESTAURANT_CHAIN", {
+    source,
+    barcode,
+    product_name: product?.product_name || null,
+    brand: product?.brand || null,
+    category: product?.category || null,
+    image_url: product?.image_url || null,
+    verified_image_url: product?.verified_image_url || null,
+  });
+
+  if (diagnostics) {
+    diagnostics.sourceAttempts.push({
+      source,
+      attempted: true,
+      found: false,
+      rejected: true,
+      rejection_reason: "restaurant_chain_false_positive",
+      product_name: product?.product_name || null,
+      brand: product?.brand || null,
+      category: product?.category || null,
+      image_url: product?.image_url || null,
+      verified_image_url: product?.verified_image_url || null,
+    });
+  }
+};
+
 const isMissingOptionalColumnError = (err: unknown) => {
   const text = JSON.stringify(err || {}).toLowerCase();
   return (
@@ -366,20 +516,27 @@ const lookupCatalogProducts = async (
   if (!data || !isConfidentName(data.product_name)) return null;
 
   const fallbackSize = parseSize(data.quantity || [data.size_value, data.size_unit].filter(Boolean).join(" "));
+  const catalogCandidate = makeCatalogProduct(barcode, {
+    product_name: data.product_name,
+    brand: data.brand || "",
+    category: data.category || "",
+    size_value: data.size_value || fallbackSize.size_value,
+    size_unit: data.size_unit || fallbackSize.size_unit,
+    quantity: data.quantity || fallbackSize.quantity,
+    image_url: data.image_url || "",
+    verified_image_url: data.verified_image_url || "",
+  });
+
+  if (isBlockedRestaurantBarcodeCandidate(catalogCandidate)) {
+    rejectRestaurantCandidate("catalog_products", barcode, catalogCandidate, diagnostics);
+    return null;
+  }
+
   return foundResponse(
     barcode,
     0.95,
     "catalog_products",
-    makeCatalogProduct(barcode, {
-      product_name: data.product_name,
-      brand: data.brand || "",
-      category: data.category || "",
-      size_value: data.size_value || fallbackSize.size_value,
-      size_unit: data.size_unit || fallbackSize.size_unit,
-      quantity: data.quantity || fallbackSize.quantity,
-      image_url: data.image_url || "",
-      verified_image_url: data.verified_image_url || "",
-    }),
+    catalogCandidate,
     [{ source: "catalog_products", row: data }],
     diagnostics,
   );
@@ -426,18 +583,25 @@ const lookupProductLocations = async (
     cleanText(row.display_size) ||
     [row.size_value, row.size_unit].map(cleanText).filter(Boolean).join(" ");
 
+  const locationCandidate = makeCatalogProduct(barcode, {
+    product_name: String(row.product_name || ""),
+    brand: String(row.brand || ""),
+    category: String(row.category || ""),
+    size_value: String(row.size_value || ""),
+    size_unit: String(row.size_unit || ""),
+    quantity: displaySize,
+  });
+
+  if (isBlockedRestaurantBarcodeCandidate(locationCandidate)) {
+    rejectRestaurantCandidate("product_locations", barcode, locationCandidate, diagnostics);
+    return null;
+  }
+
   return foundResponse(
     barcode,
     0.82,
     "product_locations",
-    makeCatalogProduct(barcode, {
-      product_name: String(row.product_name || ""),
-      brand: String(row.brand || ""),
-      category: String(row.category || ""),
-      size_value: String(row.size_value || ""),
-      size_unit: String(row.size_unit || ""),
-      quantity: displaySize,
-    }),
+    locationCandidate,
     [{ source: "product_locations", row }],
     diagnostics,
   );
@@ -496,6 +660,11 @@ const lookupOpenFoodFacts = async (
     verified_image_url: imageUrl,
   });
   if (!catalogProduct) return null;
+
+  if (isBlockedRestaurantBarcodeCandidate(catalogProduct)) {
+    rejectRestaurantCandidate("open_food_facts", barcode, catalogProduct, diagnostics);
+    return null;
+  }
 
   return foundResponse(
     barcode,
@@ -592,6 +761,11 @@ const lookupUpcItemDb = async (
     verified_image_url: imageUrl,
   });
   if (!catalogProduct) return null;
+
+  if (isBlockedRestaurantBarcodeCandidate(catalogProduct)) {
+    rejectRestaurantCandidate("upcitemdb", barcode, catalogProduct, diagnostics);
+    return null;
+  }
 
   console.log("BARCODE_RESOLVER_UPCITEMDB_FOUND", {
     barcode,
@@ -691,6 +865,11 @@ const lookupBarcodeLookup = async (
   });
   if (!catalogProduct) return null;
 
+  if (isBlockedRestaurantBarcodeCandidate(catalogProduct)) {
+    rejectRestaurantCandidate("barcode_lookup", barcode, catalogProduct, diagnostics);
+    return null;
+  }
+
   return foundResponse(
     barcode,
     catalogProduct.size_value ? 0.84 : 0.78,
@@ -737,6 +916,11 @@ const lookupGoUpc = async (
     verified_image_url: firstSafeImageUrl(product?.imageUrl, product?.image_url, product?.images),
   });
   if (!catalogProduct) return null;
+
+  if (isBlockedRestaurantBarcodeCandidate(catalogProduct)) {
+    rejectRestaurantCandidate("go_upc", barcode, catalogProduct, diagnostics);
+    return null;
+  }
 
   return foundResponse(
     barcode,

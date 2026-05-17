@@ -1012,6 +1012,107 @@ const isWeakCatalogProduct = (productLike) => {
 
 const APP_BUILD_MARKER = "barcode-review-debug-2026-05-16-v1";
 const PHOTO_ANALYSIS_REMINDER = "Best for produce, meat, poultry & fish — store barcodes may vary.";
+const RESTAURANT_CHAIN_TERMS = [
+  "cfa",
+  "chick-fil-a",
+  "chick fil a",
+  "mcdonald",
+  "mcdonalds",
+  "burger king",
+  "wendy",
+  "taco bell",
+  "kfc",
+  "popeyes",
+  "subway",
+  "starbucks",
+  "dunkin",
+  "dunkin donuts",
+  "domino",
+  "pizza hut",
+  "little caesars",
+  "panda express",
+  "chipotle",
+  "panera",
+  "sonic",
+  "arbys",
+  "arby's",
+  "dairy queen",
+  "jack in the box",
+  "five guys",
+  "shake shack",
+  "in-n-out",
+  "in n out",
+];
+
+const RESTAURANT_RETAIL_ALLOWED_TERMS = [
+  "sauce",
+  "dressing",
+  "condiment",
+  "seasoning",
+  "marinade",
+  "dip",
+  "bottle",
+  "jar",
+  "can",
+  "box",
+  "bag",
+  "pack",
+  "packet",
+  "retail",
+  "grocery",
+  "frozen",
+  "coffee",
+  "ground coffee",
+  "k-cup",
+  "pods",
+  "creamer",
+  "chips",
+  "snack",
+  "ice cream",
+  "pint",
+  "multipack",
+];
+
+const isRestaurantChainCandidate = (product = {}) => {
+  const text = [
+    product?.name,
+    product?.product_name,
+    product?.brand,
+    product?.category,
+    product?.source,
+    product?.resolver_source,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  return RESTAURANT_CHAIN_TERMS.some((term) => text.includes(term));
+};
+
+const hasRetailPackagedSignal = (product = {}) => {
+  const text = [
+    product?.name,
+    product?.product_name,
+    product?.brand,
+    product?.category,
+    product?.display_size,
+    product?.size_value,
+    product?.size_unit,
+    product?.quantity,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const hasAllowedRetailTerm = RESTAURANT_RETAIL_ALLOWED_TERMS.some((term) => text.includes(term));
+  const hasSize = Boolean(String(product?.size_value || "").trim() && String(product?.size_unit || "").trim());
+
+  return hasAllowedRetailTerm || hasSize;
+};
+
+const isBlockedRestaurantBarcodeCandidate = (product = {}) => {
+  return isRestaurantChainCandidate(product) && !hasRetailPackagedSignal(product);
+};
 
 // ============================================================================
 // BARCODE NORMALIZATION - Handle UPC/EAN mismatch (e.g., leading zero)
@@ -4459,6 +4560,17 @@ export default function App() {
       return null;
     }
 
+    if (isBlockedRestaurantBarcodeCandidate(productToSave)) {
+      console.warn("BLOCKED_RESTAURANT_CHAIN_CATALOG_SAVE", {
+        barcode: cleanBarcode || null,
+        product_name: productToSave?.name || productToSave?.product_name || null,
+        brand: productToSave?.brand || null,
+      });
+      setError("This barcode result looked unreliable. Use photos or scan again.");
+      setStatus("Restaurant-chain barcode result blocked unless it is a packaged retail item.");
+      return null;
+    }
+
     if (
       !cleanName ||
       ["unknown product", "review needed", "product", "item", "n/a", "na"].includes(cleanName.toLowerCase())
@@ -4576,6 +4688,17 @@ export default function App() {
     };
     const confirmedLocation = barcodeReview.knownLocation || null;
     const confirmedSource = barcodeReview.source || "barcode_confirmed";
+
+    if (isBlockedRestaurantBarcodeCandidate(confirmedProduct)) {
+      console.warn("BLOCKED_RESTAURANT_CHAIN_CATALOG_SAVE", {
+        barcode: confirmedBarcode || null,
+        product_name: confirmedProduct?.name || confirmedProduct?.product_name || null,
+        brand: confirmedProduct?.brand || null,
+      });
+      setError("This barcode result looked unreliable. Use photos or scan again.");
+      setStatus("Restaurant-chain barcode result blocked unless it is a packaged retail item.");
+      return;
+    }
 
     console.info("BARCODE_REVIEW_ACCEPTED", {
       barcode: confirmedBarcode,
@@ -4844,6 +4967,36 @@ export default function App() {
     }
 
     if (resolvedProduct) {
+      if (isBlockedRestaurantBarcodeCandidate(resolvedProduct)) {
+        console.warn("BARCODE_RESOLVER_REJECTED_RESTAURANT_CHAIN", {
+          barcode: trimmedBarcode,
+          product_name: resolvedProduct?.name || resolvedProduct?.product_name || null,
+          brand: resolvedProduct?.brand || null,
+          category: resolvedProduct?.category || null,
+          source: resolvedProduct?.source || null,
+          resolver_source: resolvedProduct?.resolver_source || null,
+          image_url: resolvedProduct?.image_url || null,
+          verified_image_url: resolvedProduct?.verified_image_url || null,
+        });
+
+        setUnknownBarcodeReview({
+          barcode: trimmedBarcode,
+          candidates: barcodeCandidates,
+          reason: "restaurant_chain_false_positive",
+          rejectedProduct: resolvedProduct,
+        });
+        setProduct(null);
+        setAwaitingPhoto(false);
+        setStatus("Barcode result looked unreliable. Scan again or use photos.");
+        await stopScanner();
+        return {
+          knownProduct: null,
+          knownLocation: null,
+          awaitingUnknownBarcodeDecision: true,
+          rejectedResolverProduct: resolvedProduct,
+        };
+      }
+
       console.info("BARCODE_RESOLVER_FOUND", {
         barcode: trimmedBarcode,
         product_name: resolvedProduct.name,
