@@ -5804,63 +5804,72 @@ export default function App() {
       final_product_display_size: finalProduct?.display_size || null,
     });
 
-    const refreshedKnownLocation = await loadBestKnownLocation(confirmedBarcode, finalProduct);
-    const fallbackKnownLocation = refreshedKnownLocation
-      ? refreshedKnownLocation
-      : await loadConfirmedSelectedStoreLocationFallback(confirmedBarcode, finalProduct);
-    const confirmedLocation = fallbackKnownLocation || barcodeReview.knownLocation || null;
-    const selectedPhysicalStoreIds =
-      fallbackKnownLocation?.selected_physical_store_ids ||
-      selectedPhysicalStoreIdCandidates ||
-      [];
+    let rpcLocation = null;
 
-    console.info("BARCODE_ACCEPT_SECOND_GATE_LOOKUP_RESULT", {
-      selected_store_id: selectedStore?.id || null,
-      selected_store_name: selectedStore?.name || null,
-      selected_store_address: selectedStore?.address || null,
-      selectedPhysicalStoreIds,
-      confirmedBarcode,
-      final_product_catalog_id: finalProduct?.catalog_id || null,
-      final_product_barcode: finalProduct?.barcode || null,
-      final_product_name: finalProduct?.name || finalProduct?.product_name || null,
-      final_product_brand: finalProduct?.brand || null,
-      final_product_size_value: finalProduct?.size_value || null,
-      final_product_size_unit: finalProduct?.size_unit || null,
-      final_product_display_size: finalProduct?.display_size || null,
-      found: Boolean(confirmedLocation),
-      matched_row_store_id: confirmedLocation?.store_id || null,
-      matched_row_store_name: confirmedLocation?.store_name || null,
-      matched_row_barcode: confirmedLocation?.barcode || null,
-      matched_row_aisle: confirmedLocation?.aisle || null,
-      matched_row_section: confirmedLocation?.section || null,
-      matched_row_shelf: confirmedLocation?.shelf || null,
-      matched_row_price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
-    });
+    try {
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        "get_store_product_location_by_barcode",
+        {
+          p_barcode: confirmedBarcode,
+          p_store_id: selectedStore?.id || null,
+        }
+      );
 
-    if (!refreshedKnownLocation && fallbackKnownLocation) {
-      console.info("SECOND_GATE_DIRECT_BARCODE_STORE_FALLBACK_FOUND", {
+      if (rpcError) {
+        console.warn("SECOND_GATE_RPC_QUERY_ERROR", {
+          confirmedBarcode,
+          selected_store_id: selectedStore?.id || null,
+          selected_store_name: selectedStore?.name || null,
+          error_message: rpcError?.message || null,
+          error_code: rpcError?.code || null,
+          error_details: rpcError?.details || null,
+          error_hint: rpcError?.hint || null,
+        });
+      }
+
+      const rpcRow = Array.isArray(rpcData) ? (rpcData[0] || null) : (rpcData || null);
+      const rpcFound = Boolean(rpcRow?.found);
+
+      console.info("SECOND_GATE_RPC_RESULT", {
+        confirmedBarcode,
         selected_store_id: selectedStore?.id || null,
         selected_store_name: selectedStore?.name || null,
+        found: rpcFound,
+        product_location_id: rpcRow?.product_location_id || rpcRow?.id || null,
+        store_id: rpcRow?.store_id || null,
+        barcode: rpcRow?.barcode || null,
+        aisle: rpcRow?.aisle || null,
+        section: rpcRow?.section || null,
+        shelf: rpcRow?.shelf || null,
+        price: rpcRow?.price ?? null,
+        avg_price: rpcRow?.avg_price ?? null,
+      });
+
+      if (rpcFound) {
+        rpcLocation = {
+          ...rpcRow,
+          id: rpcRow?.product_location_id || rpcRow?.id || null,
+          barcode: rpcRow?.barcode || confirmedBarcode,
+          store_id: rpcRow?.store_id || selectedStore?.id || null,
+          store_name: rpcRow?.store_name || selectedStore?.name || null,
+          product_name: rpcRow?.product_name || finalProduct?.product_name || finalProduct?.name || "",
+          brand: rpcRow?.brand || finalProduct?.brand || "",
+          category: rpcRow?.category || finalProduct?.category || "",
+          size_value: rpcRow?.size_value || finalProduct?.size_value || "",
+          size_unit: rpcRow?.size_unit || finalProduct?.size_unit || "",
+          display_size: rpcRow?.display_size || finalProduct?.display_size || "",
+        };
+      }
+    } catch (rpcUnexpectedError) {
+      console.warn("SECOND_GATE_RPC_QUERY_ERROR", {
         confirmedBarcode,
-        matched_row_store_id: fallbackKnownLocation?.store_id || null,
-        matched_row_barcode: fallbackKnownLocation?.barcode || null,
-        matched_row_aisle: fallbackKnownLocation?.aisle || null,
-        matched_row_section: fallbackKnownLocation?.section || null,
-        matched_row_shelf: fallbackKnownLocation?.shelf || null,
-        matched_row_price: fallbackKnownLocation?.avg_price ?? fallbackKnownLocation?.price ?? null,
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        error_message: rpcUnexpectedError?.message || null,
       });
     }
 
-    console.info("SECOND_GATE_CONFIRMED_LOCATION_FINAL", {
-      found: Boolean(confirmedLocation),
-      source: refreshedKnownLocation ? "loadBestKnownLocation" : fallbackKnownLocation ? "directFallback" : null,
-      store_id: confirmedLocation?.store_id || null,
-      barcode: confirmedLocation?.barcode || null,
-      aisle: confirmedLocation?.aisle || null,
-      section: confirmedLocation?.section || null,
-      shelf: confirmedLocation?.shelf || null,
-      price: confirmedLocation?.avg_price ?? confirmedLocation?.price ?? null,
-    });
+    const confirmedLocation = rpcLocation;
 
     const onKnownProductHandler = barcodeReview.onKnownProduct;
 
@@ -5878,14 +5887,6 @@ export default function App() {
     }));
     setAwaitingPhoto(false);
     setSubmissionMethod(confirmedSource === "barcode_resolver" ? "barcode_resolver" : "retrieved");
-
-    if (typeof onKnownProductHandler === "function") {
-      await onKnownProductHandler({
-        trimmedBarcode: confirmedBarcode,
-        knownProduct: finalProduct,
-        knownLocation: confirmedLocation,
-      });
-    }
 
     if (confirmedLocation) {
       setBarcodeReview(null);
@@ -5908,7 +5909,7 @@ export default function App() {
         selected_store_id: selectedStore?.id || null,
         selected_store_name: selectedStore?.name || null,
         selected_store_address: selectedStore?.address || null,
-        selectedPhysicalStoreIds,
+        selectedPhysicalStoreIds: selectedPhysicalStoreIdCandidates || [],
         confirmedBarcode,
         final_product_catalog_id: finalProduct?.catalog_id || null,
         final_product_barcode: finalProduct?.barcode || null,
@@ -5927,6 +5928,14 @@ export default function App() {
         matched_row_price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
       });
       return;
+    }
+
+    if (typeof onKnownProductHandler === "function") {
+      await onKnownProductHandler({
+        trimmedBarcode: confirmedBarcode,
+        knownProduct: finalProduct,
+        knownLocation: null,
+      });
     }
 
     setBarcodeReview(null);
@@ -5955,7 +5964,7 @@ export default function App() {
       selected_store_id: selectedStore?.id || null,
       selected_store_name: selectedStore?.name || null,
       selected_store_address: selectedStore?.address || null,
-      selectedPhysicalStoreIds,
+      selectedPhysicalStoreIds: selectedPhysicalStoreIdCandidates || [],
       confirmedBarcode,
       final_product_catalog_id: finalProduct?.catalog_id || null,
       final_product_barcode: finalProduct?.barcode || null,
