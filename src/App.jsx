@@ -1189,6 +1189,7 @@ export default function App() {
   const shoppingListRehydrateSignatureRef = useRef("");
   const selectedStoreLookupOtherStoreOnlyRef = useRef(false);
   const secondGateLocationPanelGuardRef = useRef("");
+    const secondGateLockRef = useRef(false);
 
   // ============================================================================
   // STATE - Scanner & Camera
@@ -1226,6 +1227,7 @@ export default function App() {
   const [bestKnownLocation, setBestKnownLocation] = useState(null);
   const [isLoadingBestLocation, setIsLoadingBestLocation] = useState(false);
   const [isConfirmingBestLocation, setIsConfirmingBestLocation] = useState(false);
+    const [storeVerificationReview, setStoreVerificationReview] = useState(null);
   const [_isSavingLocation, setIsSavingLocation] = useState(false);
   const [locationSaved, setLocationSaved] = useState(false);
   const [locationConfirmationCount, setLocationConfirmationCount] = useState(0);
@@ -3068,6 +3070,10 @@ export default function App() {
   }, [unknownBarcodeReview]);
 
   useEffect(() => {
+    if (storeVerificationReview) {
+      return;
+    }
+
     if (barcodeReview || unknownBarcodeReview) {
       setActivePanel(null);
       setLocationStep("aisle");
@@ -3077,7 +3083,7 @@ export default function App() {
           : "Barcode not recognized. Scan again or use photos."
       );
     }
-  }, [barcodeReview, unknownBarcodeReview]);
+  }, [barcodeReview, storeVerificationReview, unknownBarcodeReview]);
 
   useEffect(() => {
     let isMounted = true;
@@ -4091,6 +4097,7 @@ export default function App() {
         ? "location"
         : activeScreen;
   const shouldShowPhotoAnalysisControls =
+    !storeVerificationReview &&
     !showLocationConfirmedScreen &&
     !showItemConfirmedScreen &&
     !bestKnownLocation &&
@@ -4102,6 +4109,7 @@ export default function App() {
       awaitingProductConfirmation
     );
   const shouldRenderIdentifyMediaArea =
+    !storeVerificationReview &&
     !showLocationConfirmedScreen &&
     !showItemConfirmedScreen &&
     !bestKnownLocation &&
@@ -4119,6 +4127,7 @@ export default function App() {
     !shouldRenderIdentifyMediaArea;
 
   const shouldRenderIdentifySecondaryCard =
+    !storeVerificationReview &&
     !showLocationConfirmedScreen &&
     !showItemConfirmedScreen &&
     !bestKnownLocation &&
@@ -4130,27 +4139,32 @@ export default function App() {
     );
   const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
   const shouldShowSecondGateCard =
-    Boolean(bestKnownLocation) &&
+    Boolean(storeVerificationReview) &&
     !barcodeReview &&
     !unknownBarcodeReview &&
     activePanel !== "location";
 
-  if (isDebugMode) {
-    console.info("SECOND_GATE_RENDER_CHECK", {
-      hasBestKnownLocation: Boolean(bestKnownLocation),
-      barcodeReviewActive: Boolean(barcodeReview),
-      unknownBarcodeReviewActive: Boolean(unknownBarcodeReview),
-      activeScreen,
-      effectiveScreen,
+  useEffect(() => {
+    if (!storeVerificationReview) return;
+
+    console.info("SECOND_GATE_VISIBLE_RENDER", {
+      hasStoreVerificationReview: Boolean(storeVerificationReview),
       activePanel,
-      locationSaved,
-      bestKnownLocationStoreId: bestKnownLocation?.store_id || null,
-      bestKnownLocationStoreName: bestKnownLocation?.store_name || null,
-      bestKnownLocationBarcode: bestKnownLocation?.barcode || null,
-      bestKnownLocationAisle: bestKnownLocation?.aisle || null,
-      bestKnownLocationPrice: bestKnownLocation?.price ?? bestKnownLocation?.avg_price ?? null,
+      locationStep,
+      showAiSummaryCard,
+      awaitingProductConfirmation,
+      showLocationConfirmedScreen,
+      showItemConfirmedScreen,
     });
-  }
+  }, [
+    activePanel,
+    awaitingProductConfirmation,
+    locationStep,
+    showAiSummaryCard,
+    showItemConfirmedScreen,
+    showLocationConfirmedScreen,
+    storeVerificationReview,
+  ]);
 
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -5714,6 +5728,7 @@ export default function App() {
   const clearStalePhotoConfirmationState = useCallback(() => {
     setAwaitingProductConfirmation(false);
     setShowAiSummaryCard(false);
+    setAwaitingPhoto(false);
     setPhotoAnalysisStatus("idle");
     setPhotoVerifiedBarcode("");
     setShowOptionalBarcodeInput(false);
@@ -5936,35 +5951,76 @@ export default function App() {
         display_size: rpcRow?.display_size || resolvedProduct?.display_size || "",
       };
 
+      const verificationProduct = {
+        ...(resolvedProduct || {}),
+        name:
+          resolvedProduct?.name ||
+          resolvedProduct?.product_name ||
+          confirmedLocation?.product_name ||
+          "",
+        product_name:
+          resolvedProduct?.product_name ||
+          resolvedProduct?.name ||
+          confirmedLocation?.product_name ||
+          "",
+        brand: resolvedProduct?.brand || confirmedLocation?.brand || "",
+        category: resolvedProduct?.category || confirmedLocation?.category || "",
+        barcode: normalizedBarcode,
+      };
+
       clearStalePhotoConfirmationState();
-      setAwaitingPhoto(false);
       setBarcodeReview(null);
       setUnknownBarcodeReview(null);
       setBarcode(normalizedBarcode);
-      setProduct(resolvedProduct ? { ...resolvedProduct, barcode: normalizedBarcode } : resolvedProduct);
+      setProduct(verificationProduct);
       setCorrectionForm((prev) => ({
         ...prev,
-        product_name: resolvedProduct?.name || resolvedProduct?.product_name || prev.product_name || "",
-        brand: resolvedProduct?.brand || prev.brand || "",
-        category: resolvedProduct?.category || prev.category || "",
+        product_name: verificationProduct?.name || verificationProduct?.product_name || prev.product_name || "",
+        brand: verificationProduct?.brand || prev.brand || "",
+        category: verificationProduct?.category || prev.category || "",
       }));
       setLocationForm((prev) => ({
         ...prev,
-        size_value: resolvedProduct?.size_value || prev.size_value || "",
-        size_unit: resolvedProduct?.size_unit || prev.size_unit || "",
-        quantity: resolvedProduct?.quantity || prev.quantity || "",
+        size_value: verificationProduct?.size_value || prev.size_value || "",
+        size_unit: verificationProduct?.size_unit || prev.size_unit || "",
+        quantity: verificationProduct?.quantity || prev.quantity || "",
       }));
       setBestKnownLocation(confirmedLocation);
       setLocationConfirmationCount(Number(confirmedLocation?.confirmation_count || 0));
       setLocationConfidenceScore(Number(confirmedLocation?.confidence_score || 0));
       setLocationSaved(true);
       setActivePanel(null);
+      setLocationStep(null);
+      setLocationPanelMode(null);
       setActiveScreen("identify");
       setShowLocationConfirmedScreen(false);
       setShowItemConfirmedScreen(false);
       setIdentifyMode("barcode");
       setError("");
       setStatus("Product confirmed. Verify this store’s location and price.");
+
+      // Set storeVerificationReview for consumer-visible second gate card
+      setStoreVerificationReview({
+        product: verificationProduct,
+        location: confirmedLocation,
+        barcode: normalizedBarcode,
+        source,
+        createdAt: Date.now(),
+      });
+
+      // Lock against delayed async overrides
+      secondGateLockRef.current = true;
+
+      console.info("SECOND_GATE_VISIBLE_STATE_SET", {
+        source,
+        barcode: normalizedBarcode,
+        product_name: verificationProduct?.name || verificationProduct?.product_name || "unknown",
+        store_id: selectedStoreId,
+        aisle: confirmedLocation?.aisle || null,
+        section: confirmedLocation?.section || null,
+        shelf: confirmedLocation?.shelf || null,
+        price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
+      });
 
       console.info("SECOND_GATE_PRE_LOCATION_SHOWN", {
         source,
@@ -6201,9 +6257,11 @@ export default function App() {
       return;
     }
 
-    openLocationPanel({ allowConfirmedBarcodeReview: barcodeWasConfirmed });
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleAcceptBarcodeReview",
+      allowConfirmedBarcodeReview: barcodeWasConfirmed,
+    });
+    if (!didOpenLocationWizard) return;
     setStatus("No saved location found for this store. Add location and price.");
 
     console.info("BARCODE_ACCEPT_SECOND_GATE_MISSING_OPEN_LOCATION", {
@@ -7762,9 +7820,10 @@ export default function App() {
         return;
       }
 
-      openLocationPanel();
-      setLocationPanelMode("quick");
-      setLocationStep("aisle");
+      const didOpenLocationWizard = openLocationWizard({
+        source: "photoAnalysisAutoOpenLocation",
+      });
+      if (!didOpenLocationWizard) return;
       setLocationSaved(false);
       setStatus("Product identified. Add item location.");
       const bestKnownLocationResult = await loadBestKnownLocation(productKey);
@@ -7815,6 +7874,112 @@ export default function App() {
     }
   };
 
+
+    const handleStoreVerificationYesStillCorrect = async () => {
+      if (!storeVerificationReview) return;
+
+      const review = storeVerificationReview;
+      secondGateLockRef.current = false;
+
+      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+        action: "yes_still_correct",
+        barcode: review.barcode,
+        store_id: selectedStore?.id || null,
+      });
+
+      // Confirm the existing location/price without showing Step 1-4
+      setBestKnownLocation(review?.location || bestKnownLocation);
+      setProduct(review?.product || product);
+      await handleUseBestKnownLocation();
+      setStoreVerificationReview(null);
+    };
+
+    const handleStoreVerificationUpdateLocationPrice = () => {
+      if (!storeVerificationReview) return;
+
+      const review = storeVerificationReview;
+      secondGateLockRef.current = false;
+
+      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+        action: "update_location_price",
+        barcode: review.barcode,
+        store_id: selectedStore?.id || null,
+      });
+
+      // Clear verification and open location wizard
+      setStoreVerificationReview(null);
+      setBestKnownLocation(review?.location || bestKnownLocation);
+      setProduct(review?.product || product);
+      setActivePanel("location");
+      setLocationPanelMode("quick");
+      setLocationStep("aisle");
+      setStatus("Update this store's location or price.");
+    };
+
+    const handleStoreVerificationAddToInStoreCart = async () => {
+      if (!storeVerificationReview) return;
+
+      const review = storeVerificationReview;
+      secondGateLockRef.current = false;
+
+      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+        action: "add_to_in_store_cart",
+        barcode: review.barcode,
+        store_id: selectedStore?.id || null,
+      });
+
+      // Add to in-store cart
+      await handleAddToContributionItems(review.product, review.location);
+      setToast({ message: "Added to In-Store Cart", type: "success" });
+      setStoreVerificationReview(null);
+      setIdentifyMode("barcode");
+      setActiveScreen("identify");
+      setStatus("Ready");
+    };
+
+    const handleStoreVerificationAddToUserIDShoppingList = async () => {
+      if (!storeVerificationReview) return;
+
+      const review = storeVerificationReview;
+      secondGateLockRef.current = false;
+
+      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+        action: "add_to_user_id_shopping_list",
+        barcode: review.barcode,
+        store_id: selectedStore?.id || null,
+      });
+
+      // Add to user ID shopping list
+      await handleAddToShoppingList(review.product, review.location);
+      setStoreVerificationReview(null);
+      setIdentifyMode("barcode");
+      setActiveScreen("identify");
+      setStatus("Ready");
+    };
+
+    const handleStoreVerificationScanAnother = async () => {
+      if (!storeVerificationReview) return;
+
+      const review = storeVerificationReview;
+      secondGateLockRef.current = false;
+
+      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+        action: "scan_another_item",
+        barcode: review.barcode,
+        store_id: selectedStore?.id || null,
+      });
+
+      // Reset to identify screen
+      setStoreVerificationReview(null);
+      setBarcodeReview(null);
+      setUnknownBarcodeReview(null);
+      setProduct(null);
+      setBarcode("");
+      setBestKnownLocation(null);
+      setIdentifyMode("barcode");
+      setActiveScreen("identify");
+      setStatus("Ready");
+    };
 
   const handleUseBestKnownLocation = async () => {
     if (!bestKnownLocation) {
@@ -8307,7 +8472,8 @@ export default function App() {
     setError("");
 
     const guideToPriceConfirmation = () => {
-      openLocationPanel();
+      const didOpenLocationPanel = openLocationPanel({ source: "handleSaveLocation" });
+      if (!didOpenLocationPanel) return;
       setLocationStep("price");
 
       setTimeout(() => {
@@ -10474,14 +10640,27 @@ export default function App() {
     }
   }
 
-  const openLocationPanel = ({ allowConfirmedBarcodeReview = false } = {}) => {
+  const openLocationPanel = ({ allowConfirmedBarcodeReview = false, source = "openLocationPanel" } = {}) => {
+    if (storeVerificationReview) {
+      console.info("SECOND_GATE_BLOCKED_LOCATION_WIZARD", {
+        source,
+        reason: "storeVerificationReview is active",
+      });
+      if (secondGateLockRef.current) {
+        console.info("SECOND_GATE_BLOCKED_DELAYED_LOCATION_OVERRIDE", {
+          source,
+        });
+      }
+      return false;
+    }
+
     if (isBarcodeDecisionBlocking() && !allowConfirmedBarcodeReview) {
       console.info("BARCODE_REVIEW_BLOCKED_LOCATION_OPEN", {
         barcode: barcodeReview?.barcode || unknownBarcodeReview?.barcode || barcode || null,
       });
       setError("Confirm the scanned product before adding location or price.");
       setStatus("Confirm the barcode result first.");
-      return;
+      return false;
     }
 
     setActiveScreen("identify");
@@ -10493,6 +10672,16 @@ export default function App() {
     } catch (err) {
       console.warn("NAVIGATION STATE WARNING:", err);
     }
+
+    return true;
+  };
+
+  const openLocationWizard = ({ allowConfirmedBarcodeReview = false, source = "unknown" } = {}) => {
+    const opened = openLocationPanel({ allowConfirmedBarcodeReview, source });
+    if (!opened) return false;
+    setLocationPanelMode("quick");
+    setLocationStep("aisle");
+    return true;
   };
 
   const handleBackToHome = async (event) => {
@@ -11114,9 +11303,10 @@ export default function App() {
       : "";
 
     setError("");
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleUpdateCartItemLocation",
+    });
+    if (!didOpenLocationWizard) return;
     setShowAiSummaryCard(false);
     setAwaitingProductConfirmation(false);
     setBestKnownLocation(null);
@@ -11170,9 +11360,10 @@ export default function App() {
 
     setBarcode(item.barcode || "");
     setError("");
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleSmartCartUpdateLocation",
+    });
+    if (!didOpenLocationWizard) return;
     setShowAiSummaryCard(false);
     setAwaitingProductConfirmation(false);
     setBestKnownLocation(null);
@@ -11327,9 +11518,10 @@ export default function App() {
 
     if (showedSecondGate) return;
 
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleProceedToLocationFromAiReview",
+    });
+    if (!didOpenLocationWizard) return;
     setStatus("Add item location.");
   };
 
@@ -11401,9 +11593,10 @@ export default function App() {
     clearStalePhotoConfirmationState();
     setError("");
 
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleConfirmProductFromPhoto",
+    });
+    if (!didOpenLocationWizard) return;
     setLocationSaved(false);
     setLocationForm((prev) => ({
       ...prev,
@@ -11462,9 +11655,10 @@ export default function App() {
   clearStalePhotoConfirmationState();
     setError("");
 
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleConfirmAiSummary",
+    });
+    if (!didOpenLocationWizard) return;
     setLocationSaved(false);
     setPhotoVerifiedBarcode("");
     setStatus("AI summary confirmed. Add location and price.");
@@ -12077,9 +12271,10 @@ export default function App() {
 
     if (showedSecondGate) return;
 
-    openLocationPanel();
-    setLocationPanelMode("quick");
-    setLocationStep("aisle");
+    const didOpenLocationWizard = openLocationWizard({
+      source: "handleOpenLocationFromStatus",
+    });
+    if (!didOpenLocationWizard) return;
   };
 
   const statusOpensLocationPanel =
@@ -13694,9 +13889,10 @@ export default function App() {
                             e.stopPropagation();
                             console.log("ADD LOCATION BUTTON CLICKED");
                             setError("");
-                            openLocationPanel();
-                            setLocationPanelMode("quick");
-                            setLocationStep("aisle");
+                            const didOpenLocationWizard = openLocationWizard({
+                              source: "smartShoppingItemsToLocate.addLocation",
+                            });
+                            if (!didOpenLocationWizard) return;
 
                             const item = smartItem?.item || {};
                             setProduct({
@@ -13897,9 +14093,10 @@ export default function App() {
                                           price_source: "",
                                           detected_price_unit: "unknown",
                                         });
-                                        openLocationPanel();
-                                        setLocationPanelMode("quick");
-                                        setLocationStep("aisle");
+                                        const didOpenLocationWizard = openLocationWizard({
+                                          source: "smartShoppingItemsToLocate.fixLocation",
+                                        });
+                                        if (!didOpenLocationWizard) return;
                                         setStatus("Update this item location");
                                       }}
                                     >
@@ -16604,99 +16801,60 @@ export default function App() {
 
           {shouldShowSecondGateCard && (
             <div style={{ ...styles.bestKnownLocationCard, opacity: 1, transform: 'translateY(0)', transition: 'opacity 0.5s ease, transform 0.5s ease' }}>
+              {(() => {
+                const review = storeVerificationReview;
+                const reviewLocation = review?.location || null;
+                const reviewProduct = review?.product || null;
+                const reviewStoreName = selectedStore?.name || reviewLocation?.store_name || "Store";
+                const reviewProductName =
+                  reviewProduct?.product_name ||
+                  reviewProduct?.name ||
+                  reviewLocation?.product_name ||
+                  "Item";
+                const reviewPrice = reviewLocation?.avg_price ?? reviewLocation?.price;
+
+                return (
+                  <>
               <div style={styles.locationCardHeader}>
                 <div>
                   <div style={styles.locationCardTitle}>Is this still the correct location and price?</div>
                   <div style={styles.locationCardSubtitle}>
-                    {product?.name || product?.product_name || bestKnownLocation?.product_name || "Item"}
+                    We found a saved location and price for this item at this store.
                   </div>
-                </div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 800,
-                    borderRadius: 999,
-                    padding: "6px 10px",
-                    background: (bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf) ? "#dcfce7" : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null) ? "#fef3c7" : "#e2e8f0",
-                    color: (bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf) ? "#166534" : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null) ? "#92400e" : "#334155",
-                  }}
-                >
-                  {(bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf)
-                    ? "Found at this store"
-                    : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null)
-                    ? "Price known, location needed"
-                    : "Location needed"}
                 </div>
               </div>
 
-              {isDebugMode ? (
-                <div style={{ fontSize: 12, color: "#475569", background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: 10, padding: 10, marginBottom: 10 }}>
-                  <div>Selected store ID: {selectedStore?.id || "none"}</div>
-                  <div>Selected physical store IDs: {(selectedPhysicalStoreIdCandidates || []).join(", ") || "none"}</div>
-                  <div>Last selected-store lookup found: {String(Boolean(lastSelectedStoreLookupFound))}</div>
-                  {!lastSelectedStoreLookupFound ? (
-                    <div>Other-store-only: {String(Boolean(selectedStoreLookupOtherStoreOnlyRef.current))}</div>
-                  ) : null}
-                  <div>Matched row store_id: {lastSelectedStoreLookupMatchedStoreId || "none"}</div>
-                </div>
-              ) : null}
-
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: 14, marginBottom: 14 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginBottom: 10 }}>
-                  {(bestKnownLocation.aisle || bestKnownLocation.section || bestKnownLocation.shelf)
-                    ? "Found at this store"
-                    : (bestKnownLocation.price != null || bestKnownLocation.avg_price != null)
-                    ? "Price known, location needed"
-                    : "Location needed"}
+                <div style={{ marginBottom: 10 }}>
+                  <div><strong>Product:</strong> {reviewProductName}</div>
+                  <div><strong>Store:</strong> {reviewStoreName}</div>
                 </div>
 
                 <div style={styles.locationDetailsGrid}>
                   <div style={styles.locationDetail}>
                     <div style={styles.locationDetailLabel}>Aisle / Area</div>
-                    <div style={styles.locationDetailValue}>{bestKnownLocation.aisle || "Not set"}</div>
+                    <div style={styles.locationDetailValue}>{reviewLocation?.aisle || "Not set"}</div>
                   </div>
                   <div style={styles.locationDetail}>
                     <div style={styles.locationDetailLabel}>Section</div>
-                    <div style={styles.locationDetailValue}>{bestKnownLocation.section || "Not set"}</div>
+                    <div style={styles.locationDetailValue}>{reviewLocation?.section || "Not set"}</div>
                   </div>
                   <div style={styles.locationDetail}>
                     <div style={styles.locationDetailLabel}>Shelf</div>
-                    <div style={styles.locationDetailValue}>{bestKnownLocation.shelf || "Not set"}</div>
+                    <div style={styles.locationDetailValue}>{reviewLocation?.shelf || "Not set"}</div>
                   </div>
                 </div>
 
                 <div style={{ marginTop: 12, fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
-                  Price: {bestKnownLocation.price != null
-                    ? `$${Number(bestKnownLocation.price).toFixed(2)} ${formatPriceType(bestKnownLocation.price_type)}`
-                    : bestKnownLocation.avg_price != null
-                    ? `$${Number(bestKnownLocation.avg_price).toFixed(2)} ${formatPriceType(bestKnownLocation.price_type)}`
+                  Price: {reviewPrice != null
+                    ? `$${Number(reviewPrice).toFixed(2)} ${formatPriceType(reviewLocation?.price_type)}`
                     : "Not set"}
                 </div>
-
-                {isDebugMode ? (
-                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 10 }}>
-                    Confirmations: {bestKnownLocation.confirmation_count ?? 0} • Confidence: {bestKnownLocation.confidence_score ?? 0}% • Price confidence: {Number(bestKnownLocation.price_confidence || 0)}%
-                  </div>
-                ) : null}
               </div>
-
-              {isDebugMode && bestKnownLocation.notes ? (
-                <div style={styles.locationNotesBox}>
-                  <strong>Note:</strong> {bestKnownLocation.notes}
-                </div>
-              ) : null}
-
-              {isDebugMode ? (
-                <div style={styles.locationMetaRow}>
-                  <div style={styles.locationMeta}>
-                    <span style={styles.metaText}>Last confirmed {formatTimestamp(bestKnownLocation.last_confirmed_at)}</span>
-                  </div>
-                </div>
-              ) : null}
 
               <div style={{ display: "grid", gap: 10 }}>
                 <button
-                  onClick={handleUseBestKnownLocation}
+                  onClick={handleStoreVerificationYesStillCorrect}
                   style={{ ...styles.primaryButton, width: "100%" }}
                   disabled={isConfirmingBestLocation}
                 >
@@ -16705,52 +16863,36 @@ export default function App() {
                     : "Yes, still correct"}
                 </button>
                 <button
-                  onClick={() => {
-                    setLocationForm((prev) => ({
-                      ...prev,
-                      aisle: bestKnownLocation.aisle || "",
-                      section: bestKnownLocation.section || "",
-                      shelf: bestKnownLocation.shelf || "",
-                      notes: bestKnownLocation.notes || "",
-                      price: bestKnownLocation.price != null ? String(Math.round(Number(bestKnownLocation.price) * 100)) : prev.price,
-                      price_type: bestKnownLocation.price_type || prev.price_type,
-                    }));
-                    setActivePanel('location');
-                    setLocationPanelMode('quick');
-                    setLocationStep("aisle");
-                  }}
+                  onClick={handleStoreVerificationUpdateLocationPrice}
                   style={{ ...styles.secondaryButton, width: "100%" }}
                 >
                   Update location/price
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    handleAddToContributionItems(product, bestKnownLocation);
-                    setToast({ message: "Added to In-Store Cart", type: "success" });
-                    resetContributionFlow();
-                    setIdentifyMode("barcode");
-                    setActiveScreen("identify");
-                    setStatus("Ready");
-                  }}
+                  onClick={handleStoreVerificationAddToInStoreCart}
                   style={{ ...styles.secondaryButton, width: "100%" }}
                 >
                   Add to In-Store Cart
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    await handleAddToShoppingList(product, bestKnownLocation);
-                    resetContributionFlow();
-                    setIdentifyMode("barcode");
-                    setActiveScreen("identify");
-                    setStatus("Ready");
-                  }}
+                  onClick={handleStoreVerificationAddToUserIDShoppingList}
                   style={{ ...styles.secondaryButton, width: "100%" }}
                 >
                   Add to User ID Shopping List
                 </button>
+                <button
+                  type="button"
+                  onClick={handleStoreVerificationScanAnother}
+                  style={{ ...styles.secondaryButton, width: "100%" }}
+                >
+                  Scan Another Item
+                </button>
               </div>
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>
