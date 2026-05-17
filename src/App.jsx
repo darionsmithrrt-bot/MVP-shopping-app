@@ -1414,10 +1414,126 @@ export default function App() {
     };
   };
 
+  const resolveSelectedStoreToCanonicalRow = async (store) => {
+    if (!store) return null;
+
+    const storeIdentity = getSelectedStoreIdentityParts(store);
+    const storesSelect = "id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id";
+
+    try {
+      if (storeIdentity.id && isUuid(storeIdentity.id)) {
+        const { data: exactRow, error: exactError } = await supabase
+          .from("stores")
+          .select(storesSelect)
+          .eq("id", storeIdentity.id)
+          .maybeSingle();
+
+        if (exactError) throw exactError;
+        if (exactRow?.id) {
+          return exactRow;
+        }
+      }
+
+      if (storeIdentity.google_place_id) {
+        const { data: placeRow, error: placeError } = await supabase
+          .from("stores")
+          .select(storesSelect)
+          .eq("google_place_id", storeIdentity.google_place_id)
+          .maybeSingle();
+
+        if (placeError) throw placeError;
+        if (placeRow?.id) {
+          return placeRow;
+        }
+      }
+
+      if (storeIdentity.normalizedName && storeIdentity.normalizedAddress) {
+        const { data: nameRows, error: nameError } = await supabase
+          .from("stores")
+          .select(storesSelect)
+          .ilike("name", `%${storeIdentity.name}%`)
+          .ilike("address", `%${storeIdentity.address}%`)
+          .limit(20);
+
+        if (nameError) throw nameError;
+
+        const matchedNameAddressRow = (nameRows || []).find((row) => {
+          const rowIdentity = getSelectedStoreIdentityParts(row);
+          return (
+            rowIdentity.normalizedName === storeIdentity.normalizedName &&
+            rowIdentity.normalizedAddress === storeIdentity.normalizedAddress
+          );
+        });
+
+        if (matchedNameAddressRow?.id) {
+          return matchedNameAddressRow;
+        }
+      }
+
+      if (storeIdentity.normalizedName && !storeIdentity.normalizedAddress && storeIdentity.normalizedCity && storeIdentity.normalizedState) {
+        const { data: cityRows, error: cityError } = await supabase
+          .from("stores")
+          .select(storesSelect)
+          .ilike("name", `%${storeIdentity.name}%`)
+          .ilike("city", `%${storeIdentity.city}%`)
+          .ilike("state", `%${storeIdentity.state}%`)
+          .limit(20);
+
+        if (cityError) throw cityError;
+
+        const matchedCityStateRow = (cityRows || []).find((row) => {
+          const rowIdentity = getSelectedStoreIdentityParts(row);
+          return (
+            rowIdentity.normalizedName === storeIdentity.normalizedName &&
+            rowIdentity.normalizedCity === storeIdentity.normalizedCity &&
+            rowIdentity.normalizedState === storeIdentity.normalizedState
+          );
+        });
+
+        if (matchedCityStateRow?.id) {
+          return matchedCityStateRow;
+        }
+      }
+
+      return store;
+    } catch (err) {
+      console.warn("SELECTED_STORE_CANONICAL_RESOLUTION_ERROR", {
+        selected_store_id: storeIdentity.id,
+        selected_store_name: storeIdentity.name,
+        selected_store_address: storeIdentity.address,
+        error_message: err?.message || null,
+        error_code: err?.code || null,
+        error_details: err?.details || null,
+        error_hint: err?.hint || null,
+      });
+      return store;
+    }
+  };
+
   const loadSelectedPhysicalStoreIdCandidates = async () => {
     if (!selectedStore?.id) return [];
 
-    const selectedIdentity = getSelectedStoreIdentityParts(selectedStore);
+    const canonicalSelectedStore = await resolveSelectedStoreToCanonicalRow(selectedStore);
+    const selectedIdentity = getSelectedStoreIdentityParts(canonicalSelectedStore || selectedStore);
+
+    if (
+      canonicalSelectedStore?.id &&
+      String(canonicalSelectedStore.id || "") !== String(selectedStore?.id || "")
+    ) {
+      const mergedCanonicalStore = {
+        ...selectedStore,
+        ...canonicalSelectedStore,
+      };
+      setSelectedStore(mergedCanonicalStore);
+      localStorage.setItem("selectedStore", JSON.stringify(mergedCanonicalStore));
+      console.info("SELECTED_STORE_CANONICAL_RESOLUTION", {
+        previous_store_id: selectedStore?.id || null,
+        canonical_store_id: canonicalSelectedStore?.id || null,
+        selected_store_name: canonicalSelectedStore?.name || selectedStore?.name || null,
+        selected_store_address: canonicalSelectedStore?.address || selectedStore?.address || null,
+      });
+    }
+
     const candidateSet = new Set([selectedIdentity.id]);
     const storesSelect = "id, google_place_id, name, address, city, state";
 
