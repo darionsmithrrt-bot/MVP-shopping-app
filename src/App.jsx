@@ -14010,7 +14010,7 @@ export default function App() {
             </div>
           )}
 
-          {!shouldHideIdleBarcodeStatus ? (
+          {!shouldHideIdleBarcodeStatus && !barcodeReview && !unknownBarcodeReview ? (
           <div style={styles.statusChips}>
             <div
               style={styles.statusChip}
@@ -14027,22 +14027,22 @@ export default function App() {
             >
               {status}
             </div>
-            {aiDebug?.data?.debug_version && (
+            {localStorage.getItem("mvpDebug") === "true" && aiDebug?.data?.debug_version && (
               <div style={styles.methodChip}>
                 AI Debug: {aiDebug.data.debug_version}
               </div>
             )}
-            {aiDebug?.data?.product_name && (
+            {localStorage.getItem("mvpDebug") === "true" && aiDebug?.data?.product_name && (
               <div style={styles.confirmChip}>
                 AI Product: {aiDebug.data.product_name}
               </div>
             )}
-            {barcode && (
+            {localStorage.getItem("mvpDebug") === "true" && barcode && (
               <div style={styles.barcodeChip}>
                 Image ID: {barcode}
               </div>
             )}
-            {submissionMethod && (
+            {localStorage.getItem("mvpDebug") === "true" && submissionMethod && (
               <div style={styles.methodChip}>
                 Source: {submissionMethod}
               </div>
