@@ -1232,6 +1232,21 @@ export default function App() {
   const [selectedPhysicalStoreIdCandidates, setSelectedPhysicalStoreIdCandidates] = useState([]);
   const [lastSelectedStoreLookupFound, setLastSelectedStoreLookupFound] = useState(null);
   const [lastSelectedStoreLookupMatchedStoreId, setLastSelectedStoreLookupMatchedStoreId] = useState(null);
+  const [secondGateRpcDebug, setSecondGateRpcDebug] = useState({
+    marker: null,
+    selectedStoreId: null,
+    selectedStoreName: null,
+    confirmedBarcode: null,
+    rpcCalled: false,
+    rpcFound: false,
+    rpcErrorMessage: null,
+    productLocationId: null,
+    storeId: null,
+    aisle: null,
+    section: null,
+    shelf: null,
+    price: null,
+  });
 
   // ============================================================================
   // STATE - UI, Toast & Forms
@@ -5760,6 +5775,22 @@ export default function App() {
       barcode: confirmedBarcode,
     };
     const confirmedSource = barcodeReview.source || "barcode_confirmed";
+    const secondGateMarker = "second-gate-rpc-first-2026-05-17-v1";
+
+    console.info("SECOND_GATE_ACCEPT_HANDLER_VERSION", {
+      marker: secondGateMarker,
+      barcode: barcodeReview?.barcode || null,
+      selected_store_id: selectedStore?.id || null,
+      selected_store_name: selectedStore?.name || null,
+    });
+
+    setStatus("Checking this store’s saved location and price...");
+    if (window.localStorage.getItem("mvpDebug") === "true") {
+      setToast({
+        message: "Second-gate RPC handler running.",
+        type: "info",
+      });
+    }
 
     if (isBlockedRestaurantBarcodeCandidate(confirmedProduct)) {
       console.warn("BLOCKED_RESTAURANT_CHAIN_CATALOG_SAVE", {
@@ -5778,6 +5809,157 @@ export default function App() {
       source: confirmedSource,
     });
 
+    const finalProductForSecondGate = {
+      ...confirmedProduct,
+      barcode: confirmedBarcode,
+    };
+
+    setSecondGateRpcDebug({
+      marker: secondGateMarker,
+      selectedStoreId: selectedStore?.id || null,
+      selectedStoreName: selectedStore?.name || null,
+      confirmedBarcode,
+      rpcCalled: false,
+      rpcFound: false,
+      rpcErrorMessage: null,
+      productLocationId: null,
+      storeId: null,
+      aisle: null,
+      section: null,
+      shelf: null,
+      price: null,
+    });
+
+    let rpcData = null;
+    let rpcError = null;
+
+    try {
+      const rpcResult = await supabase.rpc(
+        "get_store_product_location_by_barcode",
+        {
+          p_barcode: confirmedBarcode,
+          p_store_id: selectedStore?.id || null,
+        }
+      );
+
+      rpcData = rpcResult?.data || null;
+      rpcError = rpcResult?.error || null;
+
+      const rpcRowForDebug = Array.isArray(rpcData) ? (rpcData[0] || null) : (rpcData || null);
+      const rpcFoundForDebug = Boolean(rpcRowForDebug?.found);
+
+      setSecondGateRpcDebug({
+        marker: secondGateMarker,
+        selectedStoreId: selectedStore?.id || null,
+        selectedStoreName: selectedStore?.name || null,
+        confirmedBarcode,
+        rpcCalled: true,
+        rpcFound: rpcFoundForDebug,
+        rpcErrorMessage: rpcError?.message || null,
+        productLocationId: rpcRowForDebug?.product_location_id || rpcRowForDebug?.id || null,
+        storeId: rpcRowForDebug?.store_id || null,
+        aisle: rpcRowForDebug?.aisle || null,
+        section: rpcRowForDebug?.section || null,
+        shelf: rpcRowForDebug?.shelf || null,
+        price: rpcRowForDebug?.price ?? rpcRowForDebug?.avg_price ?? null,
+      });
+
+      console.info("SECOND_GATE_RPC_CALLED_IMMEDIATELY", {
+        marker: secondGateMarker,
+        confirmedBarcode,
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        rpcData,
+        rpcError,
+      });
+
+      if (rpcError) {
+        console.warn("SECOND_GATE_RPC_ERROR_VISIBLE", {
+          confirmedBarcode,
+          selected_store_id: selectedStore?.id || null,
+          selected_store_name: selectedStore?.name || null,
+          error_message: rpcError?.message || null,
+          error_code: rpcError?.code || null,
+          error_details: rpcError?.details || null,
+          error_hint: rpcError?.hint || null,
+        });
+        setStatus("Location lookup failed. Add this store’s location and price.");
+      }
+    } catch (rpcUnexpectedError) {
+      console.warn("SECOND_GATE_RPC_ERROR_VISIBLE", {
+        confirmedBarcode,
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        error_message: rpcUnexpectedError?.message || null,
+      });
+      setStatus("Location lookup failed. Add this store’s location and price.");
+    }
+
+    const rpcRow = Array.isArray(rpcData) ? (rpcData[0] || null) : (rpcData || null);
+    const rpcFound = Boolean(rpcRow?.found);
+
+    console.info("SECOND_GATE_RPC_RESULT", {
+      confirmedBarcode,
+      selected_store_id: selectedStore?.id || null,
+      selected_store_name: selectedStore?.name || null,
+      found: rpcFound,
+      product_location_id: rpcRow?.product_location_id || rpcRow?.id || null,
+      store_id: rpcRow?.store_id || null,
+      barcode: rpcRow?.barcode || null,
+      aisle: rpcRow?.aisle || null,
+      section: rpcRow?.section || null,
+      shelf: rpcRow?.shelf || null,
+      price: rpcRow?.price ?? null,
+      avg_price: rpcRow?.avg_price ?? null,
+    });
+
+    if (rpcFound) {
+      const confirmedLocation = {
+        ...rpcRow,
+        id: rpcRow?.product_location_id || rpcRow?.id || null,
+        barcode: rpcRow?.barcode || confirmedBarcode,
+        store_id: rpcRow?.store_id || selectedStore?.id || null,
+        store_name: rpcRow?.store_name || selectedStore?.name || null,
+        product_name: rpcRow?.product_name || finalProductForSecondGate?.product_name || finalProductForSecondGate?.name || "",
+        brand: rpcRow?.brand || finalProductForSecondGate?.brand || "",
+        category: rpcRow?.category || finalProductForSecondGate?.category || "",
+        size_value: rpcRow?.size_value || finalProductForSecondGate?.size_value || "",
+        size_unit: rpcRow?.size_unit || finalProductForSecondGate?.size_unit || "",
+        display_size: rpcRow?.display_size || finalProductForSecondGate?.display_size || "",
+      };
+
+      setBarcodeReview(null);
+      setUnknownBarcodeReview(null);
+      setProduct(finalProductForSecondGate);
+      setBestKnownLocation(confirmedLocation);
+      setLocationSaved(true);
+      setActivePanel(null);
+      setActiveScreen("identify");
+      setShowLocationConfirmedScreen(false);
+      setShowItemConfirmedScreen(false);
+      setAwaitingPhoto(false);
+      setShowAiSummaryCard(false);
+      setAwaitingProductConfirmation(false);
+      setIdentifyMode("barcode");
+      setStatus("Product confirmed. Verify this store’s location and price.");
+
+      console.info("SECOND_GATE_FORCED_FROM_RPC", {
+        confirmedBarcode,
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        found: true,
+        product_location_id: confirmedLocation?.id || null,
+        store_id: confirmedLocation?.store_id || null,
+        store_name: confirmedLocation?.store_name || null,
+        aisle: confirmedLocation?.aisle || null,
+        section: confirmedLocation?.section || null,
+        shelf: confirmedLocation?.shelf || null,
+        price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
+      });
+
+      return;
+    }
+
     const catalogId = await upsertVerifiedBarcodeCatalogProduct(
       confirmedProduct,
       confirmedBarcode,
@@ -5789,87 +5971,6 @@ export default function App() {
       catalog_id: confirmedProduct?.catalog_id || catalogId || null,
       barcode: confirmedBarcode,
     };
-
-    console.info("BARCODE_ACCEPT_SECOND_GATE_LOOKUP_START", {
-      selected_store_id: selectedStore?.id || null,
-      selected_store_name: selectedStore?.name || null,
-      selected_store_address: selectedStore?.address || null,
-      confirmedBarcode,
-      final_product_catalog_id: finalProduct?.catalog_id || null,
-      final_product_barcode: finalProduct?.barcode || null,
-      final_product_name: finalProduct?.name || finalProduct?.product_name || null,
-      final_product_brand: finalProduct?.brand || null,
-      final_product_size_value: finalProduct?.size_value || null,
-      final_product_size_unit: finalProduct?.size_unit || null,
-      final_product_display_size: finalProduct?.display_size || null,
-    });
-
-    let rpcLocation = null;
-
-    try {
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "get_store_product_location_by_barcode",
-        {
-          p_barcode: confirmedBarcode,
-          p_store_id: selectedStore?.id || null,
-        }
-      );
-
-      if (rpcError) {
-        console.warn("SECOND_GATE_RPC_QUERY_ERROR", {
-          confirmedBarcode,
-          selected_store_id: selectedStore?.id || null,
-          selected_store_name: selectedStore?.name || null,
-          error_message: rpcError?.message || null,
-          error_code: rpcError?.code || null,
-          error_details: rpcError?.details || null,
-          error_hint: rpcError?.hint || null,
-        });
-      }
-
-      const rpcRow = Array.isArray(rpcData) ? (rpcData[0] || null) : (rpcData || null);
-      const rpcFound = Boolean(rpcRow?.found);
-
-      console.info("SECOND_GATE_RPC_RESULT", {
-        confirmedBarcode,
-        selected_store_id: selectedStore?.id || null,
-        selected_store_name: selectedStore?.name || null,
-        found: rpcFound,
-        product_location_id: rpcRow?.product_location_id || rpcRow?.id || null,
-        store_id: rpcRow?.store_id || null,
-        barcode: rpcRow?.barcode || null,
-        aisle: rpcRow?.aisle || null,
-        section: rpcRow?.section || null,
-        shelf: rpcRow?.shelf || null,
-        price: rpcRow?.price ?? null,
-        avg_price: rpcRow?.avg_price ?? null,
-      });
-
-      if (rpcFound) {
-        rpcLocation = {
-          ...rpcRow,
-          id: rpcRow?.product_location_id || rpcRow?.id || null,
-          barcode: rpcRow?.barcode || confirmedBarcode,
-          store_id: rpcRow?.store_id || selectedStore?.id || null,
-          store_name: rpcRow?.store_name || selectedStore?.name || null,
-          product_name: rpcRow?.product_name || finalProduct?.product_name || finalProduct?.name || "",
-          brand: rpcRow?.brand || finalProduct?.brand || "",
-          category: rpcRow?.category || finalProduct?.category || "",
-          size_value: rpcRow?.size_value || finalProduct?.size_value || "",
-          size_unit: rpcRow?.size_unit || finalProduct?.size_unit || "",
-          display_size: rpcRow?.display_size || finalProduct?.display_size || "",
-        };
-      }
-    } catch (rpcUnexpectedError) {
-      console.warn("SECOND_GATE_RPC_QUERY_ERROR", {
-        confirmedBarcode,
-        selected_store_id: selectedStore?.id || null,
-        selected_store_name: selectedStore?.name || null,
-        error_message: rpcUnexpectedError?.message || null,
-      });
-    }
-
-    const confirmedLocation = rpcLocation;
 
     const onKnownProductHandler = barcodeReview.onKnownProduct;
 
@@ -5888,48 +5989,6 @@ export default function App() {
     setAwaitingPhoto(false);
     setSubmissionMethod(confirmedSource === "barcode_resolver" ? "barcode_resolver" : "retrieved");
 
-    if (confirmedLocation) {
-      setBarcodeReview(null);
-      setUnknownBarcodeReview(null);
-      setBestKnownLocation(confirmedLocation);
-      setLocationConfirmationCount(confirmedLocation?.confirmation_count || 0);
-      setLocationConfidenceScore(Number(confirmedLocation?.confidence_score || 0));
-      setLocationSaved(true);
-      setActivePanel(null);
-      setActiveScreen("identify");
-      setShowLocationConfirmedScreen(false);
-      setShowItemConfirmedScreen(false);
-      setAwaitingPhoto(false);
-      setShowAiSummaryCard(false);
-      setAwaitingProductConfirmation(false);
-      setIdentifyMode("barcode");
-      setStatus("Product confirmed. Verify this store’s location and price.");
-
-      console.info("BARCODE_ACCEPT_SECOND_GATE_SHOWN", {
-        selected_store_id: selectedStore?.id || null,
-        selected_store_name: selectedStore?.name || null,
-        selected_store_address: selectedStore?.address || null,
-        selectedPhysicalStoreIds: selectedPhysicalStoreIdCandidates || [],
-        confirmedBarcode,
-        final_product_catalog_id: finalProduct?.catalog_id || null,
-        final_product_barcode: finalProduct?.barcode || null,
-        final_product_name: finalProduct?.name || finalProduct?.product_name || null,
-        final_product_brand: finalProduct?.brand || null,
-        final_product_size_value: finalProduct?.size_value || null,
-        final_product_size_unit: finalProduct?.size_unit || null,
-        final_product_display_size: finalProduct?.display_size || null,
-        found: true,
-        matched_row_store_id: confirmedLocation?.store_id || null,
-        matched_row_store_name: confirmedLocation?.store_name || null,
-        matched_row_barcode: confirmedLocation?.barcode || null,
-        matched_row_aisle: confirmedLocation?.aisle || null,
-        matched_row_section: confirmedLocation?.section || null,
-        matched_row_shelf: confirmedLocation?.shelf || null,
-        matched_row_price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
-      });
-      return;
-    }
-
     if (typeof onKnownProductHandler === "function") {
       await onKnownProductHandler({
         trimmedBarcode: confirmedBarcode,
@@ -5939,6 +5998,7 @@ export default function App() {
     }
 
     setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
     setBestKnownLocation(null);
     setLocationSaved(false);
     const barcodeWasConfirmed = true;
@@ -5954,11 +6014,7 @@ export default function App() {
     openLocationPanel({ allowConfirmedBarcodeReview: barcodeWasConfirmed });
     setLocationPanelMode("quick");
     setLocationStep("aisle");
-    setStatus(
-      selectedStoreLookupOtherStoreOnlyRef.current
-        ? "This item is known at other stores, but this store still needs location and price."
-        : "Barcode confirmed. Add location to contribute store intelligence."
-    );
+    setStatus("No saved location found for this store. Add location and price.");
 
     console.info("BARCODE_ACCEPT_SECOND_GATE_MISSING_OPEN_LOCATION", {
       selected_store_id: selectedStore?.id || null,
@@ -16245,6 +16301,24 @@ export default function App() {
 
           {isLoadingBestLocation ? (
             <div style={styles.infoBox}>Checking store location...</div>
+          ) : null}
+
+          {isDebugMode ? (
+            <div style={{ fontSize: 12, color: "#475569", background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: 10, padding: 10, marginBottom: 10 }}>
+              <div>SECOND_GATE_ACCEPT_HANDLER_VERSION: {secondGateRpcDebug?.marker || "none"}</div>
+              <div>Selected store ID: {secondGateRpcDebug?.selectedStoreId || selectedStore?.id || "none"}</div>
+              <div>Selected store name: {secondGateRpcDebug?.selectedStoreName || selectedStore?.name || "none"}</div>
+              <div>Confirmed barcode: {secondGateRpcDebug?.confirmedBarcode || "none"}</div>
+              <div>RPC called: {String(Boolean(secondGateRpcDebug?.rpcCalled))}</div>
+              <div>RPC found: {String(Boolean(secondGateRpcDebug?.rpcFound))}</div>
+              <div>RPC error: {secondGateRpcDebug?.rpcErrorMessage || "none"}</div>
+              <div>Returned product_location_id: {secondGateRpcDebug?.productLocationId || "none"}</div>
+              <div>Returned store_id: {secondGateRpcDebug?.storeId || "none"}</div>
+              <div>Returned aisle: {secondGateRpcDebug?.aisle || "none"}</div>
+              <div>Returned section: {secondGateRpcDebug?.section || "none"}</div>
+              <div>Returned shelf: {secondGateRpcDebug?.shelf || "none"}</div>
+              <div>Returned price: {secondGateRpcDebug?.price ?? "none"}</div>
+            </div>
           ) : null}
 
           {shouldShowSecondGateCard && (
