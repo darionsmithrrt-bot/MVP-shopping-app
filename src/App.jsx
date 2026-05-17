@@ -4295,40 +4295,311 @@ export default function App() {
   // LOCATION LOGIC - Load Best Known, Confirm, Save New Locations
   // ============================================================================
 
-  const loadBestKnownLocation = async (scannedBarcode) => {
+  const loadBestKnownLocation = async (scannedBarcode, productContext = null) => {
     if (!scannedBarcode) return null;
     if (!selectedStore) return null;
 
     const candidates = buildBarcodeLookupCandidates(scannedBarcode);
+    const contextProductId = productContext?.catalog_id || productContext?.id || null;
+    const contextCanonicalKey =
+      normalizeComparableKey(productContext?.canonical_product_key) ||
+      normalizeComparableKey(buildComparableProductKey(productContext || {})) ||
+      null;
 
-    console.info("BEST LOCATION: checking store-specific location", {
-      barcode: scannedBarcode,
+    const locationSelect = [
+      "id",
+      "barcode",
+      "product_name",
+      "brand",
+      "category",
+      "size_value",
+      "size_unit",
+      "display_size",
+      "store_id",
+      "store_name",
+      "aisle",
+      "section",
+      "shelf",
+      "notes",
+      "price",
+      "avg_price",
+      "price_type",
+      "price_count",
+      "price_confidence",
+      "confidence_score",
+      "last_confirmed_at",
+      "source",
+      "canonical_product_key",
+      "product_id",
+    ].join(", ");
+
+    const sortByConfidenceAndRecency = (rows) => {
+      return [...(rows || [])].sort((a, b) => {
+        const aConf = Number(a?.confidence_score || 0);
+        const bConf = Number(b?.confidence_score || 0);
+        if (bConf !== aConf) return bConf - aConf;
+        const aTs = new Date(a?.last_confirmed_at || 0).getTime();
+        const bTs = new Date(b?.last_confirmed_at || 0).getTime();
+        return bTs - aTs;
+      });
+    };
+
+    const isMissingOptionalColumnError = (err) => {
+      const message = String(err?.message || "").toLowerCase();
+      const details = String(err?.details || "").toLowerCase();
+      const hint = String(err?.hint || "").toLowerCase();
+      const code = String(err?.code || "").toLowerCase();
+      const combined = `${message} ${details} ${hint} ${code}`;
+      return (
+        combined.includes("column") ||
+        combined.includes("schema cache") ||
+        combined.includes("does not exist") ||
+        combined.includes("could not find") ||
+        combined.includes("pgrst") ||
+        combined.includes("42703")
+      );
+    };
+
+    console.info("SELECTED_STORE_LOCATION_LOOKUP_START", {
+      scannedBarcode,
       candidates,
       store_id: selectedStore.id,
       store_name: selectedStore.name,
+      product_context_barcode: productContext?.barcode || null,
+      product_context_catalog_id: contextProductId,
+      product_context_canonical_key: contextCanonicalKey,
     });
 
     setIsLoadingBestLocation(true);
 
     try {
-      const { data, error: bestLocationError } = await supabase
-        .from("product_locations")
-        .select(
-          "id, barcode, aisle, section, shelf, notes, price, price_type, confidence_score, last_confirmed_at, source, avg_price, price_count, price_confidence"
-        )
-        .in("barcode", candidates)
-        .eq("store_id", selectedStore.id)
-        .order("confidence_score", { ascending: false })
-        .order("last_confirmed_at", { ascending: false });
+      let bestLocationRow = null;
 
-      if (bestLocationError) {
-        throw bestLocationError;
+      let barcodeRows = [];
+      if (candidates.length > 0) {
+        const { data: barcodeData, error: barcodeError } = await supabase
+          .from("product_locations")
+          .select(locationSelect)
+          .in("barcode", candidates)
+          .eq("store_id", selectedStore.id)
+          .order("confidence_score", { ascending: false })
+          .order("last_confirmed_at", { ascending: false });
+
+        if (barcodeError) throw barcodeError;
+        barcodeRows = barcodeData || [];
+        bestLocationRow = barcodeRows[0] || null;
       }
 
-      const bestLocationRow = data?.[0] || null;
+      console.info("SELECTED_STORE_LOCATION_LOOKUP_BARCODE_RESULT", {
+        scannedBarcode,
+        candidates,
+        row_count: barcodeRows.length,
+        matched_barcode: bestLocationRow?.barcode || null,
+      });
+
+      let productIdRows = [];
+      if (!bestLocationRow && contextProductId) {
+        const { data: productIdData, error: productIdError } = await supabase
+          .from("product_locations")
+          .select(locationSelect)
+          .eq("store_id", selectedStore.id)
+          .eq("product_id", contextProductId)
+          .order("confidence_score", { ascending: false })
+          .order("last_confirmed_at", { ascending: false });
+
+        if (productIdError && !isMissingOptionalColumnError(productIdError)) {
+          throw productIdError;
+        }
+
+        productIdRows = productIdError ? [] : (productIdData || []);
+        bestLocationRow = productIdRows[0] || null;
+      }
+
+      let canonicalRows = [];
+      if (!bestLocationRow && contextCanonicalKey) {
+        const { data: canonicalData, error: canonicalError } = await supabase
+          .from("product_locations")
+          .select(locationSelect)
+          .eq("store_id", selectedStore.id)
+          .eq("canonical_product_key", contextCanonicalKey)
+          .order("confidence_score", { ascending: false })
+          .order("last_confirmed_at", { ascending: false });
+
+        if (canonicalError) throw canonicalError;
+        canonicalRows = canonicalData || [];
+        bestLocationRow = canonicalRows[0] || null;
+      }
+
+      console.info("SELECTED_STORE_LOCATION_LOOKUP_CANONICAL_RESULT", {
+        scannedBarcode,
+        canonical_key: contextCanonicalKey,
+        product_id_match_count: productIdRows.length,
+        canonical_match_count: canonicalRows.length,
+        matched_barcode: bestLocationRow?.barcode || null,
+      });
+
+      let identityCandidates = [];
+      if (!bestLocationRow && productContext) {
+        const identityQueries = [];
+        const contextName = String(productContext?.product_name || productContext?.name || "").trim();
+        const contextBrand = String(productContext?.brand || "").trim();
+        const contextDisplaySize = String(productContext?.display_size || "").trim();
+        const contextSizeValue = String(productContext?.size_value || "").trim();
+        const contextSizeUnit = String(productContext?.size_unit || "").trim();
+
+        if (contextName) {
+          identityQueries.push(
+            supabase
+              .from("product_locations")
+              .select(locationSelect)
+              .eq("store_id", selectedStore.id)
+              .ilike("product_name", `%${contextName}%`)
+              .order("confidence_score", { ascending: false })
+              .order("last_confirmed_at", { ascending: false })
+              .limit(40)
+          );
+        }
+
+        if (contextBrand) {
+          identityQueries.push(
+            supabase
+              .from("product_locations")
+              .select(locationSelect)
+              .eq("store_id", selectedStore.id)
+              .ilike("brand", `%${contextBrand}%`)
+              .order("confidence_score", { ascending: false })
+              .order("last_confirmed_at", { ascending: false })
+              .limit(40)
+          );
+        }
+
+        if (contextDisplaySize) {
+          identityQueries.push(
+            supabase
+              .from("product_locations")
+              .select(locationSelect)
+              .eq("store_id", selectedStore.id)
+              .ilike("display_size", `%${contextDisplaySize}%`)
+              .order("confidence_score", { ascending: false })
+              .order("last_confirmed_at", { ascending: false })
+              .limit(40)
+          );
+        }
+
+        if (contextSizeValue) {
+          let sizeQuery = supabase
+            .from("product_locations")
+            .select(locationSelect)
+            .eq("store_id", selectedStore.id)
+            .eq("size_value", contextSizeValue)
+            .order("confidence_score", { ascending: false })
+            .order("last_confirmed_at", { ascending: false })
+            .limit(40);
+
+          if (contextSizeUnit) {
+            sizeQuery = sizeQuery.ilike("size_unit", `%${contextSizeUnit}%`);
+          }
+
+          identityQueries.push(sizeQuery);
+        }
+
+        const identityResults = await Promise.all(identityQueries);
+        const combinedIdentityRows = [];
+        for (const result of identityResults) {
+          if (result.error) throw result.error;
+          (result.data || []).forEach((row) => {
+            const dedupeKey = `${row?.id || ""}|${row?.barcode || ""}|${row?.aisle || ""}|${row?.section || ""}|${row?.shelf || ""}`;
+            if (!combinedIdentityRows.some((existing) => {
+              const existingKey = `${existing?.id || ""}|${existing?.barcode || ""}|${existing?.aisle || ""}|${existing?.section || ""}|${existing?.shelf || ""}`;
+              return existingKey === dedupeKey;
+            })) {
+              combinedIdentityRows.push(row);
+            }
+          });
+        }
+
+        identityCandidates = sortByConfidenceAndRecency(combinedIdentityRows);
+        const matchedIdentityRows = identityCandidates.filter((row) => Boolean(getProductMatchMethod(productContext, row)));
+        bestLocationRow = matchedIdentityRows[0] || null;
+
+        console.info("SELECTED_STORE_LOCATION_LOOKUP_IDENTITY_RESULT", {
+          scannedBarcode,
+          identity_candidate_count: identityCandidates.length,
+          identity_matched_count: matchedIdentityRows.length,
+          matched_barcode: bestLocationRow?.barcode || null,
+        });
+      } else {
+        console.info("SELECTED_STORE_LOCATION_LOOKUP_IDENTITY_RESULT", {
+          scannedBarcode,
+          identity_candidate_count: 0,
+          identity_matched_count: 0,
+          matched_barcode: bestLocationRow?.barcode || null,
+        });
+      }
 
       if (!bestLocationRow) {
+        let otherStoreRow = null;
+
+        if (candidates.length > 0) {
+          const { data: otherBarcodeData } = await supabase
+            .from("product_locations")
+            .select(locationSelect)
+            .in("barcode", candidates)
+            .neq("store_id", selectedStore.id)
+            .order("confidence_score", { ascending: false })
+            .order("last_confirmed_at", { ascending: false })
+            .limit(1);
+          otherStoreRow = otherBarcodeData?.[0] || null;
+        }
+
+        if (!otherStoreRow && contextCanonicalKey) {
+          const { data: otherCanonicalData } = await supabase
+            .from("product_locations")
+            .select(locationSelect)
+            .eq("canonical_product_key", contextCanonicalKey)
+            .neq("store_id", selectedStore.id)
+            .order("confidence_score", { ascending: false })
+            .order("last_confirmed_at", { ascending: false })
+            .limit(1);
+          otherStoreRow = otherCanonicalData?.[0] || null;
+        }
+
+        if (!otherStoreRow && contextProductId) {
+          const { data: otherProductIdData, error: otherProductIdError } = await supabase
+            .from("product_locations")
+            .select(locationSelect)
+            .eq("product_id", contextProductId)
+            .neq("store_id", selectedStore.id)
+            .order("confidence_score", { ascending: false })
+            .order("last_confirmed_at", { ascending: false })
+            .limit(1);
+
+          if (otherProductIdError && !isMissingOptionalColumnError(otherProductIdError)) {
+            throw otherProductIdError;
+          }
+
+          if (!otherProductIdError) {
+            otherStoreRow = otherProductIdData?.[0] || null;
+          }
+        }
+
+        if (otherStoreRow) {
+          console.info("SELECTED_STORE_LOCATION_LOOKUP_OTHER_STORE_ONLY", {
+            scannedBarcode,
+            selected_store_id: selectedStore.id,
+            other_store_id: otherStoreRow.store_id || null,
+            other_store_name: otherStoreRow.store_name || null,
+            other_store_barcode: otherStoreRow.barcode || null,
+          });
+        }
+
         setBestKnownLocation(null);
+        console.info("SELECTED_STORE_LOCATION_LOOKUP_FINAL_RESULT", {
+          scannedBarcode,
+          selected_store_id: selectedStore.id,
+          found: false,
+          matched_barcode: null,
+        });
         return null;
       }
 
@@ -4353,23 +4624,23 @@ export default function App() {
       }
 
       const { count, error: countError } = await countQuery;
-
-      if (countError) {
-        throw countError;
-      }
+      if (countError) throw countError;
 
       const result = {
         ...bestLocationRow,
         confirmation_count: Number(count || 0),
       };
 
-      console.info("BEST_LOCATION_BARCODE_CANDIDATES", {
-        scannedBarcode,
-        candidates,
-        matchedBarcode: bestLocationRow?.barcode || null,
-      });
-
       setBestKnownLocation(result);
+      console.info("SELECTED_STORE_LOCATION_LOOKUP_FINAL_RESULT", {
+        scannedBarcode,
+        selected_store_id: selectedStore.id,
+        found: true,
+        matched_barcode: result?.barcode || null,
+        aisle: result?.aisle || null,
+        section: result?.section || null,
+        shelf: result?.shelf || null,
+      });
       return result;
     } catch (err) {
       console.error("BEST LOCATION LOAD ERROR:", err);
@@ -4723,7 +4994,6 @@ export default function App() {
       ...barcodeReview.product,
       barcode: confirmedBarcode,
     };
-    const confirmedLocation = barcodeReview.knownLocation || null;
     const confirmedSource = barcodeReview.source || "barcode_confirmed";
 
     if (isBlockedRestaurantBarcodeCandidate(confirmedProduct)) {
@@ -4754,6 +5024,9 @@ export default function App() {
       catalog_id: confirmedProduct?.catalog_id || catalogId || null,
       barcode: confirmedBarcode,
     };
+
+    const refreshedKnownLocation = await loadBestKnownLocation(confirmedBarcode, finalProduct);
+    const confirmedLocation = refreshedKnownLocation || barcodeReview.knownLocation || null;
 
     const onKnownProductHandler = barcodeReview.onKnownProduct;
 
@@ -4799,10 +5072,12 @@ export default function App() {
       setLocationStep("aisle");
       setStatus("Barcode confirmed. Add location to contribute store intelligence.");
     } else {
+      setBestKnownLocation(confirmedLocation);
       setLocationConfirmationCount(confirmedLocation?.confirmation_count || 0);
       setLocationConfidenceScore(Number(confirmedLocation?.confidence_score || 0));
       setLocationSaved(true);
-      setStatus("Barcode confirmed. Known location loaded.");
+      setActivePanel(null);
+      setStatus("Product confirmed. Verify this store’s location and price.");
     }
   };
 
@@ -4965,10 +5240,8 @@ export default function App() {
       barcodeCandidates,
     });
 
-    const [knownProduct, knownLocation] = await Promise.all([
-      loadKnownProduct(rawScannedBarcode),
-      loadBestKnownLocation(rawScannedBarcode),
-    ]);
+    const knownProduct = await loadKnownProduct(rawScannedBarcode);
+    const knownLocation = await loadBestKnownLocation(rawScannedBarcode, knownProduct);
 
     addBarcodeFlowDebug("LOOKUP_RESULTS", {
       knownProductName: knownProduct?.name || knownProduct?.product_name || null,
@@ -5004,6 +5277,8 @@ export default function App() {
     }
 
     if (resolvedProduct) {
+      const refreshedResolverKnownLocation = await loadBestKnownLocation(rawScannedBarcode, resolvedProduct);
+
       if (isBlockedRestaurantBarcodeCandidate(resolvedProduct)) {
         console.warn("BARCODE_RESOLVER_REJECTED_RESTAURANT_CHAIN", {
           barcode: trimmedBarcode,
@@ -5049,12 +5324,12 @@ export default function App() {
       await showBarcodeReviewGate({
         barcode: trimmedBarcode,
         product: resolvedProduct,
-        knownLocation,
+        knownLocation: refreshedResolverKnownLocation,
         source: resolvedProduct?.resolver_source || resolvedProduct?.source || "barcode_resolver",
         onKnownProduct,
       });
 
-      return { knownProduct: resolvedProduct, knownLocation, awaitingConfirmation: true };
+      return { knownProduct: resolvedProduct, knownLocation: refreshedResolverKnownLocation, awaitingConfirmation: true };
     }
 
     // ── Unknown barcode: show review card with options ────────────────────────
