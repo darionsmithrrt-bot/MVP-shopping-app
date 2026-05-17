@@ -4322,6 +4322,16 @@ export default function App() {
         matchedBarcode: selectedRow?.barcode || null,
       });
 
+      console.info("CATALOG_PRODUCT_IMAGE_TRACE", {
+        source_path: "catalog_products",
+        barcode: selectedRow?.barcode || scannedBarcode,
+        product_name: selectedRow?.product_name || null,
+        brand: selectedRow?.brand || null,
+        image_url: selectedRow?.image_url || null,
+        verified_image_url: selectedRow?.verified_image_url || null,
+        source: selectedRow?.source || null,
+      });
+
       const _scannedImage = getCleanCartImageForProduct({
         verifiedImageUrl: selectedRow?.verified_image_url || null,
         existingImageUrl: selectedRow?.image_url || "",
@@ -4344,6 +4354,10 @@ export default function App() {
         size_unit: selectedRow?.size_unit || "",
         quantity: selectedRow?.quantity || "",
         source: selectedRow?.source || "catalog",
+        image_source_path: "catalog_products",
+        image_source_url: selectedRow?.verified_image_url || selectedRow?.image_url || null,
+        resolver_source: null,
+        resolver_debug: null,
       };
     } catch (err) {
       console.error("KNOWN PRODUCT LOAD ERROR:", err);
@@ -4362,7 +4376,7 @@ export default function App() {
       for (const candidate of candidates) {
         const { data, error } = await supabase.functions.invoke(
           "resolve-barcode-product",
-          { body: { barcode: candidate } },
+          { body: { barcode: candidate, debug: true } },
         );
 
         const found = !error && data?.found;
@@ -4372,6 +4386,12 @@ export default function App() {
           requestedBarcode: candidate,
           found: Boolean(found),
           product_name: cp?.product_name || null,
+          brand: cp?.brand || null,
+          source: data?.source || cp?.source || null,
+          image_url: cp?.image_url || null,
+          verified_image_url: cp?.verified_image_url || null,
+          debug: data?.debug || null,
+          source_attempts: data?.source_attempts || data?.attempts || null,
         });
 
         if (error) {
@@ -4411,6 +4431,11 @@ export default function App() {
           display_size: cp.display_size || "",
           source: cp.source || data.source || "barcode_lookup",
           resolver_confidence: data.confidence || 0,
+          image_source_path: "resolve-barcode-product",
+          image_source_url: cp?.verified_image_url || cp?.image_url || null,
+          resolver_source: data?.source || cp?.source || "unknown_resolver_source",
+          resolver_debug: data?.debug || null,
+          resolver_attempts: data?.source_attempts || data?.attempts || null,
         };
       }
 
@@ -4502,6 +4527,16 @@ export default function App() {
       product_name: product?.name || product?.product_name || null,
       brand: product?.brand || null,
       source,
+      image: product?.image || null,
+      image_url: product?.image_url || null,
+      verified_image_url: product?.verified_image_url || null,
+      cart_image_url: product?.cart_image_url || null,
+      raw_photo_url: product?.raw_photo_url || null,
+      image_source_path: product?.image_source_path || null,
+      image_source_url: product?.image_source_url || null,
+      resolver_source: product?.resolver_source || null,
+      resolver_attempts: product?.resolver_attempts || null,
+      resolver_debug: product?.resolver_debug || null,
     });
 
     setBarcode(cleanBarcode);
@@ -4825,7 +4860,7 @@ export default function App() {
         barcode: trimmedBarcode,
         product: resolvedProduct,
         knownLocation,
-        source: "barcode_resolver",
+        source: resolvedProduct?.resolver_source || resolvedProduct?.source || "barcode_resolver",
         onKnownProduct,
       });
 
@@ -13309,6 +13344,20 @@ export default function App() {
                   <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
                     Barcode: {barcodeReview.barcode}
                   </div>
+                  {localStorage.getItem("mvpDebug") === "true" ? (
+                    <div style={{ fontSize: 11, color: "#334155", marginTop: 6, lineHeight: 1.35 }}>
+                      <div>Image source: {barcodeReview.product?.image_source_path || "unknown"}</div>
+                      <div>Resolver source: {barcodeReview.product?.resolver_source || "none"}</div>
+                      <div>
+                        Image URL: {
+                          barcodeReview.product?.image_source_url ||
+                          barcodeReview.product?.image_url ||
+                          barcodeReview.product?.verified_image_url ||
+                          "none"
+                        }
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 

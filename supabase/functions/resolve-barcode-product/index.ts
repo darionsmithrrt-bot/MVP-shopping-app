@@ -36,7 +36,7 @@ type CatalogProduct = {
   quantity: string;
   image_url: string | null;
   verified_image_url: string | null;
-  source: "barcode_resolver";
+  source: string;
 };
 
 const jsonResponse = (payload: unknown, status = 200) =>
@@ -218,15 +218,49 @@ const foundResponse = (
   catalogProduct: CatalogProduct,
   rawSources: unknown[],
   diagnostics: ResolverDiagnostics | null = null,
-) => ({
-  found: true,
-  barcode,
-  confidence,
-  source,
-  catalog_product: catalogProduct,
-  raw_sources: rawSources,
-  ...(diagnostics ? { debug: diagnostics } : {}),
-});
+) => {
+  const attemptRows = diagnostics
+    ? Array.from(
+        new Set(
+          diagnostics.sourceAttempts
+            .map((attempt) => String((attempt as Record<string, unknown>)?.source || "").trim())
+            .filter(Boolean),
+        ),
+      ).map((attemptSource) => {
+        const miss = diagnostics.sourceMisses.find(
+          (entry) => String((entry as Record<string, unknown>)?.source || "").trim() === attemptSource,
+        ) as Record<string, unknown> | undefined;
+        const isWinner = attemptSource === source;
+        return {
+          source: attemptSource,
+          attempted: true,
+          found: isWinner,
+          product_name: isWinner ? catalogProduct?.product_name || null : null,
+          image_url: isWinner ? catalogProduct?.image_url || null : null,
+          verified_image_url: isWinner ? catalogProduct?.verified_image_url || null : null,
+          reason: miss?.reason || null,
+        };
+      })
+    : [];
+
+  return {
+    found: true,
+    barcode,
+    confidence,
+    source,
+    catalog_product: {
+      ...catalogProduct,
+      source,
+    },
+    raw_sources: rawSources,
+    source_attempts: attemptRows,
+    debug: {
+      winner_source: source,
+      winner_image_url: catalogProduct?.verified_image_url || catalogProduct?.image_url || null,
+      ...(diagnostics ? { diagnostics } : {}),
+    },
+  };
+};
 
 const notFoundResponse = (
   reason = "not_found_or_low_confidence",
