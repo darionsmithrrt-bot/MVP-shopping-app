@@ -3294,6 +3294,29 @@ export default function App() {
     setActiveAisleView(null);
   }, [selectedStore?.id]);
 
+  // Preload selected physical store ID candidates when store is selected
+  // to ensure duplicate store records are found immediately on barcode scan.
+  useEffect(() => {
+    if (!selectedStore?.id) {
+      setSelectedPhysicalStoreIdCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    const preloadCandidates = async () => {
+      const candidateIds = await loadSelectedPhysicalStoreIdCandidates();
+      if (!cancelled) {
+        console.info("STORE_SELECTION_PRELOADED_CANDIDATES", {
+          selected_store_id: selectedStore.id,
+          selected_store_name: selectedStore.name,
+          candidate_ids: candidateIds,
+          candidate_count: candidateIds.length,
+        });
+      }
+    };
+    preloadCandidates();
+    return () => { cancelled = true; };
+  }, [selectedStore?.id]);
+
   // Fetch product_locations for the selected store keyed by barcode.
   // This allows the route to show correct aisle data even when a cart item was
   // originally added under a different store.
@@ -4057,7 +4080,7 @@ export default function App() {
       const { data, error: insertError } = await supabase
         .from("stores")
         .insert([{ name: trimmed }])
-        .select("id, name, address, city, state")
+        .select("id, name, address, city, state, google_place_id, latitude, longitude, zip, postal_code")
         .single();
       if (insertError) {
         console.error("STORE INSERT ERROR:", insertError);
