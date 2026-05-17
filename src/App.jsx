@@ -3796,6 +3796,14 @@ export default function App() {
     identifyMode === "barcode" &&
     !shouldRenderIdentifyMediaArea;
 
+  const shouldRenderIdentifySecondaryCard =
+    !barcodeReview &&
+    !unknownBarcodeReview &&
+    (
+      shouldRenderIdentifyMediaArea ||
+      (availableCameras.length > 0 && identifyMode === "photo")
+    );
+
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
@@ -13674,7 +13682,7 @@ export default function App() {
           {error ? <div style={styles.errorBox}>{error}</div> : null}
         </div>
 
-        {(shouldRenderIdentifyMediaArea || (availableCameras.length > 0 && identifyMode === "photo") || !shouldHideIdleBarcodeStatus) ? (
+        {shouldRenderIdentifySecondaryCard ? (
         <div style={styles.card}>
           {shouldRenderIdentifyMediaArea ? (
           <div style={styles.scannerContainer}>
