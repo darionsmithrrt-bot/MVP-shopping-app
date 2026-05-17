@@ -13637,20 +13637,22 @@ export default function App() {
               ) : null}
             </>
           ) : null}
-          <div
-            style={{
-              display: "inline-flex",
-              padding: "8px 14px",
-              borderRadius: 999,
-              background: "#eef2ff",
-              color: "#334155",
-              fontSize: 13,
-              fontWeight: 700,
-              marginBottom: 10,
-            }}
-          >
-            {status}
-          </div>
+          {!shouldHideIdleBarcodeStatus ? (
+            <div
+              style={{
+                display: "inline-flex",
+                padding: "8px 14px",
+                borderRadius: 999,
+                background: "#eef2ff",
+                color: "#334155",
+                fontSize: 13,
+                fontWeight: 700,
+                marginBottom: 10,
+              }}
+            >
+              {status}
+            </div>
+          ) : null}
           {localStorage.getItem("mvpDebug") === "true" && (
             <div style={{ background: "#0f172a", color: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 12 }}>
               <div style={{ fontWeight: 900, marginBottom: 6 }}>Barcode Debug</div>
