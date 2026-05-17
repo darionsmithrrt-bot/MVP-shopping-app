@@ -1187,6 +1187,7 @@ export default function App() {
   const shoppingListRehydrateTimerRef = useRef(null);
   const shoppingListRehydrateInFlightRef = useRef(false);
   const shoppingListRehydrateSignatureRef = useRef("");
+  const selectedStoreLookupOtherStoreOnlyRef = useRef(false);
 
   // ============================================================================
   // STATE - Scanner & Camera
@@ -4299,6 +4300,8 @@ export default function App() {
     if (!scannedBarcode) return null;
     if (!selectedStore) return null;
 
+    selectedStoreLookupOtherStoreOnlyRef.current = false;
+
     const candidates = buildBarcodeLookupCandidates(scannedBarcode);
     const contextProductId = productContext?.catalog_id || productContext?.id || null;
     const contextCanonicalKey =
@@ -4584,6 +4587,7 @@ export default function App() {
         }
 
         if (otherStoreRow) {
+          selectedStoreLookupOtherStoreOnlyRef.current = true;
           console.info("SELECTED_STORE_LOCATION_LOOKUP_OTHER_STORE_ONLY", {
             scannedBarcode,
             selected_store_id: selectedStore.id,
@@ -5070,7 +5074,11 @@ export default function App() {
       openLocationPanel({ allowConfirmedBarcodeReview: barcodeWasConfirmed });
       setLocationPanelMode("quick");
       setLocationStep("aisle");
-      setStatus("Barcode confirmed. Add location to contribute store intelligence.");
+      setStatus(
+        selectedStoreLookupOtherStoreOnlyRef.current
+          ? `This item is known at other stores, but ${selectedStore?.name || "this store"} still needs location and price.`
+          : "Barcode confirmed. Add location to contribute store intelligence."
+      );
     } else {
       setBestKnownLocation(confirmedLocation);
       setLocationConfirmationCount(confirmedLocation?.confirmation_count || 0);
