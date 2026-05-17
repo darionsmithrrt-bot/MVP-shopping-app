@@ -7448,6 +7448,11 @@ export default function App() {
       setIdentifyMode("barcode");
       setAwaitingPhoto(false);
       setPhotoAnalysisStatus("idle");
+      setActivePanel(null);
+      setActiveScreen("identify");
+      setShowNextItemPrompt(false);
+      setError("");
+      await stopScanner();
     } catch (err) {
       console.error("LOCATION SAVE ERROR:", err);
       const rawMessage = String(err?.message || err || "");
