@@ -1508,6 +1508,32 @@ export default function App() {
     return candidateIds;
   };
 
+  const hasLocationOrPriceSignal = (row) => {
+    const hasLocation = Boolean(
+      String(row?.aisle || "").trim() ||
+      String(row?.section || "").trim() ||
+      String(row?.shelf || "").trim()
+    );
+
+    const price = Number(row?.avg_price ?? row?.price);
+    const hasPrice = Number.isFinite(price) && price > 0;
+
+    return hasLocation || hasPrice || Boolean(row?.last_confirmed_at);
+  };
+
+  const isSelectedStoreBarcodeLocationRow = (row, barcodeCandidates, selectedStoreIds) => {
+    const rowBarcode = String(row?.barcode || "").trim();
+    const rowStoreId = String(row?.store_id || "").trim();
+    const normalizedSelectedStoreIds = (selectedStoreIds || []).map((value) => String(value || "").trim());
+
+    return (
+      rowBarcode &&
+      barcodeCandidates.includes(rowBarcode) &&
+      normalizedSelectedStoreIds.includes(rowStoreId) &&
+      hasLocationOrPriceSignal(row)
+    );
+  };
+
   const applyItemRequestSuggestion = (suggestion) => {
     if (!suggestion?.product_name) return;
     setItemRequestForm((prev) => ({
@@ -4574,6 +4600,7 @@ export default function App() {
       let bestLocationRow = null;
 
       let barcodeRows = [];
+      let validBarcodeRows = [];
       if (candidates.length > 0 && selectedPhysicalStoreIds.length > 0) {
         const { data: barcodeData, error: barcodeError } = await supabase
           .from("product_locations")
@@ -4585,7 +4612,46 @@ export default function App() {
 
         if (barcodeError) throw barcodeError;
         barcodeRows = barcodeData || [];
-        bestLocationRow = barcodeRows[0] || null;
+        validBarcodeRows = barcodeRows.filter((row) =>
+          isSelectedStoreBarcodeLocationRow(row, candidates, selectedPhysicalStoreIds)
+        );
+
+        const rejectedRows = barcodeRows
+          .filter((row) => !isSelectedStoreBarcodeLocationRow(row, candidates, selectedPhysicalStoreIds))
+          .slice(0, 5)
+          .map((row) => {
+            const rowBarcode = String(row?.barcode || "").trim();
+            const rowStoreId = String(row?.store_id || "").trim();
+            const normalizedSelectedStoreIds = (selectedPhysicalStoreIds || []).map((value) => String(value || "").trim());
+            let reason = "missing_location_or_price_signal";
+
+            if (!rowBarcode || !candidates.includes(rowBarcode)) {
+              reason = "barcode_not_in_candidates";
+            } else if (!rowStoreId || !normalizedSelectedStoreIds.includes(rowStoreId)) {
+              reason = "store_id_not_in_selected_store_ids";
+            }
+
+            return {
+              reason,
+              store_id: row?.store_id || null,
+              store_name: row?.store_name || null,
+              barcode: row?.barcode || null,
+              aisle: row?.aisle || null,
+              section: row?.section || null,
+              shelf: row?.shelf || null,
+              price: row?.price ?? row?.avg_price ?? null,
+            };
+          });
+
+        console.info("SECOND_GATE_BARCODE_STORE_VALIDATION", {
+          barcodeCandidates: candidates,
+          selectedPhysicalStoreIds,
+          barcodeRowsCount: barcodeRows.length,
+          validBarcodeRowsCount: validBarcodeRows.length,
+          rejectedRows,
+        });
+
+        bestLocationRow = sortByConfidenceAndRecency(validBarcodeRows)[0] || null;
       } else {
         console.warn("SKIPPED_BARCODE_LOOKUP", {
           candidatesEmpty: candidates.length === 0,
@@ -4602,7 +4668,7 @@ export default function App() {
         selectedPhysicalStoreIds,
         confirmedBarcode: scannedBarcode,
         found: Boolean(bestLocationRow),
-        row_count: barcodeRows.length,
+        row_count: validBarcodeRows.length,
         matched_row_store_id: bestLocationRow?.store_id || null,
         matched_row_store_name: bestLocationRow?.store_name || null,
         matched_row_barcode: bestLocationRow?.barcode || null,
@@ -4928,6 +4994,13 @@ export default function App() {
 
       const result = {
         ...bestLocationRow,
+        product_name:
+          bestLocationRow?.product_name || productContext?.product_name || productContext?.name || "",
+        brand: bestLocationRow?.brand || productContext?.brand || "",
+        category: bestLocationRow?.category || productContext?.category || "",
+        size_value: bestLocationRow?.size_value || productContext?.size_value || "",
+        size_unit: bestLocationRow?.size_unit || productContext?.size_unit || "",
+        display_size: bestLocationRow?.display_size || productContext?.display_size || "",
         confirmation_count: Number(count || 0),
         matched_store_id: bestLocationRow?.store_id || null,
         selected_store_id: selectedStore.id,
@@ -5081,7 +5154,18 @@ export default function App() {
       }
 
       const directRows = error ? [] : (data || []);
-      const directMatch = directRows[0] || null;
+      const validDirectRows = directRows.filter((row) =>
+        isSelectedStoreBarcodeLocationRow(row, barcodeCandidates, selectedPhysicalStoreIds)
+      );
+      const directMatch = validDirectRows
+        .sort((a, b) => {
+          const aConf = Number(a?.confidence_score || 0);
+          const bConf = Number(b?.confidence_score || 0);
+          if (bConf !== aConf) return bConf - aConf;
+          const aTs = new Date(a?.last_confirmed_at || 0).getTime();
+          const bTs = new Date(b?.last_confirmed_at || 0).getTime();
+          return bTs - aTs;
+        })[0] || null;
 
       console.info("SECOND_GATE_DIRECT_FALLBACK_LOOKUP_RESULT", {
         selected_store_id: selectedStore?.id || null,
@@ -5090,7 +5174,7 @@ export default function App() {
         confirmedBarcode,
         barcodeCandidates,
         found: Boolean(directMatch),
-        row_count: directRows.length,
+        row_count: validDirectRows.length,
         matched_row_store_id: directMatch?.store_id || null,
         matched_row_store_name: directMatch?.store_name || null,
         matched_row_barcode: directMatch?.barcode || null,
@@ -5181,6 +5265,12 @@ export default function App() {
       setLastSelectedStoreLookupMatchedStoreId(directMatch?.store_id || null);
       return {
         ...directMatch,
+        product_name: directMatch?.product_name || finalProduct?.product_name || finalProduct?.name || "",
+        brand: directMatch?.brand || finalProduct?.brand || "",
+        category: directMatch?.category || finalProduct?.category || "",
+        size_value: directMatch?.size_value || finalProduct?.size_value || "",
+        size_unit: directMatch?.size_unit || finalProduct?.size_unit || "",
+        display_size: directMatch?.display_size || finalProduct?.display_size || "",
         selected_store_id: selectedStore.id,
         selected_physical_store_ids: selectedPhysicalStoreIds,
         matched_store_id: directMatch?.store_id || null,
@@ -5599,9 +5689,9 @@ export default function App() {
     });
 
     const refreshedKnownLocation = await loadBestKnownLocation(confirmedBarcode, finalProduct);
-    const fallbackKnownLocation =
-      refreshedKnownLocation ||
-      (await loadConfirmedSelectedStoreLocationFallback(confirmedBarcode, finalProduct));
+    const fallbackKnownLocation = refreshedKnownLocation
+      ? refreshedKnownLocation
+      : await loadConfirmedSelectedStoreLocationFallback(confirmedBarcode, finalProduct);
     const confirmedLocation = fallbackKnownLocation || barcodeReview.knownLocation || null;
     const selectedPhysicalStoreIds =
       fallbackKnownLocation?.selected_physical_store_ids ||
@@ -5629,6 +5719,31 @@ export default function App() {
       matched_row_section: confirmedLocation?.section || null,
       matched_row_shelf: confirmedLocation?.shelf || null,
       matched_row_price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
+    });
+
+    if (!refreshedKnownLocation && fallbackKnownLocation) {
+      console.info("SECOND_GATE_DIRECT_BARCODE_STORE_FALLBACK_FOUND", {
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        confirmedBarcode,
+        matched_row_store_id: fallbackKnownLocation?.store_id || null,
+        matched_row_barcode: fallbackKnownLocation?.barcode || null,
+        matched_row_aisle: fallbackKnownLocation?.aisle || null,
+        matched_row_section: fallbackKnownLocation?.section || null,
+        matched_row_shelf: fallbackKnownLocation?.shelf || null,
+        matched_row_price: fallbackKnownLocation?.avg_price ?? fallbackKnownLocation?.price ?? null,
+      });
+    }
+
+    console.info("SECOND_GATE_CONFIRMED_LOCATION_FINAL", {
+      found: Boolean(confirmedLocation),
+      source: refreshedKnownLocation ? "loadBestKnownLocation" : fallbackKnownLocation ? "directFallback" : null,
+      store_id: confirmedLocation?.store_id || null,
+      barcode: confirmedLocation?.barcode || null,
+      aisle: confirmedLocation?.aisle || null,
+      section: confirmedLocation?.section || null,
+      shelf: confirmedLocation?.shelf || null,
+      price: confirmedLocation?.avg_price ?? confirmedLocation?.price ?? null,
     });
 
     const onKnownProductHandler = barcodeReview.onKnownProduct;
