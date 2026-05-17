@@ -6661,7 +6661,7 @@ export default function App() {
 
 
   const handleUseBestKnownLocation = async () => {
-    if (!barcode || !bestKnownLocation) {
+    if (!bestKnownLocation) {
       setError("No best known location is available");
       return;
     }
@@ -6675,44 +6675,51 @@ export default function App() {
     setError("");
 
     try {
+      const confirmedLocationBarcode = String(bestKnownLocation?.barcode || barcode || "").trim();
       const aisle = normalizeOptionalText(bestKnownLocation.aisle);
       const section = normalizeOptionalText(bestKnownLocation.section);
       const shelf = normalizeOptionalText(bestKnownLocation.shelf);
       const nowIso = new Date().toISOString();
+      const selectedStoreId = selectedStore.id;
+
+      if (!confirmedLocationBarcode) {
+        throw new Error("No barcode available for this selected-store location confirmation");
+      }
+
+      console.info("BEST_LOCATION_AND_PRICE_CONFIRM_START", {
+        barcode: confirmedLocationBarcode,
+        store_id: selectedStoreId,
+        store_name: selectedStore?.name || null,
+        aisle,
+        section,
+        shelf,
+      });
 
       const confirmationInsert = await tryInsertWithPayloads(
         "location_confirmations",
         [
           [
             {
-              barcode,
+              barcode: confirmedLocationBarcode,
               action_type: "confirm",
               aisle,
               section,
               shelf,
               source: "retrieval_confirmed",
-              store_id: selectedStore.id,
+              store_id: selectedStoreId,
               user_profile_id: currentUserProfile?.id || null,
               user_trust_score_at_time: currentUserProfile?.trust_score || 0,
             },
           ],
           [
             {
-              barcode,
+              barcode: confirmedLocationBarcode,
               action_type: "confirm",
               aisle,
               section,
               shelf,
               source: "retrieval_confirmed",
-            },
-          ],
-          [
-            {
-              barcode,
-              action_type: "confirm",
-              aisle,
-              section,
-              shelf,
+              store_id: selectedStoreId,
             },
           ],
         ]
@@ -6722,13 +6729,25 @@ export default function App() {
         throw new Error("Could not record confirmation for best known location");
       }
 
+      const payloadRecord = Array.isArray(confirmationInsert.payloadUsed)
+        ? confirmationInsert.payloadUsed[0]
+        : null;
+      const usedStoreScopedConfirmationPayload = Array.isArray(confirmationInsert.payloadUsed)
+        ? Boolean(payloadRecord?.store_id)
+        : true;
+
+      if (!usedStoreScopedConfirmationPayload) {
+        throw new Error("Selected-store confirmation requires store_id. Confirmation was not applied.");
+      }
+
+      let confirmationCount = Number(bestKnownLocation?.confirmation_count || 0);
       let countQuery = supabase
         .from("location_confirmations")
         .select("id", { count: "exact", head: true })
-        .eq("barcode", barcode)
+        .eq("barcode", confirmedLocationBarcode)
         .eq("action_type", "confirm")
         .eq("aisle", aisle)
-        .eq("store_id", selectedStore.id);
+        .eq("store_id", selectedStoreId);
 
       if (section === null) {
         countQuery = countQuery.is("section", null);
@@ -6748,16 +6767,19 @@ export default function App() {
         throw new Error(`Could not count confirmations: ${countError.message}`);
       }
 
-      const confirmationCount = Number(count || 0);
-      const strongConfirmationCount = confirmationCount + 1;
+      confirmationCount = Number(count || 0);
+
+      const strongConfirmationCount = confirmationCount;
       let confidenceScore = calculateConfidenceScore(strongConfirmationCount);
+      const priorConfirmationCount = Math.max(strongConfirmationCount - 1, 0);
 
       // Apply trust weight to confidence gain, capped at 95
       const trustWeight = getTrustWeight(currentUserProfile?.trust_score || 0);
       if (trustWeight > 1) {
-        const baseGain = confidenceScore - (confirmationCount > 0 ? calculateConfidenceScore(confirmationCount) : 0);
+        const priorConfidence = priorConfirmationCount > 0 ? calculateConfidenceScore(priorConfirmationCount) : 0;
+        const baseGain = confidenceScore - priorConfidence;
         const adjustedGain = Math.min(10, baseGain * trustWeight);
-        confidenceScore = Math.min(95, (confirmationCount > 0 ? calculateConfidenceScore(confirmationCount) : 0) + adjustedGain);
+        confidenceScore = Math.min(95, priorConfidence + adjustedGain);
       }
 
       let updateQuery = supabase
@@ -6766,15 +6788,114 @@ export default function App() {
           confidence_score: confidenceScore,
           last_confirmed_at: nowIso,
         })
-        .eq("store_id", selectedStore.id);
+        .eq("store_id", selectedStoreId);
 
       updateQuery = applyLocationFilters(
         updateQuery,
-        barcode,
+        confirmedLocationBarcode,
         aisle,
         section,
         shelf
       );
+
+      const priceCandidateRaw =
+        bestKnownLocation.price != null
+          ? bestKnownLocation.price
+          : bestKnownLocation.avg_price;
+      const confirmedPrice = Number(priceCandidateRaw);
+      const hasConfirmedPrice = Number.isFinite(confirmedPrice) && confirmedPrice > 0;
+
+      let nextPriceCount = Number(bestKnownLocation?.price_count || 0);
+      let nextAvgPrice =
+        bestKnownLocation?.avg_price != null
+          ? Number(bestKnownLocation.avg_price)
+          : bestKnownLocation?.avg_price ?? null;
+      let nextPriceConfidence = Number(bestKnownLocation?.price_confidence || 0);
+
+      if (hasConfirmedPrice) {
+        let existingPriceQuery = supabase
+          .from("product_locations")
+          .select("id, price_count, avg_price, price_type")
+          .eq("store_id", selectedStoreId);
+
+        existingPriceQuery = applyLocationFilters(
+          existingPriceQuery,
+          confirmedLocationBarcode,
+          aisle,
+          section,
+          shelf
+        );
+
+        const { data: existingPriceRows, error: existingPriceError } = await existingPriceQuery
+          .order("last_confirmed_at", { ascending: false })
+          .limit(1);
+
+        if (existingPriceError) {
+          throw new Error(`Could not load selected-store price stats: ${existingPriceError.message}`);
+        }
+
+        const existingPriceRow = existingPriceRows?.[0] || null;
+        const existingPriceCount = Number(existingPriceRow?.price_count || bestKnownLocation?.price_count || 0);
+        const existingAvgPriceRaw =
+          existingPriceRow?.avg_price != null
+            ? existingPriceRow.avg_price
+            : bestKnownLocation?.avg_price;
+        const existingAvgPrice = Number(existingAvgPriceRaw || 0);
+        nextPriceCount = existingPriceCount + 1;
+        nextAvgPrice =
+          existingPriceCount > 0
+            ? ((existingAvgPrice * existingPriceCount) + confirmedPrice) / nextPriceCount
+            : confirmedPrice;
+
+        const hasPhotoEvidence =
+          submissionMethod === "photo-first" || submissionMethod === "camera" || Boolean(product?.image);
+        nextPriceConfidence = calculateCrowdConfidence({
+          confirmationCount: strongConfirmationCount,
+          priceCount: nextPriceCount,
+          source: submissionMethod || "retrieved",
+          hasPhoto: hasPhotoEvidence,
+          priceSource: "retrieval_confirmed",
+          userEdited: false,
+          aiConfidence: Number(aiFieldConfidence?.price || aiIdentityConfidence || 0),
+          userTrustScore: currentUserProfile?.trust_score || 0,
+        });
+
+        updateQuery = supabase
+          .from("product_locations")
+          .update({
+            price_count: nextPriceCount,
+            avg_price: nextAvgPrice,
+            price_confidence: nextPriceConfidence,
+            confidence_score: confidenceScore,
+            last_confirmed_at: nowIso,
+          })
+          .eq("store_id", selectedStoreId);
+
+        updateQuery = applyLocationFilters(
+          updateQuery,
+          confirmedLocationBarcode,
+          aisle,
+          section,
+          shelf
+        );
+
+        console.info("BEST_LOCATION_PRICE_CONFIRM_UPDATED", {
+          barcode: confirmedLocationBarcode,
+          store_id: selectedStoreId,
+          confirmed_price: confirmedPrice,
+          previous_price_count: existingPriceCount,
+          next_price_count: nextPriceCount,
+          next_avg_price: nextAvgPrice,
+          price_type: existingPriceRow?.price_type || bestKnownLocation?.price_type || null,
+          next_price_confidence: nextPriceConfidence,
+        });
+      } else {
+        console.info("BEST_LOCATION_PRICE_CONFIRM_SKIPPED_NO_PRICE", {
+          barcode: confirmedLocationBarcode,
+          store_id: selectedStoreId,
+          store_name: selectedStore?.name || null,
+        });
+      }
 
       const { error: updateError } = await updateQuery;
 
@@ -6787,7 +6908,7 @@ export default function App() {
       await tryInsertWithPayloads("point_events", [
         [
           {
-            barcode,
+            barcode: confirmedLocationBarcode,
             event_type: "location_confirmation",
             points: LOCATION_CONFIRMATION_POINTS,
             source: "app",
@@ -6795,7 +6916,7 @@ export default function App() {
         ],
         [
           {
-            barcode,
+            barcode: confirmedLocationBarcode,
             event_name: "location_confirmation",
             points: LOCATION_CONFIRMATION_POINTS,
           },
@@ -6807,6 +6928,10 @@ export default function App() {
 
       const refreshedBestKnownLocation = {
         ...bestKnownLocation,
+        barcode: confirmedLocationBarcode,
+        price_count: nextPriceCount,
+        avg_price: nextAvgPrice,
+        price_confidence: nextPriceConfidence,
         confidence_score: confidenceScore,
         last_confirmed_at: nowIso,
         confirmation_count: strongConfirmationCount,
@@ -6826,6 +6951,12 @@ export default function App() {
       setPhotoAnalysisStatus("idle");
       setStatus("Location confirmed.");
       setToast({ message: 'Location confirmed.', type: 'success' });
+
+      console.info("BEST_LOCATION_AND_PRICE_CONFIRM_COMPLETE", {
+        barcode: confirmedLocationBarcode,
+        store_id: selectedStoreId,
+        store_name: selectedStore?.name || null,
+      });
     } catch (err) {
       console.error("BEST LOCATION CONFIRM ERROR:", err);
       setError(err.message || "Failed to confirm best known location");
