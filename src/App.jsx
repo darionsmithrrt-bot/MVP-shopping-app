@@ -3971,6 +3971,28 @@ export default function App() {
       (availableCameras.length > 0 && identifyMode === "photo")
     );
   const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
+  const shouldShowSecondGateCard =
+    Boolean(bestKnownLocation) &&
+    !barcodeReview &&
+    !unknownBarcodeReview &&
+    activePanel !== "location";
+
+  if (isDebugMode) {
+    console.info("SECOND_GATE_RENDER_CHECK", {
+      hasBestKnownLocation: Boolean(bestKnownLocation),
+      barcodeReviewActive: Boolean(barcodeReview),
+      unknownBarcodeReviewActive: Boolean(unknownBarcodeReview),
+      activeScreen,
+      effectiveScreen,
+      activePanel,
+      locationSaved,
+      bestKnownLocationStoreId: bestKnownLocation?.store_id || null,
+      bestKnownLocationStoreName: bestKnownLocation?.store_name || null,
+      bestKnownLocationBarcode: bestKnownLocation?.barcode || null,
+      bestKnownLocationAisle: bestKnownLocation?.aisle || null,
+      bestKnownLocationPrice: bestKnownLocation?.price ?? bestKnownLocation?.avg_price ?? null,
+    });
+  }
 
   const isUuid = (value) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -4944,6 +4966,152 @@ export default function App() {
     }
   };
 
+  const loadConfirmedSelectedStoreLocationFallback = async (confirmedBarcode, finalProduct) => {
+    if (!confirmedBarcode || !selectedStore?.id) return null;
+
+    const barcodeCandidates = buildBarcodeLookupCandidates(confirmedBarcode);
+    const selectedPhysicalStoreIds = await loadSelectedPhysicalStoreIdCandidates();
+    const locationSelect = [
+      "id",
+      "barcode",
+      "product_name",
+      "brand",
+      "category",
+      "size_value",
+      "size_unit",
+      "display_size",
+      "store_id",
+      "store_name",
+      "aisle",
+      "section",
+      "shelf",
+      "notes",
+      "price",
+      "avg_price",
+      "price_type",
+      "price_count",
+      "price_confidence",
+      "confidence_score",
+      "last_confirmed_at",
+      "source",
+      "canonical_product_key",
+      "product_id",
+    ].join(", ");
+
+    try {
+      const { data, error } = await supabase
+        .from("product_locations")
+        .select(locationSelect)
+        .in("barcode", barcodeCandidates)
+        .in("store_id", selectedPhysicalStoreIds)
+        .order("confidence_score", { ascending: false })
+        .order("last_confirmed_at", { ascending: false })
+        .limit(10);
+
+      if (error) {
+        console.warn("SECOND_GATE_DIRECT_FALLBACK_QUERY_ERROR", {
+          selected_store_id: selectedStore?.id || null,
+          selected_store_name: selectedStore?.name || null,
+          selectedPhysicalStoreIds,
+          confirmedBarcode,
+          barcodeCandidates,
+          final_product_catalog_id: finalProduct?.catalog_id || null,
+          final_product_barcode: finalProduct?.barcode || null,
+          final_product_name: finalProduct?.name || finalProduct?.product_name || null,
+          final_product_brand: finalProduct?.brand || null,
+          final_product_size_value: finalProduct?.size_value || null,
+          final_product_size_unit: finalProduct?.size_unit || null,
+          final_product_display_size: finalProduct?.display_size || null,
+          error_message: error?.message || null,
+          error_code: error?.code || null,
+          error_details: error?.details || null,
+          error_hint: error?.hint || null,
+        });
+      }
+
+      const directRows = error ? [] : (data || []);
+      const directMatch = directRows[0] || null;
+
+      if (!directMatch) {
+        const selectedStoreCountQuery = await supabase
+          .from("product_locations")
+          .select("id", { count: "exact", head: true })
+          .in("barcode", barcodeCandidates)
+          .in("store_id", selectedPhysicalStoreIds);
+
+        const anyBarcodeCountQuery = await supabase
+          .from("product_locations")
+          .select("id", { count: "exact", head: true })
+          .in("barcode", barcodeCandidates);
+
+        const selectedStoreRowCount = Number(selectedStoreCountQuery?.count || 0);
+        const anyBarcodeRowCount = Number(anyBarcodeCountQuery?.count || 0);
+
+        console.info("SECOND_GATE_RLS_OR_DATA_DIAGNOSTIC", {
+          selected_store_id: selectedStore?.id || null,
+          selected_store_name: selectedStore?.name || null,
+          selectedPhysicalStoreIds,
+          barcodeCandidates,
+          selectedStoreRowCount,
+          anyBarcodeRowCount,
+          selectedStoreCountError: selectedStoreCountQuery?.error
+            ? {
+                message: selectedStoreCountQuery.error?.message || null,
+                code: selectedStoreCountQuery.error?.code || null,
+                details: selectedStoreCountQuery.error?.details || null,
+                hint: selectedStoreCountQuery.error?.hint || null,
+              }
+            : null,
+          anyBarcodeCountError: anyBarcodeCountQuery?.error
+            ? {
+                message: anyBarcodeCountQuery.error?.message || null,
+                code: anyBarcodeCountQuery.error?.code || null,
+                details: anyBarcodeCountQuery.error?.details || null,
+                hint: anyBarcodeCountQuery.error?.hint || null,
+              }
+            : null,
+          possible_rls_or_anon_read_issue: anyBarcodeRowCount === 0,
+        });
+
+        if (anyBarcodeRowCount === 0) {
+          console.info("Possible RLS or anon read policy issue for product_locations.");
+        }
+
+        return null;
+      }
+
+      const selectedPhysicalStoreIdSet = new Set((selectedPhysicalStoreIds || []).map((id) => String(id || "")));
+      return {
+        ...directMatch,
+        selected_store_id: selectedStore.id,
+        selected_physical_store_ids: selectedPhysicalStoreIds,
+        matched_store_id: directMatch?.store_id || null,
+        is_selected_store_exact_match: String(directMatch?.store_id || "") === String(selectedStore?.id || ""),
+        is_selected_physical_store_match: selectedPhysicalStoreIdSet.has(String(directMatch?.store_id || "")),
+      };
+    } catch (err) {
+      console.warn("SECOND_GATE_DIRECT_FALLBACK_QUERY_ERROR", {
+        selected_store_id: selectedStore?.id || null,
+        selected_store_name: selectedStore?.name || null,
+        selectedPhysicalStoreIds,
+        confirmedBarcode,
+        barcodeCandidates,
+        final_product_catalog_id: finalProduct?.catalog_id || null,
+        final_product_barcode: finalProduct?.barcode || null,
+        final_product_name: finalProduct?.name || finalProduct?.product_name || null,
+        final_product_brand: finalProduct?.brand || null,
+        final_product_size_value: finalProduct?.size_value || null,
+        final_product_size_unit: finalProduct?.size_unit || null,
+        final_product_display_size: finalProduct?.display_size || null,
+        error_message: err?.message || null,
+        error_code: err?.code || null,
+        error_details: err?.details || null,
+        error_hint: err?.hint || null,
+      });
+      return null;
+    }
+  };
+
   // ============================================================================
   // PRODUCT LOGIC - Load, Upload, Identify, Handle Corrections
   // ============================================================================
@@ -5333,9 +5501,12 @@ export default function App() {
     });
 
     const refreshedKnownLocation = await loadBestKnownLocation(confirmedBarcode, finalProduct);
-    const confirmedLocation = refreshedKnownLocation || barcodeReview.knownLocation || null;
+    const fallbackKnownLocation =
+      refreshedKnownLocation ||
+      (await loadConfirmedSelectedStoreLocationFallback(confirmedBarcode, finalProduct));
+    const confirmedLocation = fallbackKnownLocation || barcodeReview.knownLocation || null;
     const selectedPhysicalStoreIds =
-      refreshedKnownLocation?.selected_physical_store_ids ||
+      fallbackKnownLocation?.selected_physical_store_ids ||
       selectedPhysicalStoreIdCandidates ||
       [];
 
@@ -5364,7 +5535,6 @@ export default function App() {
 
     const onKnownProductHandler = barcodeReview.onKnownProduct;
 
-    setBarcodeReview(null);
     setProduct(finalProduct);
     setCorrectionForm({
       product_name: finalProduct.name || finalProduct.product_name || "",
@@ -5389,6 +5559,8 @@ export default function App() {
     }
 
     if (confirmedLocation) {
+      setBarcodeReview(null);
+      setUnknownBarcodeReview(null);
       setBestKnownLocation(confirmedLocation);
       setLocationConfirmationCount(confirmedLocation?.confirmation_count || 0);
       setLocationConfidenceScore(Number(confirmedLocation?.confidence_score || 0));
@@ -5428,6 +5600,7 @@ export default function App() {
       return;
     }
 
+    setBarcodeReview(null);
     setBestKnownLocation(null);
     setLocationSaved(false);
     const barcodeWasConfirmed = true;
@@ -15736,7 +15909,7 @@ export default function App() {
             <div style={styles.infoBox}>Checking store location...</div>
           ) : null}
 
-          {bestKnownLocation && !barcodeReview && !unknownBarcodeReview && !showLocationConfirmedScreen && !showItemConfirmedScreen && (activeScreen === "identify" || effectiveScreen === "identify") && activePanel !== "location" && (
+          {shouldShowSecondGateCard && (
             <div style={{ ...styles.bestKnownLocationCard, opacity: 1, transform: 'translateY(0)', transition: 'opacity 0.5s ease, transform 0.5s ease' }}>
               <div style={styles.locationCardHeader}>
                 <div>
