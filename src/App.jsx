@@ -4138,11 +4138,7 @@ export default function App() {
       (availableCameras.length > 0 && identifyMode === "photo")
     );
   const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
-  const shouldShowSecondGateCard =
-    Boolean(storeVerificationReview) &&
-    !barcodeReview &&
-    !unknownBarcodeReview &&
-    activePanel !== "location";
+  const shouldShowSecondGateCard = Boolean(storeVerificationReview);
 
   useEffect(() => {
     if (!storeVerificationReview) return;
@@ -6010,6 +6006,34 @@ export default function App() {
 
       // Lock against delayed async overrides
       secondGateLockRef.current = true;
+
+      // Defensive timeout resets to kill wizard immediately
+      setTimeout(() => {
+        if (secondGateLockRef.current) {
+          setActivePanel(null);
+          setLocationStep(null);
+          setLocationPanelMode(null);
+          setShowLocationConfirmedScreen(false);
+          setShowItemConfirmedScreen(false);
+        }
+      }, 0);
+
+      setTimeout(() => {
+        if (secondGateLockRef.current) {
+          setActivePanel(null);
+          setLocationStep(null);
+          setLocationPanelMode(null);
+        }
+      }, 100);
+
+      console.info("SECOND_GATE_MODAL_RENDERED", {
+        barcode: normalizedBarcode,
+        store_id: selectedStoreId,
+        aisle: confirmedLocation?.aisle || null,
+        section: confirmedLocation?.section || null,
+        shelf: confirmedLocation?.shelf || null,
+        price: confirmedLocation?.price ?? confirmedLocation?.avg_price ?? null,
+      });
 
       console.info("SECOND_GATE_VISIBLE_STATE_SET", {
         source,
@@ -7881,17 +7905,20 @@ export default function App() {
       const review = storeVerificationReview;
       secondGateLockRef.current = false;
 
-      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+      console.info("SECOND_GATE_MODAL_ACTION", {
         action: "yes_still_correct",
         barcode: review.barcode,
         store_id: selectedStore?.id || null,
       });
 
-      // Confirm the existing location/price without showing Step 1-4
-      setBestKnownLocation(review?.location || bestKnownLocation);
-      setProduct(review?.product || product);
-      await handleUseBestKnownLocation();
+      // Confirm the existing location/price using review.location directly (no setState race)
       setStoreVerificationReview(null);
+      setActivePanel(null);
+      setLocationStep(null);
+      setLocationPanelMode(null);
+
+      // Use review.location directly instead of waiting for setBestKnownLocation
+      await handleUseBestKnownLocation(review?.location);
     };
 
     const handleStoreVerificationUpdateLocationPrice = () => {
@@ -7900,7 +7927,7 @@ export default function App() {
       const review = storeVerificationReview;
       secondGateLockRef.current = false;
 
-      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+      console.info("SECOND_GATE_MODAL_ACTION", {
         action: "update_location_price",
         barcode: review.barcode,
         store_id: selectedStore?.id || null,
@@ -7922,7 +7949,7 @@ export default function App() {
       const review = storeVerificationReview;
       secondGateLockRef.current = false;
 
-      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+      console.info("SECOND_GATE_MODAL_ACTION", {
         action: "add_to_in_store_cart",
         barcode: review.barcode,
         store_id: selectedStore?.id || null,
@@ -7943,7 +7970,7 @@ export default function App() {
       const review = storeVerificationReview;
       secondGateLockRef.current = false;
 
-      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+      console.info("SECOND_GATE_MODAL_ACTION", {
         action: "add_to_user_id_shopping_list",
         barcode: review.barcode,
         store_id: selectedStore?.id || null,
@@ -7963,7 +7990,7 @@ export default function App() {
       const review = storeVerificationReview;
       secondGateLockRef.current = false;
 
-      console.info("SECOND_GATE_USER_SELECTED_ACTION", {
+      console.info("SECOND_GATE_MODAL_ACTION", {
         action: "scan_another_item",
         barcode: review.barcode,
         store_id: selectedStore?.id || null,
@@ -7981,8 +8008,9 @@ export default function App() {
       setStatus("Ready");
     };
 
-  const handleUseBestKnownLocation = async () => {
-    if (!bestKnownLocation) {
+  const handleUseBestKnownLocation = async (locationOverride = null) => {
+    const locationToConfirm = locationOverride || bestKnownLocation;
+    if (!locationToConfirm) {
       setError("No best known location is available");
       return;
     }
@@ -7996,10 +8024,10 @@ export default function App() {
     setError("");
 
     try {
-      const confirmedLocationBarcode = String(bestKnownLocation?.barcode || barcode || "").trim();
-      const aisle = normalizeOptionalText(bestKnownLocation.aisle);
-      const section = normalizeOptionalText(bestKnownLocation.section);
-      const shelf = normalizeOptionalText(bestKnownLocation.shelf);
+      const confirmedLocationBarcode = String(locationToConfirm?.barcode || barcode || "").trim();
+      const aisle = normalizeOptionalText(locationToConfirm.aisle);
+      const section = normalizeOptionalText(locationToConfirm.section);
+      const shelf = normalizeOptionalText(locationToConfirm.shelf);
       const nowIso = new Date().toISOString();
       const selectedStoreId = selectedStore.id;
 
@@ -10641,16 +10669,13 @@ export default function App() {
   }
 
   const openLocationPanel = ({ allowConfirmedBarcodeReview = false, source = "openLocationPanel" } = {}) => {
-    if (storeVerificationReview) {
-      console.info("SECOND_GATE_BLOCKED_LOCATION_WIZARD", {
+    if (storeVerificationReview || secondGateLockRef.current) {
+      console.info("SECOND_GATE_MODAL_BLOCKED_LOCATION_WIZARD", {
         source,
-        reason: "storeVerificationReview is active",
+        reason: storeVerificationReview
+          ? "storeVerificationReview is active"
+          : "secondGateLockRef is active",
       });
-      if (secondGateLockRef.current) {
-        console.info("SECOND_GATE_BLOCKED_DELAYED_LOCATION_OVERRIDE", {
-          source,
-        });
-      }
       return false;
     }
 
@@ -12935,6 +12960,139 @@ export default function App() {
       </div>
     );
   }
+
+  // ============================================================
+  // RENDER - Store Verification Modal (Second Gate)
+  // ============================================================
+  const renderStoreVerificationModal = () => {
+    if (!storeVerificationReview) return null;
+
+    const review = storeVerificationReview;
+    const reviewLocation = review?.location || {};
+    const reviewProduct = review?.product || {};
+    const reviewStoreName = selectedStore?.name || reviewLocation?.store_name || "Store";
+    const reviewProductName =
+      reviewProduct?.product_name ||
+      reviewProduct?.name ||
+      reviewLocation?.product_name ||
+      "Item";
+
+    const reviewPrice = reviewLocation?.avg_price ?? reviewLocation?.price;
+
+    return (
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          background: "rgba(15, 23, 42, 0.55)",
+          zIndex: 999999,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 16,
+        }}
+      >
+        <div
+          style={{
+            background: "#fff",
+            borderRadius: 24,
+            padding: 24,
+            width: "100%",
+            maxWidth: 480,
+            boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
+            maxHeight: "90vh",
+            overflowY: "auto",
+          }}
+        >
+          <div style={{ marginBottom: 20 }}>
+            <h2 style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", marginBottom: 8 }}>
+              Is this still the correct location and price?
+            </h2>
+            <p style={{ fontSize: 14, color: "#64748b", margin: 0 }}>
+              We found a saved location and price for this item at this store.
+            </p>
+          </div>
+
+          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: 14, marginBottom: 20 }}>
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>
+                <strong>Product:</strong> {reviewProductName}
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                <strong>Store:</strong> {reviewStoreName}
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>Aisle / Area</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                  {reviewLocation?.aisle || "Not set"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>Section</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                  {reviewLocation?.section || "Not set"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>Shelf</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                  {reviewLocation?.shelf || "Not set"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>Price</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                  {reviewPrice != null
+                    ? `$${Number(reviewPrice).toFixed(2)} ${formatPriceType(reviewLocation?.price_type)}`
+                    : "Not set"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gap: 10 }}>
+            <button
+              onClick={handleStoreVerificationYesStillCorrect}
+              style={{ ...styles.primaryButton, width: "100%", minHeight: 44 }}
+              disabled={isConfirmingBestLocation}
+            >
+              {isConfirmingBestLocation ? "Confirming..." : "Yes, still correct"}
+            </button>
+            <button
+              onClick={handleStoreVerificationUpdateLocationPrice}
+              style={{ ...styles.secondaryButton, width: "100%", minHeight: 44 }}
+            >
+              Update location/price
+            </button>
+            <button
+              type="button"
+              onClick={handleStoreVerificationAddToInStoreCart}
+              style={{ ...styles.secondaryButton, width: "100%", minHeight: 44 }}
+            >
+              Add to In-Store Cart
+            </button>
+            <button
+              type="button"
+              onClick={handleStoreVerificationAddToUserIDShoppingList}
+              style={{ ...styles.secondaryButton, width: "100%", minHeight: 44 }}
+            >
+              Add to User ID Shopping List
+            </button>
+            <button
+              type="button"
+              onClick={handleStoreVerificationScanAnother}
+              style={{ ...styles.secondaryButton, width: "100%", minHeight: 44 }}
+            >
+              Scan Another Item
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // ============================================================
   // PROFILE SCREEN
@@ -16798,103 +16956,6 @@ export default function App() {
               <div>Returned price: {secondGateRpcDebug?.price ?? "none"}</div>
             </div>
           ) : null}
-
-          {shouldShowSecondGateCard && (
-            <div style={{ ...styles.bestKnownLocationCard, opacity: 1, transform: 'translateY(0)', transition: 'opacity 0.5s ease, transform 0.5s ease' }}>
-              {(() => {
-                const review = storeVerificationReview;
-                const reviewLocation = review?.location || null;
-                const reviewProduct = review?.product || null;
-                const reviewStoreName = selectedStore?.name || reviewLocation?.store_name || "Store";
-                const reviewProductName =
-                  reviewProduct?.product_name ||
-                  reviewProduct?.name ||
-                  reviewLocation?.product_name ||
-                  "Item";
-                const reviewPrice = reviewLocation?.avg_price ?? reviewLocation?.price;
-
-                return (
-                  <>
-              <div style={styles.locationCardHeader}>
-                <div>
-                  <div style={styles.locationCardTitle}>Is this still the correct location and price?</div>
-                  <div style={styles.locationCardSubtitle}>
-                    We found a saved location and price for this item at this store.
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: 14, marginBottom: 14 }}>
-                <div style={{ marginBottom: 10 }}>
-                  <div><strong>Product:</strong> {reviewProductName}</div>
-                  <div><strong>Store:</strong> {reviewStoreName}</div>
-                </div>
-
-                <div style={styles.locationDetailsGrid}>
-                  <div style={styles.locationDetail}>
-                    <div style={styles.locationDetailLabel}>Aisle / Area</div>
-                    <div style={styles.locationDetailValue}>{reviewLocation?.aisle || "Not set"}</div>
-                  </div>
-                  <div style={styles.locationDetail}>
-                    <div style={styles.locationDetailLabel}>Section</div>
-                    <div style={styles.locationDetailValue}>{reviewLocation?.section || "Not set"}</div>
-                  </div>
-                  <div style={styles.locationDetail}>
-                    <div style={styles.locationDetailLabel}>Shelf</div>
-                    <div style={styles.locationDetailValue}>{reviewLocation?.shelf || "Not set"}</div>
-                  </div>
-                </div>
-
-                <div style={{ marginTop: 12, fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
-                  Price: {reviewPrice != null
-                    ? `$${Number(reviewPrice).toFixed(2)} ${formatPriceType(reviewLocation?.price_type)}`
-                    : "Not set"}
-                </div>
-              </div>
-
-              <div style={{ display: "grid", gap: 10 }}>
-                <button
-                  onClick={handleStoreVerificationYesStillCorrect}
-                  style={{ ...styles.primaryButton, width: "100%" }}
-                  disabled={isConfirmingBestLocation}
-                >
-                  {isConfirmingBestLocation
-                    ? "Confirming..."
-                    : "Yes, still correct"}
-                </button>
-                <button
-                  onClick={handleStoreVerificationUpdateLocationPrice}
-                  style={{ ...styles.secondaryButton, width: "100%" }}
-                >
-                  Update location/price
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStoreVerificationAddToInStoreCart}
-                  style={{ ...styles.secondaryButton, width: "100%" }}
-                >
-                  Add to In-Store Cart
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStoreVerificationAddToUserIDShoppingList}
-                  style={{ ...styles.secondaryButton, width: "100%" }}
-                >
-                  Add to User ID Shopping List
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStoreVerificationScanAnother}
-                  style={{ ...styles.secondaryButton, width: "100%" }}
-                >
-                  Scan Another Item
-                </button>
-              </div>
-                  </>
-                );
-              })()}
-            </div>
-          )}
         </div>
         ) : null}
 
@@ -17109,6 +17170,8 @@ export default function App() {
           {toast.message}
         </div>
       )}
+
+      {renderStoreVerificationModal()}
       </div>
     );
   }
