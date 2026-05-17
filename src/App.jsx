@@ -1236,6 +1236,7 @@ export default function App() {
   const [toast, setToast] = useState({ message: '', type: '' });
   const [toastIsExiting, setToastIsExiting] = useState(false);
   const [showNextItemPrompt, setShowNextItemPrompt] = useState(false);
+  const [showItemConfirmedScreen, setShowItemConfirmedScreen] = useState(false);
   const [priceConfirmed, setPriceConfirmed] = useState(false);
   const [aiDetectedPrice, setAiDetectedPrice] = useState(null);
   const [isEditingDetectedPrice, setIsEditingDetectedPrice] = useState(false);
@@ -3785,11 +3786,14 @@ export default function App() {
     showAiSummaryCard ||
     awaitingProductConfirmation;
   const shouldRenderIdentifyMediaArea =
-    awaitingPhoto ||
-    isScanning ||
-    capturedPhotos.length > 0 ||
-    showAiSummaryCard ||
-    awaitingProductConfirmation;
+    !showItemConfirmedScreen &&
+    (
+      awaitingPhoto ||
+      isScanning ||
+      capturedPhotos.length > 0 ||
+      showAiSummaryCard ||
+      awaitingProductConfirmation
+    );
   const shouldHideIdleBarcodeStatus =
     !barcodeReview &&
     !unknownBarcodeReview &&
@@ -3797,6 +3801,7 @@ export default function App() {
     !shouldRenderIdentifyMediaArea;
 
   const shouldRenderIdentifySecondaryCard =
+    !showItemConfirmedScreen &&
     !barcodeReview &&
     !unknownBarcodeReview &&
     (
@@ -4077,6 +4082,7 @@ export default function App() {
     setLocationConfirmationCount(0);
     setLocationConfidenceScore(0);
     setBestKnownLocation(null);
+    setShowItemConfirmedScreen(false);
     setCorrectionForm({
       product_name: "",
       brand: "",
@@ -7436,10 +7442,12 @@ export default function App() {
 
       setAwaitingProductConfirmation(false);
       setShowAiSummaryCard(false);
-      setStatus("Contribution saved to shared product intelligence");
+      setStatus("Item confirmed. Location and price saved.");
       setToast({ message: "Location saved. Confirmation will sync later.", type: "info" });
-      setAppScreen("cart");
-      setShowNextItemPrompt(true);
+      setShowItemConfirmedScreen(true);
+      setIdentifyMode("barcode");
+      setAwaitingPhoto(false);
+      setPhotoAnalysisStatus("idle");
     } catch (err) {
       console.error("LOCATION SAVE ERROR:", err);
       const rawMessage = String(err?.message || err || "");
@@ -13603,7 +13611,116 @@ export default function App() {
             </div>
           )}
 
-          {!barcodeReview && !unknownBarcodeReview ? (
+          {showItemConfirmedScreen && (
+            <div
+              style={{
+                border: "2px solid #d1fae5",
+                background: "#f0fdf4",
+                borderRadius: 18,
+                padding: 16,
+                marginBottom: 16,
+                boxShadow: "0 10px 24px rgba(15, 23, 42, 0.08)",
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 900, color: "#059669", textTransform: "uppercase", letterSpacing: 0.5 }}>
+                Item Confirmed
+              </div>
+
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
+                Location and price saved.
+              </div>
+
+              <div style={{ marginTop: 14, padding: 12, background: "#fff", borderRadius: 12, border: "1px solid #d1fae5" }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", marginBottom: 8 }}>
+                  {product?.name || product?.product_name || "Item"}
+                </div>
+
+                {locationForm.aisle && (
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
+                    <strong>Aisle/Area:</strong> {locationForm.aisle}
+                  </div>
+                )}
+
+                {locationForm.section && (
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
+                    <strong>Section:</strong> {locationForm.section}
+                  </div>
+                )}
+
+                {locationForm.shelf && (
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
+                    <strong>Shelf:</strong> {locationForm.shelf}
+                  </div>
+                )}
+
+                {locationForm.price && (
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
+                    <strong>Price:</strong> ${(Number(locationForm.price) / 100).toFixed(2)} {locationForm.price_type || "each"}
+                  </div>
+                )}
+
+                <div style={{ fontSize: 12, color: "#64748b", marginTop: 8, paddingTop: 8, borderTop: "1px solid #e2e8f0", display: "flex", gap: 12 }}>
+                  <span>{locationConfirmationCount || 1} confirm</span>
+                  <span>{locationConfidenceScore || 20}% confidence</span>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logButtonClick("Add Another Item");
+                    setShowItemConfirmedScreen(false);
+                    resetContributionFlow();
+                    setIdentifyMode("barcode");
+                    setActiveScreen("identify");
+                    setStatus("Ready");
+                  }}
+                  style={{ ...styles.scanButton, width: "100%", minHeight: 52 }}
+                >
+                  Add Another Item
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    logButtonClick("Go to Cart");
+                    setShowItemConfirmedScreen(false);
+                    setActiveScreen("cart");
+                  }}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
+                >
+                  Go to Cart
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    logButtonClick("Improve with Photos");
+                    setShowItemConfirmedScreen(false);
+                    setIdentifyMode("photo");
+                    setAwaitingPhoto(true);
+                    setStatus("Use photos to improve item details.");
+                    try {
+                      await startLivePreview();
+                    } catch {
+                      // Resilient if camera unavailable
+                    }
+                  }}
+                  style={{
+                    ...styles.libraryButton,
+                    width: "100%",
+                    minHeight: 48,
+                    fontSize: 13,
+                  }}
+                >
+                  Improve with Photos
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!barcodeReview && !unknownBarcodeReview && !showItemConfirmedScreen ? (
             <>
               {shouldShowPhotoAnalysisControls ? (
                 <>
