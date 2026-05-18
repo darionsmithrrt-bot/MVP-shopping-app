@@ -10804,6 +10804,14 @@ export default function App() {
   };
 
   const navigateToScreen = (screen) => {
+    if (screen === "postDeal" && !canPostDeals) {
+      const message = "Sign in to post verified deals for other shoppers.";
+      setError(message);
+      setDealPostError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
     if (screen === "identify" && !selectedStore) {
       setError("Select a store first.");
       setAppScreen("store");
@@ -10811,6 +10819,32 @@ export default function App() {
     }
 
     setAppScreen(screen);
+  };
+
+  const handleFollowStorePlaceholder = () => {
+    if (!selectedStore?.id) {
+      setDealFeedMessage("Select a store first to follow it.");
+      return;
+    }
+
+    if (!canSubscribeToStores) {
+      const message = "Sign in to follow stores and receive deal updates.";
+      setDealFeedMessage(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    const targetStoreId = String(selectedStore.id);
+    setFollowedStoreIds((prev) => {
+      const alreadyFollowing = prev.some((id) => String(id) === targetStoreId);
+      if (alreadyFollowing) {
+        setDealFeedMessage(`Unfollowed ${selectedStore.name || "store"}.`);
+        return prev.filter((id) => String(id) !== targetStoreId);
+      }
+      setDealFeedMessage(`Following ${selectedStore.name || "store"}.`);
+      return [...prev, targetStoreId];
+    });
   };
 
   const handleUpdateProfilePoints = async (earnedPoints) => {
@@ -13951,50 +13985,49 @@ export default function App() {
           deli, and store-labeled items.
         </p>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 14 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 8, marginBottom: 14 }}>
           <button
             type="button"
             onClick={() => {
-              logButtonClick("Store");
-              navigateToScreen("store");
+              logButtonClick("Store Feed");
+              navigateToScreen("deals");
             }}
             style={{
               ...styles.secondaryButton,
               minHeight: 40,
-              background: activeScreen === "store" ? "#dbeafe" : "#f8fafc",
-              border: activeScreen === "store" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
-              color: activeScreen === "store" ? "#1e3a8a" : "#0f172a",
+              background: activeScreen === "deals" ? "#dbeafe" : "#f8fafc",
+              border: activeScreen === "deals" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+              color: activeScreen === "deals" ? "#1e3a8a" : "#0f172a",
               fontWeight: 800,
+              fontSize: 12,
+              lineHeight: 1.15,
             }}
           >
-            Store
+            Store Feed
           </button>
           <button
             type="button"
             onClick={() => {
-              logButtonClick("Identify Item");
-              if (!selectedStore) {
-                setError("Select a store first.");
-                navigateToScreen("store");
-                return;
-              }
-              navigateToScreen("identify");
+              logButtonClick("Post Deal");
+              navigateToScreen("postDeal");
             }}
             style={{
               ...styles.secondaryButton,
               minHeight: 40,
-              background: activeScreen === "identify" ? "#dbeafe" : "#f8fafc",
-              border: activeScreen === "identify" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
-              color: activeScreen === "identify" ? "#1e3a8a" : "#0f172a",
+              background: activeScreen === "postDeal" ? "#dbeafe" : "#f8fafc",
+              border: activeScreen === "postDeal" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+              color: activeScreen === "postDeal" ? "#1e3a8a" : "#0f172a",
               fontWeight: 800,
+              fontSize: 12,
+              lineHeight: 1.15,
             }}
           >
-            Identify Item
+            Post Deal
           </button>
           <button
             type="button"
             onClick={() => {
-              logButtonClick("Cart");
+              logButtonClick("Scan / Cart");
               navigateToScreen("cart");
             }}
             style={{
@@ -14005,12 +14038,132 @@ export default function App() {
               color: activeScreen === "cart" ? "#1e3a8a" : "#0f172a",
               fontWeight: 800,
               fontSize: 12,
-              lineHeight: 1.1,
+              lineHeight: 1.15,
             }}
           >
-            User ID Shopping List
+            Scan / Cart
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              logButtonClick("My Stores");
+              navigateToScreen("store");
+            }}
+            style={{
+              ...styles.secondaryButton,
+              minHeight: 40,
+              background: activeScreen === "store" ? "#dbeafe" : "#f8fafc",
+              border: activeScreen === "store" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+              color: activeScreen === "store" ? "#1e3a8a" : "#0f172a",
+              fontWeight: 800,
+              fontSize: 12,
+              lineHeight: 1.15,
+            }}
+          >
+            My Stores
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              logButtonClick("Profile");
+              setAppScreen("profile");
+            }}
+            style={{
+              ...styles.secondaryButton,
+              minHeight: 40,
+              background: activeScreen === "profile" ? "#dbeafe" : "#f8fafc",
+              border: activeScreen === "profile" ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+              color: activeScreen === "profile" ? "#1e3a8a" : "#0f172a",
+              fontWeight: 800,
+              fontSize: 12,
+              lineHeight: 1.15,
+            }}
+          >
+            Profile
           </button>
         </div>
+
+        {effectiveScreen === "deals" && (
+          <div style={{ ...styles.card, marginBottom: 14 }}>
+            <div style={styles.sectionTitle}>Live Store Deals</div>
+            <div style={{ fontSize: 14, color: "#475569", marginBottom: 10 }}>
+              Photo-verified sales, promotions, price drops, and clearance finds from stores you follow.
+            </div>
+
+            {!isVerifiedUser ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Sign in to follow stores and receive updates.
+              </div>
+            ) : followedStoreIds.length === 0 ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Follow stores to see local deal posts here.
+              </div>
+            ) : null}
+
+            {selectedStore ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  Selected store: {selectedStore.name}
+                </div>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                  onClick={handleFollowStorePlaceholder}
+                  disabled={isSavingStoreSubscription}
+                >
+                  Follow this store
+                </button>
+              </div>
+            ) : null}
+
+            {dealFeedMessage ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                {dealFeedMessage}
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              style={{ ...styles.primaryButton, width: "100%", minHeight: 44, marginBottom: 0 }}
+              onClick={() => navigateToScreen("postDeal")}
+            >
+              Post a Deal
+            </button>
+          </div>
+        )}
+
+        {effectiveScreen === "postDeal" && (
+          <div style={{ ...styles.card, marginBottom: 14 }}>
+            <div style={styles.sectionTitle}>Post Deal</div>
+            <div style={{ fontSize: 14, color: "#475569", marginBottom: 10 }}>
+              Photo-first deal posting is ready for Phase 1 wiring. Take a deal sign photo, review AI fields, and submit.
+            </div>
+            {!canPostDeals ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Sign in to post verified deals for other shoppers.
+              </div>
+            ) : null}
+            {selectedStore ? (
+              <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700, marginBottom: 10 }}>
+                Posting to: {selectedStore.name}
+              </div>
+            ) : (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Select a store in My Stores before posting a deal.
+              </div>
+            )}
+            {dealPostError ? (
+              <div style={{ ...styles.errorBox, marginBottom: 10 }}>{dealPostError}</div>
+            ) : null}
+            <button
+              type="button"
+              style={{ ...styles.secondaryButton, width: "100%", minHeight: 40, marginBottom: 0 }}
+              onClick={() => navigateToScreen("identify")}
+            >
+              Open Scanner / Photo Tools
+            </button>
+          </div>
+        )}
 
         {/* ================= PROFILE STATUS ================= */}
         <div style={{ ...styles.infoBox, marginBottom: 14, borderRadius: 14, boxShadow: "0 6px 18px rgba(15, 23, 42, 0.08)", background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
