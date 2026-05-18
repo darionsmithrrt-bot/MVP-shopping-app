@@ -30,6 +30,12 @@ const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
 const DEAL_FLAG_REVIEW_POINTS = 1;
+const MVP_TEST_PERSONAS = [
+  { label: "Test Shopper 1", email: "darionsmithmtrt+shopper1@gmail.com" },
+  { label: "Test Shopper 2", email: "darionsmithmtrt+shopper2@gmail.com" },
+  { label: "Test Shopper 3", email: "darionsmithmtrt+shopper3@gmail.com" },
+  { label: "Test Shopper 4", email: "darionsmithmtrt+shopper4@gmail.com" },
+];
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -1414,6 +1420,8 @@ export default function App() {
     password: "",
   });
   const [showItemRequestModal, setShowItemRequestModal] = useState(false);
+  const [devTestUserPassword, setDevTestUserPassword] = useState("");
+  const [isSigningInDevTestUser, setIsSigningInDevTestUser] = useState(false);
   const [itemRequestForm, setItemRequestForm] = useState({
     product_name: "",
     brand: "",
@@ -2752,6 +2760,90 @@ export default function App() {
     setAppScreen("store");
     setError("");
     setStatus("Ready");
+  };
+
+  const handleDevSignInAsTestPersona = async (email, password) => {
+    const normalizedEmail = String(email || "").trim().toLowerCase();
+    const rawPassword = String(password || "");
+
+    if (!normalizedEmail) {
+      setToast({ message: "Test persona email is required.", type: "error" });
+      return;
+    }
+
+    if (!rawPassword) {
+      setToast({ message: "Enter the test user password before signing in.", type: "error" });
+      return;
+    }
+
+    setIsSigningInDevTestUser(true);
+
+    try {
+      await supabase.auth.signOut();
+    } catch (signOutErr) {
+      console.warn("DEV_TEST_SIGNOUT_WARNING", signOutErr?.message || signOutErr);
+    }
+
+    localStorage.removeItem("currentUserProfile");
+    setCurrentUserProfile(null);
+    setAuthUser(null);
+
+    // Prevent guest/local list carryover when switching real test users.
+    localStorage.removeItem("shoppingListItems");
+    setShoppingListItems([]);
+
+    try {
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: rawPassword,
+      });
+
+      if (signInError) throw signInError;
+
+      const signedInUser = data?.user || null;
+      if (!signedInUser?.id) {
+        throw new Error("Unable to sign in test persona right now.");
+      }
+
+      setAuthUser(signedInUser);
+      const profile = await loadOrCreateSupabaseProfile(signedInUser);
+      if (!profile) {
+        throw new Error("Signed in, but profile failed to load.");
+      }
+
+      const personaLabel =
+        MVP_TEST_PERSONAS.find((persona) => String(persona.email || "").toLowerCase() === normalizedEmail)
+          ?.label || "Test Shopper";
+
+      setAppScreen("profile");
+      setShowLoginModal(false);
+      setAuthError("");
+      setDevTestUserPassword("");
+      setToast({ message: `Signed in as ${personaLabel}.`, type: "success" });
+    } catch (err) {
+      console.error("DEV_TEST_SIGNIN_ERROR", err);
+      const message = err?.message || "Could not sign in test user right now.";
+      setToast({ message, type: "error" });
+      setError(message);
+    } finally {
+      setIsSigningInDevTestUser(false);
+    }
+  };
+
+  const handleDevSignOutTestUser = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.warn("DEV_TEST_SIGNOUT_ERROR", err?.message || err);
+    }
+
+    localStorage.removeItem("currentUserProfile");
+    setCurrentUserProfile(null);
+    setAuthUser(null);
+    setDevTestUserPassword("");
+    setShowLoginModal(true);
+    setAppScreen("profile");
+    setToast({ message: "Signed out test user.", type: "success" });
   };
 
   const ensureCamerasLoaded = async () => {
@@ -15347,6 +15439,91 @@ export default function App() {
               </>
             )}
           </div>
+
+          {shouldShowPhase1SmokeTest ? (
+            <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", marginBottom: 6, textTransform: "uppercase" }}>
+                Multi-Profile Test Mode
+              </div>
+              <div style={{ fontSize: 12, color: "#991b1b", fontWeight: 700, marginBottom: 10 }}>
+                Development only. Uses real Supabase Auth users. Do not enable for public testing.
+              </div>
+
+              <div style={{ display: "grid", gap: 2, fontSize: 12, color: "#334155", marginBottom: 10 }}>
+                <div>Current auth email: {authUser?.email || "Not signed in"}</div>
+                <div>Current profile id: {currentUserProfile?.id || "Not loaded"}</div>
+                <div>Current profile display name: {currentUserProfile?.display_name || "Not loaded"}</div>
+                <div>Profile type: {currentUserProfile?.is_guest ? "Guest" : currentUserProfile?.id ? "Verified" : "Unknown"}</div>
+                <div>Selected store: {selectedStore?.name || "None"}</div>
+                <div>Followed store count: {Number(followedStoreIds?.length || 0)}</div>
+              </div>
+
+              <label style={{ ...styles.label, marginBottom: 6 }}>Test user password</label>
+              <input
+                type="password"
+                value={devTestUserPassword}
+                onChange={(e) => setDevTestUserPassword(e.target.value)}
+                placeholder="Enter password for test persona"
+                style={{ ...styles.input, marginBottom: 8 }}
+              />
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                {MVP_TEST_PERSONAS.map((persona) => (
+                  <button
+                    key={persona.email}
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, marginBottom: 0, padding: "0 10px" }}
+                    disabled={isSigningInDevTestUser}
+                    onClick={() => handleDevSignInAsTestPersona(persona.email, devTestUserPassword)}
+                  >
+                    {isSigningInDevTestUser ? "Signing in..." : persona.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, marginBottom: 10, padding: "0 10px" }}
+                onClick={handleDevSignOutTestUser}
+              >
+                Sign out test user
+              </button>
+
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
+                Multi-user deal test
+              </div>
+              <div style={{ display: "grid", gap: 5, fontSize: 12, color: "#334155" }}>
+                {[
+                  "Shopper 1 posts a deal.",
+                  "Shopper 2 confirms Still Active.",
+                  "Shopper 3 marks Deal Ended.",
+                  "Shopper 4 flags Wrong Item or Wrong Store.",
+                  "Shopper 1 cannot confirm own deal as Still Active.",
+                  "My Deal Activity is different for each profile.",
+                  "Store Feed counts update after each action.",
+                  "product_locations remains unchanged.",
+                ].map((item, index) => (
+                  <div
+                    key={`multi-user-check-${index}`}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                      padding: "5px 8px",
+                      borderRadius: 8,
+                      border: "1px solid #e2e8f0",
+                      background: "#ffffff",
+                    }}
+                  >
+                    <span style={{ fontWeight: 800, color: "#64748b", minWidth: 18 }}>
+                      {index + 1}.
+                    </span>
+                    <span>{item}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* ── Store context ── */}
           <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
