@@ -10821,13 +10821,45 @@ export default function App() {
     setAppScreen(screen);
   };
 
-  const handleFollowStorePlaceholder = () => {
-    if (!selectedStore?.id) {
-      setDealFeedMessage("Select a store first to follow it.");
+  const loadFollowedStores = async () => {
+    if (!isVerifiedUser || !currentUserProfile?.id) {
+      setFollowedStoreIds([]);
       return;
     }
 
-    if (!canSubscribeToStores) {
+    setIsLoadingFollowedStores(true);
+    try {
+      const { data, error: subscriptionsError } = await supabase
+        .from("store_subscriptions")
+        .select("store_id")
+        .eq("user_id", currentUserProfile.id);
+
+      if (subscriptionsError) {
+        throw subscriptionsError;
+      }
+
+      const normalizedStoreIds = (data || [])
+        .map((row) => String(row?.store_id || "").trim())
+        .filter(Boolean);
+
+      setFollowedStoreIds(normalizedStoreIds);
+      setDealFeedMessage("");
+    } catch (err) {
+      console.warn("LOAD_FOLLOWED_STORES_ERROR", err?.message || err);
+      setDealFeedMessage("Could not load followed stores right now.");
+    } finally {
+      setIsLoadingFollowedStores(false);
+    }
+  };
+
+  const isFollowingSelectedStore = () => {
+    const selectedStoreId = String(selectedStore?.id || "").trim();
+    if (!selectedStoreId) return false;
+    return followedStoreIds.some((storeId) => String(storeId || "").trim() === selectedStoreId);
+  };
+
+  const handleFollowSelectedStore = async () => {
+    if (!isVerifiedUser || !currentUserProfile?.id || !authUser?.id) {
       const message = "Sign in to follow stores and receive deal updates.";
       setDealFeedMessage(message);
       setError(message);
@@ -10835,17 +10867,90 @@ export default function App() {
       return;
     }
 
-    const targetStoreId = String(selectedStore.id);
-    setFollowedStoreIds((prev) => {
-      const alreadyFollowing = prev.some((id) => String(id) === targetStoreId);
-      if (alreadyFollowing) {
-        setDealFeedMessage(`Unfollowed ${selectedStore.name || "store"}.`);
-        return prev.filter((id) => String(id) !== targetStoreId);
+    if (!selectedStore?.id) {
+      setError("Select a store first.");
+      setDealFeedMessage("Select a store first.");
+      return;
+    }
+
+    setIsSavingStoreSubscription(true);
+    try {
+      const payload = {
+        user_id: currentUserProfile.id,
+        store_id: selectedStore.id,
+      };
+
+      const { error: upsertError } = await supabase
+        .from("store_subscriptions")
+        .upsert([payload], {
+          onConflict: "user_id,store_id",
+          ignoreDuplicates: false,
+        });
+
+      if (upsertError) {
+        throw upsertError;
       }
+
+      await loadFollowedStores();
+      setToast({ message: "Store followed. You’ll see deal updates from this store.", type: "success" });
       setDealFeedMessage(`Following ${selectedStore.name || "store"}.`);
-      return [...prev, targetStoreId];
-    });
+      setError("");
+    } catch (err) {
+      console.warn("FOLLOW_STORE_ERROR", err?.message || err);
+      setDealFeedMessage("Could not follow this store right now.");
+    } finally {
+      setIsSavingStoreSubscription(false);
+    }
   };
+
+  const handleUnfollowSelectedStore = async () => {
+    if (!isVerifiedUser || !currentUserProfile?.id || !authUser?.id) {
+      const message = "Sign in to follow stores and receive deal updates.";
+      setDealFeedMessage(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    if (!selectedStore?.id) {
+      setError("Select a store first.");
+      setDealFeedMessage("Select a store first.");
+      return;
+    }
+
+    setIsSavingStoreSubscription(true);
+    try {
+      const { error: deleteError } = await supabase
+        .from("store_subscriptions")
+        .delete()
+        .eq("user_id", currentUserProfile.id)
+        .eq("store_id", selectedStore.id);
+
+      if (deleteError) {
+        throw deleteError;
+      }
+
+      await loadFollowedStores();
+      setToast({ message: "Store unfollowed.", type: "success" });
+      setDealFeedMessage(`Unfollowed ${selectedStore.name || "store"}.`);
+      setError("");
+    } catch (err) {
+      console.warn("UNFOLLOW_STORE_ERROR", err?.message || err);
+      setDealFeedMessage("Could not unfollow this store right now.");
+    } finally {
+      setIsSavingStoreSubscription(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isVerifiedUser) {
+      loadFollowedStores();
+      return;
+    }
+
+    setFollowedStoreIds([]);
+    setIsLoadingFollowedStores(false);
+  }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
 
   const handleUpdateProfilePoints = async (earnedPoints) => {
     if (!currentUserProfile || earnedPoints <= 0) return;
@@ -14090,6 +14195,12 @@ export default function App() {
               Photo-verified sales, promotions, price drops, and clearance finds from stores you follow.
             </div>
 
+            {isLoadingFollowedStores ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Loading followed stores...
+              </div>
+            ) : null}
+
             {!isVerifiedUser ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 Sign in to follow stores and receive updates.
@@ -14108,11 +14219,16 @@ export default function App() {
                 <button
                   type="button"
                   style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
-                  onClick={handleFollowStorePlaceholder}
+                  onClick={isFollowingSelectedStore() ? handleUnfollowSelectedStore : handleFollowSelectedStore}
                   disabled={isSavingStoreSubscription}
                 >
-                  Follow this store
+                  {isFollowingSelectedStore() ? "Unfollow" : "Follow this store"}
                 </button>
+                {isFollowingSelectedStore() ? (
+                  <div style={{ fontSize: 12, color: "#166534", fontWeight: 700, marginTop: 6 }}>
+                    Following
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -15398,6 +15514,21 @@ export default function App() {
               >
                 Change Store
               </button>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10, marginBottom: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={isFollowingSelectedStore() ? handleUnfollowSelectedStore : handleFollowSelectedStore}
+                disabled={isSavingStoreSubscription}
+                style={{ ...styles.secondaryButton, width: "auto", minHeight: 38, marginBottom: 0 }}
+              >
+                {isFollowingSelectedStore() ? "Unfollow" : "Follow this store"}
+              </button>
+              {isFollowingSelectedStore() ? (
+                <div style={{ fontSize: 12, color: "#166534", fontWeight: 700, alignSelf: "center" }}>
+                  Following
+                </div>
+              ) : null}
             </div>
             <button
               type="button"
