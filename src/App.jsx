@@ -1376,6 +1376,10 @@ export default function App() {
   const [dealPostError, setDealPostError] = useState("");
   const [activeDealPostView, setActiveDealPostView] = useState("all");
   const [lastDealFeedRefreshAt, setLastDealFeedRefreshAt] = useState(null);
+  const [myPostedDeals, setMyPostedDeals] = useState([]);
+  const [myDealConfirmations, setMyDealConfirmations] = useState([]);
+  const [isLoadingMyDealActivity, setIsLoadingMyDealActivity] = useState(false);
+  const [myDealActivityMessage, setMyDealActivityMessage] = useState("");
   const [isRunningPhase1SmokeTest, setIsRunningPhase1SmokeTest] = useState(false);
   const [phase1SmokeTestReport, setPhase1SmokeTestReport] = useState([]);
 
@@ -11159,6 +11163,54 @@ export default function App() {
     }
   };
 
+  const loadMyDealActivity = async () => {
+    if (!isVerifiedUser || !currentUserProfile?.id) {
+      setMyPostedDeals([]);
+      setMyDealConfirmations([]);
+      setMyDealActivityMessage(
+        "Sign in to track your posted deals, confirmations, trust score, and rewards."
+      );
+      setIsLoadingMyDealActivity(false);
+      return;
+    }
+
+    setIsLoadingMyDealActivity(true);
+    setMyDealActivityMessage("");
+
+    try {
+      const userId = String(currentUserProfile.id);
+
+      const [{ data: postedDeals, error: postedDealsError }, { data: confirmations, error: confirmationsError }] = await Promise.all([
+        supabase
+          .from("deal_posts")
+          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, stores(name)")
+          .eq("posted_by", userId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        supabase
+          .from("deal_post_confirmations")
+          .select("id, deal_post_id, user_id, action_type, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+      ]);
+
+      if (postedDealsError) throw postedDealsError;
+      if (confirmationsError) throw confirmationsError;
+
+      setMyPostedDeals(Array.isArray(postedDeals) ? postedDeals : []);
+      setMyDealConfirmations(Array.isArray(confirmations) ? confirmations : []);
+      setMyDealActivityMessage("");
+    } catch (err) {
+      console.warn("LOAD_MY_DEAL_ACTIVITY_ERROR", err?.message || err);
+      setMyPostedDeals([]);
+      setMyDealConfirmations([]);
+      setMyDealActivityMessage("Could not load your deal activity right now.");
+    } finally {
+      setIsLoadingMyDealActivity(false);
+    }
+  };
+
   const handleDealPhotoSelected = (event) => {
     const file = event?.target?.files?.[0] || null;
     if (!file) return;
@@ -11422,6 +11474,7 @@ export default function App() {
       resetDealPostDraft();
       setToast({ message: "Deal posted for shoppers following this store.", type: "success" });
       await loadDealPosts();
+      await loadMyDealActivity();
       setAppScreen("deals");
     } catch (err) {
       console.error("CREATE_DEAL_POST_ERROR", err);
@@ -11977,6 +12030,7 @@ export default function App() {
       }
 
       await loadDealPosts();
+      await loadMyDealActivity();
 
       const successMessageByAction = {
         still_active: "Thanks - deal marked still active.",
@@ -12022,6 +12076,11 @@ export default function App() {
     if (activeScreen !== "deals") return;
     loadDealPosts();
   }, [activeScreen, isVerifiedUser, followedStoreIds, selectedStore?.id]);
+
+  useEffect(() => {
+    if (activeScreen !== "profile") return;
+    loadMyDealActivity();
+  }, [activeScreen, isVerifiedUser, currentUserProfile?.id]);
 
   const handleUpdateProfilePoints = async (earnedPoints) => {
     if (!currentUserProfile || earnedPoints <= 0) return;
@@ -14385,6 +14444,24 @@ export default function App() {
     const listCount = shoppingListItems.length;
     const knownCount = smartShoppingKnownItemCount;
     const missingCount = smartShoppingNeedsLocationCount;
+    const postedDealsCount = Array.isArray(myPostedDeals) ? myPostedDeals.length : 0;
+    const confirmationsCount = Array.isArray(myDealConfirmations) ? myDealConfirmations.length : 0;
+    const activePostedDealsCount = (Array.isArray(myPostedDeals) ? myPostedDeals : []).filter((deal) => {
+      const status = String(deal?.status || "").toLowerCase();
+      return status === "active" || status === "needs_confirmation";
+    }).length;
+    const endedOrFlaggedPostedDealsCount = (Array.isArray(myPostedDeals) ? myPostedDeals : []).filter((deal) => {
+      const status = String(deal?.status || "").toLowerCase();
+      return status === "ended" || status === "expired" || status === "flagged" || status === "removed";
+    }).length;
+    const profileStatusLabelByKey = {
+      active: "Active",
+      needs_confirmation: "Needs confirmation",
+      ended: "Ended",
+      expired: "Expired",
+      flagged: "Flagged",
+      removed: "Removed",
+    };
 
     return (
       <div style={styles.introPage}>
@@ -14441,6 +14518,89 @@ export default function App() {
                 >
                   Continue as Guest
                 </button>
+              </>
+            )}
+          </div>
+
+          {/* -- My Deal Activity -- */}
+          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deal Activity</div>
+
+            {!isVerifiedUser ? (
+              <div style={{ fontSize: 13, color: "#64748b" }}>
+                Sign in to track your posted deals, confirmations, trust score, and rewards.
+              </div>
+            ) : (
+              <>
+                {isLoadingMyDealActivity ? (
+                  <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
+                    Loading your deal activity...
+                  </div>
+                ) : null}
+
+                {myDealActivityMessage ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 8 }}>
+                    {myDealActivityMessage}
+                  </div>
+                ) : null}
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
+                  <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
+                  <div style={{ fontSize: 13, color: "#0f172a" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
+                  <div style={{ fontSize: 13, color: "#0f172a" }}>Active posted deals: <strong>{activePostedDealsCount}</strong></div>
+                  <div style={{ fontSize: 13, color: "#0f172a" }}>Ended/flagged posted deals: <strong>{endedOrFlaggedPostedDealsCount}</strong></div>
+                </div>
+
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
+                    Recent posted deals
+                  </div>
+                  {postedDealsCount === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>No posted deals yet.</div>
+                  ) : (
+                    <div style={{ display: "grid", gap: 6 }}>
+                      {myPostedDeals.slice(0, 20).map((deal) => {
+                        const statusKey = String(deal?.status || "active").toLowerCase();
+                        const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
+                        const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
+                        const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                        return (
+                          <div key={String(deal?.id || Math.random())} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 8, background: "#ffffff" }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
+                            <div style={{ fontSize: 12, color: "#475569" }}>
+                              {String(deal?.deal_kind || "unknown")} • {statusLabel}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#475569" }}>Store: {storeText}</div>
+                            <div style={{ fontSize: 11, color: "#64748b" }}>{formatTimestamp(deal?.created_at)}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
+                    Recent confirmations
+                  </div>
+                  {confirmationsCount === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>No confirmations yet.</div>
+                  ) : (
+                    <div style={{ display: "grid", gap: 6 }}>
+                      {myDealConfirmations.slice(0, 20).map((confirmation) => (
+                        <div key={String(confirmation?.id || Math.random())} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 8, background: "#ffffff" }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>
+                            {String(confirmation?.action_type || "unknown")}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#475569" }}>
+                            Deal: {String(confirmation?.deal_post_id || "unknown")}
+                          </div>
+                          <div style={{ fontSize: 11, color: "#64748b" }}>{formatTimestamp(confirmation?.created_at)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
           </div>
