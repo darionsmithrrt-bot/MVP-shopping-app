@@ -1366,10 +1366,16 @@ export default function App() {
   const [dealAnalysisResult, setDealAnalysisResult] = useState(null);
   const [isAnalyzingDeal, setIsAnalyzingDeal] = useState(false);
   const [isPostingDeal, setIsPostingDeal] = useState(false);
+  const [isSubmittingDealConfirmation, setIsSubmittingDealConfirmation] = useState(false);
+  const [dealConfirmationMessage, setDealConfirmationMessage] = useState("");
+  const [dealConfirmationInFlightById, setDealConfirmationInFlightById] = useState({});
+  const [dealConfirmationNote, setDealConfirmationNote] = useState("");
+  const [activeDealConfirmationDealId, setActiveDealConfirmationDealId] = useState(null);
   const [dealPostPhotoFile, setDealPostPhotoFile] = useState(null);
   const [dealPostPhotoPreview, setDealPostPhotoPreview] = useState("");
   const [dealPostError, setDealPostError] = useState("");
   const [activeDealPostView, setActiveDealPostView] = useState("all");
+  const [lastDealFeedRefreshAt, setLastDealFeedRefreshAt] = useState(null);
   const [isRunningPhase1SmokeTest, setIsRunningPhase1SmokeTest] = useState(false);
   const [phase1SmokeTestReport, setPhase1SmokeTestReport] = useState([]);
 
@@ -1416,6 +1422,23 @@ export default function App() {
   const isVerifiedUser = Boolean(authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest);
   const canPostDeals = isVerifiedUser;
   const canSubscribeToStores = isVerifiedUser;
+
+  const isOwnDealPost = (dealPost) => {
+    const postedBy = String(dealPost?.posted_by || "").trim();
+    const profileId = String(currentUserProfile?.id || "").trim();
+    if (!postedBy || !profileId) return false;
+    return postedBy === profileId;
+  };
+
+  const canConfirmDealPost = (dealPost, actionType = null) => {
+    if (!isVerifiedUser) return false;
+    if (!dealPost?.id) return false;
+    if (String(dealPost?.status || "").toLowerCase() === "removed") return false;
+    if (String(actionType || "") === "still_active" && isOwnDealPost(dealPost)) {
+      return false;
+    }
+    return true;
+  };
 
   const {
     userPoints,
@@ -11089,7 +11112,7 @@ export default function App() {
 
     if (!followedIds.length && !selectedStoreId) {
       setDealPosts([]);
-      setDealFeedMessage("Follow stores to see local deal posts here.");
+      setDealFeedMessage("Follow stores to see local deal posts.");
       setIsLoadingDealPosts(false);
       return;
     }
@@ -11099,7 +11122,7 @@ export default function App() {
     try {
       let query = supabase
         .from("deal_posts")
-        .select("id, store_id, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, stores(name)")
+        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
         .in("status", ["active", "needs_confirmation"])
         .order("created_at", { ascending: false })
         .limit(50);
@@ -11120,7 +11143,7 @@ export default function App() {
       setDealPosts(rows);
 
       if (!rows.length) {
-        setDealFeedMessage("No deal posts yet. Be the first to post a photo-verified deal.");
+        setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
       } else if (!followedIds.length && selectedStoreId) {
         setDealFeedMessage("Previewing selected store deals. Follow this store to receive updates.");
       } else {
@@ -11132,6 +11155,7 @@ export default function App() {
       setDealFeedMessage("Could not load deal posts right now.");
     } finally {
       setIsLoadingDealPosts(false);
+      setLastDealFeedRefreshAt(new Date());
     }
   };
 
@@ -11888,6 +11912,100 @@ export default function App() {
     }
 
     return data;
+  };
+
+  const handleSubmitDealConfirmation = async (dealPost, actionType, note = null) => {
+    if (!isVerifiedUser) {
+      setLoginMode("signIn");
+      setShowLoginModal(true);
+      setDealConfirmationMessage("Sign in to confirm deals for other shoppers.");
+      setError("Sign in to confirm deals for other shoppers.");
+      return;
+    }
+
+    if (!dealPost?.id) {
+      setDealConfirmationMessage("Missing deal post information.");
+      setError("Missing deal post information.");
+      return;
+    }
+
+    if (String(actionType || "") === "still_active" && isOwnDealPost(dealPost)) {
+      setDealConfirmationMessage("Other shoppers must confirm your posted deal.");
+      setError("Other shoppers must confirm your posted deal.");
+      return;
+    }
+
+    if (!canConfirmDealPost(dealPost, actionType)) {
+      setDealConfirmationMessage("You cannot submit a confirmation for this deal.");
+      setError("You cannot submit a confirmation for this deal.");
+      return;
+    }
+
+    const dealPostId = dealPost.id;
+    const normalizedNote =
+      typeof note === "string"
+        ? note.trim()
+        : typeof dealConfirmationNote === "string"
+          ? dealConfirmationNote.trim()
+          : "";
+
+    setIsSubmittingDealConfirmation(true);
+    setActiveDealConfirmationDealId(dealPostId);
+    setDealConfirmationMessage("");
+    setDealConfirmationInFlightById((prev) => ({
+      ...prev,
+      [dealPostId]: String(actionType || ""),
+    }));
+
+    try {
+      const rpcResult = await submitDealPostConfirmation(
+        dealPostId,
+        actionType,
+        normalizedNote || null
+      );
+
+      const updatedDeal = Array.isArray(rpcResult)
+        ? (rpcResult[0] || null)
+        : (rpcResult && typeof rpcResult === "object" ? rpcResult : null);
+
+      if (updatedDeal?.id) {
+        setDealPosts((prev) => prev.map((row) => (
+          String(row?.id || "") === String(updatedDeal.id)
+            ? { ...row, ...updatedDeal }
+            : row
+        )));
+      }
+
+      await loadDealPosts();
+
+      const successMessageByAction = {
+        still_active: "Thanks - deal marked still active.",
+        price_changed: "Thanks - deal marked for price review.",
+        deal_ended: "Thanks - deal marked ended.",
+        wrong_item: "Thanks - deal flagged as wrong item.",
+        wrong_store: "Thanks - deal flagged as wrong store.",
+        flag_photo: "Thanks - photo flagged for review.",
+      };
+
+      const successMessage = successMessageByAction[String(actionType || "")] || "Thanks for confirming this deal.";
+      setDealConfirmationMessage(successMessage);
+      setToast({ message: successMessage, type: "success" });
+      setError("");
+    } catch (err) {
+      console.warn("SUBMIT_DEAL_POST_CONFIRMATION_ERROR", err);
+      const failureMessage = err?.message || "Could not submit deal confirmation right now.";
+      setDealConfirmationMessage(failureMessage);
+      setError(failureMessage);
+      setToast({ message: failureMessage, type: "error" });
+    } finally {
+      setDealConfirmationInFlightById((prev) => {
+        const next = { ...prev };
+        delete next[dealPostId];
+        return next;
+      });
+      setIsSubmittingDealConfirmation(false);
+      setActiveDealConfirmationDealId(null);
+    }
   };
 
   useEffect(() => {
@@ -15155,8 +15273,9 @@ export default function App() {
                 { key: "promotion", label: "Promotions" },
                 { key: "price_drop", label: "Price Drops" },
                 { key: "clearance", label: "Clearance" },
+                { key: "needs_check", label: "Needs Check" },
               ].map((chip) => {
-                const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance"].includes(activeDealPostView)
+                const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
                   ? activeDealPostView
                   : "all";
                 const isActive = activeFilter === chip.key;
@@ -15184,6 +15303,69 @@ export default function App() {
               })}
             </div>
 
+            {(() => {
+              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
+                ? activeDealPostView
+                : "all";
+
+              const prioritizedDealPosts = [...(Array.isArray(dealPosts) ? dealPosts : [])].sort((a, b) => {
+                const statusRank = (deal) => {
+                  const key = String(deal?.status || "").toLowerCase();
+                  if (key === "active" || key === "needs_confirmation") return 0;
+                  if (key === "ended" || key === "expired" || key === "flagged") return 1;
+                  return 2;
+                };
+
+                const rankDiff = statusRank(a) - statusRank(b);
+                if (rankDiff !== 0) return rankDiff;
+
+                const createdAtA = Date.parse(String(a?.created_at || "")) || 0;
+                const createdAtB = Date.parse(String(b?.created_at || "")) || 0;
+                if (createdAtA !== createdAtB) return createdAtB - createdAtA;
+
+                const stillActiveA = Number(a?.still_active_count || 0);
+                const stillActiveB = Number(b?.still_active_count || 0);
+                return stillActiveB - stillActiveA;
+              });
+
+              const visibleDealPosts = prioritizedDealPosts.filter((deal) => {
+                const statusKey = String(deal?.status || "").toLowerCase();
+                const isNeedsCheck = statusKey === "needs_confirmation" || Boolean(deal?.needs_review);
+
+                if (activeFilter === "needs_check") {
+                  return isNeedsCheck;
+                }
+
+                if (activeFilter === "all") {
+                  const flagCount = Number(deal?.flag_count || 0);
+                  return flagCount < 3;
+                }
+
+                return String(deal?.deal_kind || "") === activeFilter;
+              });
+
+              return (
+                <div style={{ ...styles.infoBox, marginBottom: 10, background: "#f8fafc" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ display: "grid", gap: 2, fontSize: 12, color: "#334155" }}>
+                      <div>Visible deals: {visibleDealPosts.length}</div>
+                      <div>Selected store: {selectedStore?.name || "All followed stores"}</div>
+                      <div>Followed stores: {Number(followedStoreIds?.length || 0)}</div>
+                      <div>Last refresh: {lastDealFeedRefreshAt ? formatTimestamp(lastDealFeedRefreshAt) : "Not refreshed yet"}</div>
+                    </div>
+                    <button
+                      type="button"
+                      style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, marginBottom: 0, padding: "0 12px" }}
+                      onClick={loadDealPosts}
+                      disabled={isLoadingDealPosts}
+                    >
+                      {isLoadingDealPosts ? "Refreshing..." : "Refresh Feed"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {isLoadingFollowedStores ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 Loading followed stores...
@@ -15196,7 +15378,7 @@ export default function App() {
               </div>
             ) : followedStoreIds.length === 0 ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
-                Follow stores to see local deal posts here.
+                Follow stores to see local deal posts.
               </div>
             ) : null}
 
@@ -15293,13 +15475,45 @@ export default function App() {
             ) : null}
 
             {(() => {
-              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance"].includes(activeDealPostView)
+              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
                 ? activeDealPostView
                 : "all";
 
-              const filteredDealPosts = activeFilter === "all"
-                ? dealPosts
-                : dealPosts.filter((deal) => String(deal?.deal_kind || "") === activeFilter);
+              const prioritizedDealPosts = [...(Array.isArray(dealPosts) ? dealPosts : [])].sort((a, b) => {
+                const statusRank = (deal) => {
+                  const key = String(deal?.status || "").toLowerCase();
+                  if (key === "active" || key === "needs_confirmation") return 0;
+                  if (key === "ended" || key === "expired" || key === "flagged") return 1;
+                  return 2;
+                };
+
+                const rankDiff = statusRank(a) - statusRank(b);
+                if (rankDiff !== 0) return rankDiff;
+
+                const createdAtA = Date.parse(String(a?.created_at || "")) || 0;
+                const createdAtB = Date.parse(String(b?.created_at || "")) || 0;
+                if (createdAtA !== createdAtB) return createdAtB - createdAtA;
+
+                const stillActiveA = Number(a?.still_active_count || 0);
+                const stillActiveB = Number(b?.still_active_count || 0);
+                return stillActiveB - stillActiveA;
+              });
+
+              const filteredDealPosts = prioritizedDealPosts.filter((deal) => {
+                const statusKey = String(deal?.status || "").toLowerCase();
+                const isNeedsCheck = statusKey === "needs_confirmation" || Boolean(deal?.needs_review);
+
+                if (activeFilter === "needs_check") {
+                  return isNeedsCheck;
+                }
+
+                if (activeFilter === "all") {
+                  const flagCount = Number(deal?.flag_count || 0);
+                  return flagCount < 3;
+                }
+
+                return String(deal?.deal_kind || "") === activeFilter;
+              });
 
               if (isLoadingDealPosts) {
                 return (
@@ -15309,10 +15523,26 @@ export default function App() {
                 );
               }
 
+              if (isVerifiedUser && followedStoreIds.length === 0 && !selectedStore?.id) {
+                return (
+                  <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                    Follow stores to see local deal posts.
+                  </div>
+                );
+              }
+
+              if (!Array.isArray(dealPosts) || dealPosts.length === 0) {
+                return (
+                  <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                    No photo-verified deals yet. Be the first to post one.
+                  </div>
+                );
+              }
+
               if (!filteredDealPosts.length) {
                 return (
                   <div style={{ ...styles.infoBox, marginBottom: 10 }}>
-                    No deal posts yet. Be the first to post a photo-verified deal.
+                    No deals match this filter right now.
                   </div>
                 );
               }
@@ -15325,6 +15555,43 @@ export default function App() {
                     const storeName = deal?.stores?.name || selectedStore?.name || "Store";
                     const locationParts = [deal?.aisle, deal?.section, deal?.shelf].filter(Boolean);
                     const needsConfirmation = String(deal?.status || "") === "needs_confirmation" || Boolean(deal?.needs_review);
+                    const statusKey = String(deal?.status || "active").toLowerCase();
+                    const statusLabelByKey = {
+                      active: "Active",
+                      needs_confirmation: "Needs confirmation",
+                      ended: "Ended",
+                      expired: "Expired",
+                      flagged: "Flagged",
+                      removed: "Removed",
+                    };
+                    const statusLabel = statusLabelByKey[statusKey] || "Active";
+                    const stillActiveCount = Number(deal?.still_active_count || 0);
+                    const endedCount = Number(deal?.ended_count || 0);
+                    const flagCount = Number(deal?.flag_count || 0);
+                    const confirmationCount = Number(deal?.confirmation_count || 0);
+                    const trustLabel =
+                      stillActiveCount >= 2 && flagCount === 0
+                        ? "Community confirmed"
+                        : (statusKey === "needs_confirmation" || Boolean(deal?.needs_review))
+                          ? "Needs shopper check"
+                          : statusKey === "ended"
+                            ? "Reported ended"
+                            : statusKey === "flagged"
+                              ? "Flagged for review"
+                              : "";
+                    const isGuestViewer = !isVerifiedUser;
+                    const isOwnStillActiveBlocked = isOwnDealPost(deal);
+                    const activeInFlightAction = dealConfirmationInFlightById?.[deal?.id] || "";
+                    const isDealConfirmationInFlight = Boolean(activeInFlightAction);
+
+                    const communityActions = [
+                      { actionType: "still_active", label: "Still Active", disableWhenOwnDeal: true },
+                      { actionType: "price_changed", label: "Price Changed", disableWhenOwnDeal: false },
+                      { actionType: "deal_ended", label: "Deal Ended", disableWhenOwnDeal: false },
+                      { actionType: "wrong_item", label: "Wrong Item", disableWhenOwnDeal: false },
+                      { actionType: "wrong_store", label: "Wrong Store", disableWhenOwnDeal: false },
+                      { actionType: "flag_photo", label: "Flag Photo", disableWhenOwnDeal: false },
+                    ];
 
                     return (
                       <div
@@ -15352,8 +15619,13 @@ export default function App() {
                             {formatDealKindLabel(deal?.deal_kind)}
                           </span>
                           <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", border: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 999, padding: "2px 8px" }}>
-                            {String(deal?.status || "active")}
+                            {statusLabel}
                           </span>
+                          {trustLabel ? (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#075985", border: "1px solid #bae6fd", background: "#e0f2fe", borderRadius: 999, padding: "2px 8px" }}>
+                              {trustLabel}
+                            </span>
+                          ) : null}
                         </div>
 
                         <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
@@ -15397,6 +15669,63 @@ export default function App() {
                             {locationParts.join(" • ")}
                           </div>
                         ) : null}
+                        <div style={{ marginTop: 8, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
+                          <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
+                            Community check
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginBottom: 8 }}>
+                            <div style={{ fontSize: 12, color: "#334155" }}>Still active: {stillActiveCount}</div>
+                            <div style={{ fontSize: 12, color: "#334155" }}>Ended reports: {endedCount}</div>
+                            <div style={{ fontSize: 12, color: "#334155" }}>Flags: {flagCount}</div>
+                            <div style={{ fontSize: 12, color: "#334155" }}>Total checks: {confirmationCount}</div>
+                          </div>
+
+                          {!isVerifiedUser ? (
+                            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                              Sign in to confirm deals.
+                            </div>
+                          ) : null}
+
+                          {isVerifiedUser && isOwnStillActiveBlocked ? (
+                            <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
+                              Other shoppers must confirm your deal.
+                            </div>
+                          ) : null}
+
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+                            {communityActions.map((action) => {
+                              const isActionInFlight = activeInFlightAction === action.actionType;
+                              const isDisabled =
+                                isDealConfirmationInFlight ||
+                                isGuestViewer ||
+                                (action.disableWhenOwnDeal && isOwnStillActiveBlocked) ||
+                                !canConfirmDealPost(deal, action.actionType);
+
+                              return (
+                                <button
+                                  key={`${deal?.id || "deal"}-${action.actionType}`}
+                                  type="button"
+                                  style={{
+                                    ...styles.secondaryButton,
+                                    width: "100%",
+                                    minHeight: 34,
+                                    marginBottom: 0,
+                                    padding: "0 8px",
+                                    fontSize: 12,
+                                    opacity: isDisabled ? 0.55 : 1,
+                                    cursor: isDisabled ? "not-allowed" : "pointer",
+                                  }}
+                                  disabled={isDisabled}
+                                  onClick={() => {
+                                    handleSubmitDealConfirmation(deal, action.actionType);
+                                  }}
+                                >
+                                  {isActionInFlight ? "Submitting..." : action.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                         <div style={{ fontSize: 11, color: "#64748b" }}>
                           Posted: {formatTimestamp(deal?.created_at)}
                         </div>
