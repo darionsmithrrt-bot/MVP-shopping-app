@@ -1315,6 +1315,60 @@ export default function App() {
   const [isLoadingStoreRoute, setIsLoadingStoreRoute] = useState(false);
   const [brandComparisonMode, setBrandComparisonMode] = useState("flexible");
 
+  const createInitialDealPostDraft = () => ({
+    store_id: "",
+    barcode: "",
+    deal_kind: "unknown",
+    deal_scope: "unknown",
+    promotion_type: "unknown",
+    product_name: "",
+    brand: "",
+    category: "",
+    display_title: "",
+    display_subtitle: "",
+    sale_price: "",
+    regular_price: "",
+    unit_price: "",
+    price_type: "each",
+    discount_percent: "",
+    discount_amount: "",
+    buy_quantity: "",
+    get_quantity: "",
+    bundle_quantity: "",
+    bundle_price: "",
+    minimum_spend: "",
+    limit_quantity: "",
+    sale_terms: "",
+    requires_loyalty_card: false,
+    coupon_required: false,
+    digital_coupon_required: false,
+    starts_at: "",
+    ends_at: "",
+    expires_at: "",
+    aisle: "",
+    section: "",
+    shelf: "",
+    proof_photo_url: "",
+    ai_raw_text: "",
+    ai_confidence: 0,
+    needs_review: true,
+  });
+
+  const [dealPosts, setDealPosts] = useState([]);
+  const [isLoadingDealPosts, setIsLoadingDealPosts] = useState(false);
+  const [dealFeedMessage, setDealFeedMessage] = useState("");
+  const [followedStoreIds, setFollowedStoreIds] = useState([]);
+  const [isLoadingFollowedStores, setIsLoadingFollowedStores] = useState(false);
+  const [isSavingStoreSubscription, setIsSavingStoreSubscription] = useState(false);
+  const [dealPostDraft, setDealPostDraft] = useState(createInitialDealPostDraft);
+  const [dealAnalysisResult, setDealAnalysisResult] = useState(null);
+  const [isAnalyzingDeal, setIsAnalyzingDeal] = useState(false);
+  const [isPostingDeal, setIsPostingDeal] = useState(false);
+  const [dealPostPhotoFile, setDealPostPhotoFile] = useState(null);
+  const [dealPostPhotoPreview, setDealPostPhotoPreview] = useState("");
+  const [dealPostError, setDealPostError] = useState("");
+  const [activeDealPostView, setActiveDealPostView] = useState("all");
+
   // Architecture boundary aliases:
   // - desiredShoppingListItems: user intent list (store-neutral)
   // - scanCartItems: in-store scan/photo contribution activity (store-specific)
@@ -1354,6 +1408,10 @@ export default function App() {
     display_name: "",
     email: "",
   });
+
+  const isVerifiedUser = Boolean(authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest);
+  const canPostDeals = isVerifiedUser;
+  const canSubscribeToStores = isVerifiedUser;
 
   const {
     userPoints,
@@ -4414,6 +4472,16 @@ export default function App() {
     setOptionalBarcodeInput("");
     setPhotoVerifiedBarcode("");
     setShowOptionalBarcodeInput(false);
+  };
+
+  const resetDealPostDraft = () => {
+    setDealPostDraft(createInitialDealPostDraft());
+    setDealAnalysisResult(null);
+    setIsAnalyzingDeal(false);
+    setIsPostingDeal(false);
+    setDealPostPhotoFile(null);
+    setDealPostPhotoPreview("");
+    setDealPostError("");
   };
 
   const addBarcodeFlowDebug = (label, payload = {}) => {
