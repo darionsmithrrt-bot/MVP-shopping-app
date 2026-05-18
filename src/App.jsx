@@ -25,6 +25,8 @@ import mvpLogo from "./assets/mvp-logo.png";
 const AUTH_REDIRECT_URL =
   window.location.origin;
 
+const FORCE_PHASE_1_SMOKE_TEST = true;
+
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
   { key: "size_label", label: "Size / net weight label" },
@@ -1368,6 +1370,8 @@ export default function App() {
   const [dealPostPhotoPreview, setDealPostPhotoPreview] = useState("");
   const [dealPostError, setDealPostError] = useState("");
   const [activeDealPostView, setActiveDealPostView] = useState("all");
+  const [isRunningPhase1SmokeTest, setIsRunningPhase1SmokeTest] = useState(false);
+  const [phase1SmokeTestReport, setPhase1SmokeTestReport] = useState([]);
 
   // Architecture boundary aliases:
   // - desiredShoppingListItems: user intent list (store-neutral)
@@ -4196,6 +4200,8 @@ export default function App() {
       (availableCameras.length > 0 && identifyMode === "photo")
     );
   const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
+  const shouldShowPhase1SmokeTest =
+    FORCE_PHASE_1_SMOKE_TEST || window.localStorage.getItem("mvpDebug") === "true";
   const shouldShowSecondGateCard = Boolean(storeVerificationReview);
 
   useEffect(() => {
@@ -10989,6 +10995,85 @@ export default function App() {
     return `$${parsed.toFixed(2)}`;
   };
 
+  const addSmokeResult = (results, step, passed, message, details = {}) => {
+    const entry = {
+      step,
+      passed: Boolean(passed),
+      message,
+      details,
+      timestamp: new Date().toISOString(),
+    };
+    results.push(entry);
+    return entry;
+  };
+
+  const createPhase1SmokeTestImageFile = async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960;
+    canvas.height = 540;
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) {
+      throw new Error("Canvas 2D context unavailable.");
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 54px sans-serif";
+    ctx.fillText("MVP Phase 1 Deal Test", 70, 180);
+    ctx.font = "36px sans-serif";
+    ctx.fillStyle = "#334155";
+    ctx.fillText("Automated smoke test", 70, 260);
+    ctx.fillText("Not a real sale", 70, 320);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "24px monospace";
+    ctx.fillText(new Date().toISOString(), 70, 420);
+
+    const blob = await new Promise((resolve) => {
+      canvas.toBlob(resolve, "image/png", 0.95);
+    });
+
+    if (!blob) {
+      throw new Error("Failed to create smoke test image blob.");
+    }
+
+    return new File([blob], "phase1-deal-smoke-test.png", { type: "image/png" });
+  };
+
+  const uploadPhase1SmokeTestPhoto = async (file) => {
+    if (!file) throw new Error("Smoke test image file is required.");
+
+    const userId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!userId) throw new Error("Verified user required before smoke test upload.");
+
+    const timestamp = Date.now();
+    const filePath = `deal-posts-smoke-tests/${userId}/${timestamp}-phase1-deal-smoke-test.png`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(PRODUCT_IMAGE_BUCKET)
+      .upload(filePath, file, {
+        cacheControl: "60",
+        upsert: true,
+        contentType: file.type || "image/png",
+      });
+
+    if (uploadError) {
+      throw new Error(`Smoke test photo upload failed: ${uploadError.message}`);
+    }
+
+    const { data: publicUrlData } = supabase.storage
+      .from(PRODUCT_IMAGE_BUCKET)
+      .getPublicUrl(filePath);
+
+    const publicUrl = String(publicUrlData?.publicUrl || "").trim();
+    if (!publicUrl) {
+      throw new Error("Smoke test photo public URL missing after upload.");
+    }
+
+    return { publicUrl, filePath };
+  };
+
   const loadDealPosts = async () => {
     if (!isVerifiedUser) {
       setDealPosts([]);
@@ -11319,6 +11404,466 @@ export default function App() {
       setDealPostError(err?.message || "Could not post this deal right now.");
     } finally {
       setIsPostingDeal(false);
+    }
+  };
+
+  const runPhase1DealPostSmokeTest = async () => {
+    setIsRunningPhase1SmokeTest(true);
+    setPhase1SmokeTestReport([]);
+
+    const results = [];
+    let smokeDealPostId = null;
+    let smokeFilePath = "";
+    let smokePublicUrl = "";
+    let productLocationsBefore = null;
+    let requiredChecksPassed = true;
+
+    const recordResult = (step, passed, message, details = {}) => {
+      addSmokeResult(results, step, passed, message, details);
+      if (!passed) requiredChecksPassed = false;
+    };
+
+    try {
+      const isVerified = Boolean(
+        authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest
+      );
+
+      if (!isVerified) {
+        recordResult(
+          "verify-user",
+          false,
+          "Sign in as a verified user before running the Phase 1 smoke test.",
+          {
+            authUserId: authUser?.id || null,
+            profileId: currentUserProfile?.id || null,
+            isGuest: Boolean(currentUserProfile?.is_guest),
+          }
+        );
+        return;
+      }
+
+      recordResult("verify-user", true, "Verified user confirmed.", {
+        authUserId: authUser?.id || null,
+        profileId: currentUserProfile?.id || null,
+      });
+
+      if (!selectedStore?.id) {
+        recordResult(
+          "verify-selected-store",
+          false,
+          "Select a store before running the Phase 1 smoke test.",
+          { selectedStoreId: selectedStore?.id || null }
+        );
+        return;
+      }
+
+      recordResult("verify-selected-store", true, "Selected store confirmed.", {
+        selectedStoreId: selectedStore?.id || null,
+        selectedStoreName: selectedStore?.name || null,
+      });
+
+      const tableChecks = [
+        { step: "table-reachability-store-subscriptions", table: "store_subscriptions" },
+        { step: "table-reachability-deal-posts", table: "deal_posts" },
+        { step: "table-reachability-deal-post-confirmations", table: "deal_post_confirmations" },
+      ];
+
+      for (const check of tableChecks) {
+        const { error: tableError } = await supabase
+          .from(check.table)
+          .select("id")
+          .limit(1);
+
+        if (tableError) {
+          recordResult(check.step, false, `${check.table} query failed.`, {
+            error: tableError.message,
+            code: tableError.code || null,
+          });
+        } else {
+          recordResult(check.step, true, `${check.table} query succeeded.`);
+        }
+      }
+
+      const subscriptionPayload = {
+        user_id: currentUserProfile.id,
+        store_id: selectedStore.id,
+        notify_deals: true,
+        notify_item_sales: true,
+        notify_promotions: true,
+        notify_clearance: true,
+        notify_expiring_deals: true,
+      };
+
+      const { error: upsertSubscriptionError } = await supabase
+        .from("store_subscriptions")
+        .upsert([subscriptionPayload], {
+          onConflict: "user_id,store_id",
+          ignoreDuplicates: false,
+        });
+
+      if (upsertSubscriptionError) {
+        recordResult("subscription-upsert", false, "Store subscription upsert failed.", {
+          error: upsertSubscriptionError.message,
+          code: upsertSubscriptionError.code || null,
+        });
+      } else {
+        recordResult("subscription-upsert", true, "Store subscription upserted.");
+      }
+
+      const { data: subscriptionRow, error: subscriptionReadError } = await supabase
+        .from("store_subscriptions")
+        .select("id, user_id, store_id")
+        .eq("user_id", currentUserProfile.id)
+        .eq("store_id", selectedStore.id)
+        .maybeSingle();
+
+      if (subscriptionReadError || !subscriptionRow) {
+        recordResult("subscription-readback", false, "Subscription row was not confirmed.", {
+          error: subscriptionReadError?.message || null,
+          rowFound: Boolean(subscriptionRow),
+        });
+      } else {
+        recordResult("subscription-readback", true, "Subscription row confirmed.", {
+          subscriptionId: subscriptionRow.id,
+        });
+      }
+
+      await loadFollowedStores();
+
+      const selectedStoreId = String(selectedStore.id || "").trim();
+      const hasStoreInState = (followedStoreIds || []).some(
+        (storeId) => String(storeId || "").trim() === selectedStoreId
+      );
+
+      let hasStoreByDirectQuery = false;
+      if (!hasStoreInState) {
+        const { data: directRows, error: directFollowError } = await supabase
+          .from("store_subscriptions")
+          .select("id")
+          .eq("user_id", currentUserProfile.id)
+          .eq("store_id", selectedStore.id)
+          .limit(1);
+
+        hasStoreByDirectQuery = !directFollowError && Array.isArray(directRows) && directRows.length > 0;
+      }
+
+      const followCheckPassed = hasStoreInState || hasStoreByDirectQuery;
+      recordResult(
+        "followed-store-confirmed",
+        followCheckPassed,
+        followCheckPassed
+          ? "Selected store appears in followed-store checks."
+          : "Selected store is missing from followed-store checks.",
+        {
+          hasStoreInState,
+          hasStoreByDirectQuery,
+          followedStoreIds,
+          selectedStoreId,
+        }
+      );
+
+      let smokeFile = null;
+      try {
+        smokeFile = await createPhase1SmokeTestImageFile();
+        recordResult("create-smoke-image", Boolean(smokeFile), "Smoke test image generated.", {
+          fileName: smokeFile?.name || null,
+          fileType: smokeFile?.type || null,
+          fileSize: smokeFile?.size || null,
+        });
+      } catch (imageErr) {
+        recordResult("create-smoke-image", false, "Smoke test image generation failed.", {
+          error: imageErr?.message || String(imageErr),
+        });
+      }
+
+      if (smokeFile) {
+        try {
+          const uploadResult = await uploadPhase1SmokeTestPhoto(smokeFile);
+          smokePublicUrl = String(uploadResult?.publicUrl || "").trim();
+          smokeFilePath = String(uploadResult?.filePath || "").trim();
+
+          recordResult(
+            "upload-smoke-image",
+            Boolean(smokePublicUrl),
+            smokePublicUrl
+              ? "Smoke test proof image uploaded."
+              : "Smoke test upload returned empty public URL.",
+            {
+              publicUrl: smokePublicUrl || null,
+              filePath: smokeFilePath || null,
+            }
+          );
+        } catch (uploadErr) {
+          recordResult("upload-smoke-image", false, "Smoke test image upload failed.", {
+            error: uploadErr?.message || String(uploadErr),
+          });
+        }
+      }
+
+      if (smokePublicUrl) {
+        try {
+          const { data: analyzeData, error: analyzeError } = await supabase.functions.invoke("analyze-deal-post", {
+            body: {
+              imageUrl: smokePublicUrl,
+              optionalBarcode: undefined,
+              selectedStore: {
+                id: selectedStore.id,
+                name: selectedStore.name,
+                address: selectedStore.address,
+              },
+              debug: true,
+            },
+          });
+
+          const analyzePass =
+            !analyzeError &&
+            analyzeData &&
+            typeof analyzeData === "object" &&
+            (
+              Object.prototype.hasOwnProperty.call(analyzeData, "deal_kind") ||
+              Object.prototype.hasOwnProperty.call(analyzeData, "confidence") ||
+              Object.prototype.hasOwnProperty.call(analyzeData, "needs_review")
+            );
+
+          recordResult(
+            "analyze-deal-post-reachability",
+            analyzePass,
+            analyzePass
+              ? "analyze-deal-post responded with a valid analysis shape."
+              : "analyze-deal-post response did not match expected smoke-test shape.",
+            {
+              error: analyzeError?.message || null,
+              responseType: typeof analyzeData,
+              responseKeys: analyzeData && typeof analyzeData === "object" ? Object.keys(analyzeData) : [],
+            }
+          );
+        } catch (analyzeErr) {
+          recordResult("analyze-deal-post-reachability", false, "analyze-deal-post invocation failed.", {
+            error: analyzeErr?.message || String(analyzeErr),
+          });
+        }
+      } else {
+        recordResult(
+          "analyze-deal-post-reachability",
+          false,
+          "Skipped analyze-deal-post because smoke-test proof URL was unavailable."
+        );
+      }
+
+      const { count: beforeCount, error: beforeCountError } = await supabase
+        .from("product_locations")
+        .select("id", { count: "exact", head: true })
+        .eq("source", "phase1_smoke_test");
+
+      if (beforeCountError) {
+        recordResult("product-locations-count-before", false, "Could not read product_locations baseline count.", {
+          error: beforeCountError.message,
+          code: beforeCountError.code || null,
+        });
+      } else {
+        productLocationsBefore = Number(beforeCount || 0);
+        recordResult("product-locations-count-before", true, "Captured product_locations baseline count.", {
+          productLocationsBefore,
+        });
+      }
+
+      if (!smokePublicUrl) {
+        recordResult("deal-post-insert", false, "Skipped deal_posts insert because smoke proof URL is missing.");
+      } else {
+        const smokeInsertPayload = {
+          store_id: selectedStore.id,
+          posted_by: currentUserProfile.id,
+          barcode: null,
+          deal_kind: "unknown",
+          deal_scope: "unknown",
+          promotion_type: "unknown",
+          product_name: "MVP Phase 1 Smoke Test Deal",
+          brand: null,
+          category: "smoke_test",
+          display_title: "MVP Phase 1 Smoke Test Deal",
+          display_subtitle: "Automated test row - safe to delete",
+          sale_price: 1.23,
+          regular_price: 2.34,
+          price_type: "each",
+          sale_terms: "Automated Phase 1 smoke test only",
+          status: "needs_confirmation",
+          needs_review: true,
+          ai_confidence: 0,
+          proof_photo_url: smokePublicUrl,
+          ai_raw_text: "Automated Phase 1 smoke test",
+          source: "phase1_smoke_test",
+          aisle: "TEST",
+          section: "Smoke Test",
+          shelf: "Temporary",
+        };
+
+        const { data: insertedDealRow, error: insertSmokeError } = await supabase
+          .from("deal_posts")
+          .insert([smokeInsertPayload])
+          .select("id")
+          .single();
+
+        smokeDealPostId = insertedDealRow?.id || null;
+
+        if (insertSmokeError || !smokeDealPostId) {
+          recordResult("deal-post-insert", false, "Smoke test deal_posts insert failed.", {
+            error: insertSmokeError?.message || null,
+            insertedId: smokeDealPostId,
+          });
+        } else {
+          recordResult("deal-post-insert", true, "Smoke test deal_posts row inserted.", {
+            insertedId: smokeDealPostId,
+          });
+        }
+      }
+
+      if (smokeDealPostId) {
+        const { data: insertedReadback, error: insertedReadbackError } = await supabase
+          .from("deal_posts")
+          .select("id, store_id, posted_by, source")
+          .eq("id", smokeDealPostId)
+          .maybeSingle();
+
+        const rowMatches =
+          !insertedReadbackError &&
+          Boolean(insertedReadback) &&
+          String(insertedReadback?.store_id || "") === String(selectedStore?.id || "") &&
+          String(insertedReadback?.posted_by || "") === String(currentUserProfile?.id || "") &&
+          String(insertedReadback?.source || "") === "phase1_smoke_test";
+
+        recordResult(
+          "deal-post-readback",
+          rowMatches,
+          rowMatches
+            ? "Inserted smoke test row readback matches expected ownership/source."
+            : "Inserted smoke test row readback mismatch.",
+          {
+            error: insertedReadbackError?.message || null,
+            row: insertedReadback || null,
+          }
+        );
+
+        const { data: feedRows, error: feedQueryError } = await supabase
+          .from("deal_posts")
+          .select("id")
+          .eq("store_id", selectedStore.id)
+          .in("status", ["active", "needs_confirmation"])
+          .order("created_at", { ascending: false })
+          .limit(200);
+
+        const appearsInFeedQuery =
+          !feedQueryError &&
+          Array.isArray(feedRows) &&
+          feedRows.some((row) => String(row?.id || "") === String(smokeDealPostId));
+
+        recordResult(
+          "deal-post-feed-query-visibility",
+          appearsInFeedQuery,
+          appearsInFeedQuery
+            ? "Smoke test deal appears in selected-store feed query."
+            : "Smoke test deal did not appear in selected-store feed query.",
+          {
+            error: feedQueryError?.message || null,
+            insertedId: smokeDealPostId,
+            feedCount: Array.isArray(feedRows) ? feedRows.length : 0,
+          }
+        );
+      } else {
+        recordResult("deal-post-readback", false, "Skipped readback because smoke row was not inserted.");
+        recordResult("deal-post-feed-query-visibility", false, "Skipped feed visibility check because smoke row was not inserted.");
+      }
+
+      try {
+        await loadDealPosts();
+        recordResult("load-deal-posts-refresh", true, "loadDealPosts() executed after smoke insert.");
+      } catch (loadDealsErr) {
+        recordResult("load-deal-posts-refresh", false, "loadDealPosts() failed during smoke test.", {
+          error: loadDealsErr?.message || String(loadDealsErr),
+        });
+      }
+
+      const { count: afterCount, error: afterCountError } = await supabase
+        .from("product_locations")
+        .select("id", { count: "exact", head: true })
+        .eq("source", "phase1_smoke_test");
+
+      if (afterCountError) {
+        recordResult("product-locations-count-after", false, "Could not read product_locations count after smoke test.", {
+          error: afterCountError.message,
+          code: afterCountError.code || null,
+        });
+      } else {
+        const productLocationsAfter = Number(afterCount || 0);
+        const countProtected =
+          Number.isFinite(productLocationsBefore) &&
+          productLocationsAfter === Number(productLocationsBefore);
+
+        recordResult(
+          "product-locations-protection",
+          countProtected,
+          countProtected
+            ? "product_locations count stayed unchanged by the smoke test."
+            : "product_locations count changed during smoke test.",
+          {
+            productLocationsBefore,
+            productLocationsAfter,
+          }
+        );
+      }
+
+      if (smokeDealPostId) {
+        const { error: cleanupDealError } = await supabase
+          .from("deal_posts")
+          .delete()
+          .eq("id", smokeDealPostId);
+
+        if (cleanupDealError) {
+          recordResult("cleanup-deal-post", false, "Cleanup warning: failed to delete smoke deal row.", {
+            error: cleanupDealError.message,
+            smokeDealPostId,
+          });
+        } else {
+          recordResult("cleanup-deal-post", true, "Smoke deal row deleted.", {
+            smokeDealPostId,
+          });
+          smokeDealPostId = null;
+        }
+      }
+
+      if (smokeFilePath) {
+        const { error: cleanupStorageError } = await supabase.storage
+          .from(PRODUCT_IMAGE_BUCKET)
+          .remove([smokeFilePath]);
+
+        if (cleanupStorageError) {
+          recordResult("cleanup-storage", false, "Cleanup warning: failed to remove smoke image from storage.", {
+            error: cleanupStorageError.message,
+            smokeFilePath,
+          });
+        } else {
+          recordResult("cleanup-storage", true, "Smoke image removed from storage.", {
+            smokeFilePath,
+          });
+          smokeFilePath = "";
+        }
+      }
+    } catch (err) {
+      recordResult("smoke-test-runtime", false, "Smoke test encountered an unexpected runtime error.", {
+        error: err?.message || String(err),
+      });
+    } finally {
+      setPhase1SmokeTestReport(results);
+      console.table(results);
+      console.info("PHASE_1_DEAL_POST_SMOKE_TEST_REPORT", results);
+
+      setToast({
+        message: requiredChecksPassed
+          ? "Phase 1 smoke test passed."
+          : "Phase 1 smoke test found issues. Review the report.",
+        type: requiredChecksPassed ? "success" : "error",
+      });
+
+      setIsRunningPhase1SmokeTest(false);
     }
   };
 
@@ -14656,6 +15201,71 @@ export default function App() {
             {dealFeedMessage ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 {dealFeedMessage}
+              </div>
+            ) : null}
+
+            {shouldShowPhase1SmokeTest ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10, background: "#f8fafc", border: "1px solid #cbd5e1" }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
+                  Phase 1 Deal Post Smoke Test
+                </div>
+                <div style={{ fontSize: 12, color: "#475569", marginBottom: 8 }}>
+                  Runs a safe automated test for verified user, selected store, store follow, storage upload, AI function reachability, deal_posts insert/read/feed visibility, and product_locations protection.
+                </div>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                  This smoke test does not validate physical Scandit scanning, actual camera capture, or real sale-sign AI quality. It only verifies Phase 1 backend/app connectivity and that the deal-posting system is wired safely.
+                </div>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 8 }}
+                  disabled={isRunningPhase1SmokeTest}
+                  onClick={runPhase1DealPostSmokeTest}
+                >
+                  {isRunningPhase1SmokeTest ? "Running Phase 1 Smoke Test..." : "Run Phase 1 Smoke Test"}
+                </button>
+
+                {Array.isArray(phase1SmokeTestReport) && phase1SmokeTestReport.length > 0 ? (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {phase1SmokeTestReport.map((result, index) => {
+                      const passed = Boolean(result?.passed);
+                      const hasDetails = result?.details && Object.keys(result.details || {}).length > 0;
+
+                      return (
+                        <div
+                          key={`${String(result?.step || "step")}-${index}`}
+                          style={{
+                            border: passed ? "1px solid #86efac" : "1px solid #fecaca",
+                            background: passed ? "#f0fdf4" : "#fef2f2",
+                            borderRadius: 8,
+                            padding: 8,
+                          }}
+                        >
+                          <div style={{ fontSize: 12, fontWeight: 800, color: passed ? "#166534" : "#991b1b", marginBottom: 2 }}>
+                            {passed ? "✓" : "X"} {String(result?.step || "step")}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#334155", marginBottom: hasDetails ? 6 : 0 }}>
+                            {String(result?.message || "")}
+                          </div>
+                          {hasDetails ? (
+                            <pre
+                              style={{
+                                margin: 0,
+                                padding: 8,
+                                borderRadius: 6,
+                                background: "#0f172a",
+                                color: "#e2e8f0",
+                                fontSize: 11,
+                                overflowX: "auto",
+                              }}
+                            >
+                              {JSON.stringify(result.details, null, 2)}
+                            </pre>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
