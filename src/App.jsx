@@ -4475,6 +4475,13 @@ export default function App() {
   };
 
   const resetDealPostDraft = () => {
+    if (dealPostPhotoPreview) {
+      try {
+        URL.revokeObjectURL(dealPostPhotoPreview);
+      } catch {
+        // Ignore object URL cleanup errors.
+      }
+    }
     setDealPostDraft(createInitialDealPostDraft());
     setDealAnalysisResult(null);
     setIsAnalyzingDeal(false);
@@ -4482,6 +4489,7 @@ export default function App() {
     setDealPostPhotoFile(null);
     setDealPostPhotoPreview("");
     setDealPostError("");
+    setActiveDealPostView("review");
   };
 
   const addBarcodeFlowDebug = (label, payload = {}) => {
@@ -10942,6 +10950,314 @@ export default function App() {
     }
   };
 
+  const parseOptionalNumber = (value) => {
+    if (value == null) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return null;
+    return parsed;
+  };
+
+  const parseOptionalInteger = (value) => {
+    const parsed = parseOptionalNumber(value);
+    if (parsed == null) return null;
+    return Math.round(parsed);
+  };
+
+  const normalizeDraftText = (value) => String(value ?? "").trim();
+
+  const formatDealKindLabel = (value) => {
+    if (value === "item_sale") return "Item Sale";
+    if (value === "promotion") return "Promotion";
+    if (value === "price_drop") return "Price Drop";
+    if (value === "clearance") return "Clearance";
+    return "Needs Review";
+  };
+
+  const formatDealScopeLabel = (value) => {
+    if (value === "item_specific") return "Item";
+    if (value === "brand") return "Brand";
+    if (value === "category") return "Category";
+    if (value === "storewide") return "Storewide";
+    return "Unknown";
+  };
+
+  const handleDealPhotoSelected = (event) => {
+    const file = event?.target?.files?.[0] || null;
+    if (!file) return;
+
+    if (dealPostPhotoPreview) {
+      try {
+        URL.revokeObjectURL(dealPostPhotoPreview);
+      } catch {
+        // Ignore object URL cleanup errors.
+      }
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setDealPostPhotoFile(file);
+    setDealPostPhotoPreview(previewUrl);
+    setDealAnalysisResult(null);
+    setDealPostError("");
+    setActiveDealPostView("review");
+    setDealPostDraft((prev) => ({
+      ...prev,
+      proof_photo_url: "",
+    }));
+
+    if (event?.target) {
+      event.target.value = "";
+    }
+  };
+
+  const uploadDealProofPhoto = async (file) => {
+    if (!file) throw new Error("Proof photo is required.");
+
+    const userId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!userId) throw new Error("Sign in required before uploading proof photo.");
+
+    const safeFileName = String(file?.name || "proof.jpg")
+      .replace(/[^a-zA-Z0-9._-]/g, "-")
+      .replace(/-+/g, "-")
+      .toLowerCase();
+    const timestamp = Date.now();
+    const filePath = `deal-posts/${userId}/${timestamp}-${safeFileName}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(PRODUCT_IMAGE_BUCKET)
+      .upload(filePath, file, {
+        cacheControl: "3600",
+        upsert: true,
+        contentType: file.type || "image/jpeg",
+      });
+
+    if (uploadError) {
+      throw new Error(`Proof photo upload failed: ${uploadError.message}`);
+    }
+
+    const { data: publicUrlData } = supabase.storage
+      .from(PRODUCT_IMAGE_BUCKET)
+      .getPublicUrl(filePath);
+
+    const publicUrl = String(publicUrlData?.publicUrl || "").trim();
+    if (!publicUrl) {
+      throw new Error("Could not generate proof photo URL.");
+    }
+
+    return publicUrl;
+  };
+
+  const handleAnalyzeDealPost = async () => {
+    if (!canPostDeals || !isVerifiedUser) {
+      const message = "Sign in to post verified deals for other shoppers.";
+      setDealPostError(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    if (!selectedStore?.id) {
+      const message = "Select a store before posting a deal.";
+      setDealPostError(message);
+      setError(message);
+      return;
+    }
+
+    if (!dealPostPhotoFile && !dealPostDraft.proof_photo_url) {
+      setDealPostError("Add a proof photo before analyzing this deal.");
+      return;
+    }
+
+    setIsAnalyzingDeal(true);
+    setDealPostError("");
+
+    try {
+      const proofPhotoUrl =
+        normalizeDraftText(dealPostDraft.proof_photo_url) ||
+        (dealPostPhotoFile ? await uploadDealProofPhoto(dealPostPhotoFile) : "");
+
+      if (!proofPhotoUrl) {
+        throw new Error("Could not prepare proof photo for analysis.");
+      }
+
+      const payload = {
+        imageUrl: proofPhotoUrl,
+        optionalBarcode: normalizeDraftText(dealPostDraft.barcode) || undefined,
+        selectedStore: {
+          id: selectedStore.id,
+          name: selectedStore.name,
+          address: selectedStore.address,
+        },
+        debug: true,
+      };
+
+      const { data, error: analyzeError } = await supabase.functions.invoke("analyze-deal-post", {
+        body: payload,
+      });
+
+      if (analyzeError) {
+        throw new Error(analyzeError.message || "Deal analysis failed.");
+      }
+
+      const result = data && typeof data === "object" ? data : {};
+      setDealAnalysisResult(result);
+      setActiveDealPostView("review");
+
+      setDealPostDraft((prev) => ({
+        ...prev,
+        store_id: String(selectedStore.id || ""),
+        proof_photo_url: proofPhotoUrl,
+        barcode: normalizeDraftText(prev.barcode) || normalizeDraftText(result.barcode),
+        deal_kind: normalizeDraftText(result.deal_kind) || "unknown",
+        deal_scope: normalizeDraftText(result.deal_scope) || "unknown",
+        promotion_type: normalizeDraftText(result.promotion_type) || "unknown",
+        product_name: normalizeDraftText(result.product_name),
+        brand: normalizeDraftText(result.brand),
+        category: normalizeDraftText(result.category),
+        display_title: normalizeDraftText(result.display_title),
+        display_subtitle: normalizeDraftText(result.display_subtitle),
+        sale_price: result.sale_price == null ? "" : String(result.sale_price),
+        regular_price: result.regular_price == null ? "" : String(result.regular_price),
+        unit_price: result.unit_price == null ? "" : String(result.unit_price),
+        price_type: normalizeDraftText(result.price_type) || "each",
+        discount_percent: result.discount_percent == null ? "" : String(result.discount_percent),
+        discount_amount: result.discount_amount == null ? "" : String(result.discount_amount),
+        buy_quantity: result.buy_quantity == null ? "" : String(result.buy_quantity),
+        get_quantity: result.get_quantity == null ? "" : String(result.get_quantity),
+        bundle_quantity: result.bundle_quantity == null ? "" : String(result.bundle_quantity),
+        bundle_price: result.bundle_price == null ? "" : String(result.bundle_price),
+        minimum_spend: result.minimum_spend == null ? "" : String(result.minimum_spend),
+        limit_quantity: result.limit_quantity == null ? "" : String(result.limit_quantity),
+        sale_terms: normalizeDraftText(result.sale_terms),
+        requires_loyalty_card: Boolean(result.requires_loyalty_card),
+        coupon_required: Boolean(result.coupon_required),
+        digital_coupon_required: Boolean(result.digital_coupon_required),
+        starts_at: normalizeDraftText(result.starts_at),
+        ends_at: normalizeDraftText(result.ends_at),
+        expires_at: normalizeDraftText(result.expires_at),
+        ai_raw_text: normalizeDraftText(result.raw_text),
+        ai_confidence: Number(result.confidence || 0),
+        needs_review: Boolean(result.needs_review) || Number(result.confidence || 0) < 0.65,
+      }));
+
+      if (Boolean(result.needs_review) || Number(result.confidence || 0) < 0.65) {
+        setDealPostError("Review needed — please confirm the deal details before posting.");
+      } else {
+        setDealPostError("");
+      }
+    } catch (err) {
+      console.error("ANALYZE_DEAL_POST_ERROR", err);
+      setDealPostError(err?.message || "Could not analyze deal photo right now.");
+    } finally {
+      setIsAnalyzingDeal(false);
+    }
+  };
+
+  const handleCreateDealPost = async () => {
+    if (!canPostDeals || !isVerifiedUser || !currentUserProfile?.id) {
+      const message = "Sign in to post verified deals for other shoppers.";
+      setDealPostError(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    if (!selectedStore?.id) {
+      setDealPostError("Select a store before posting a deal.");
+      setError("Select a store before posting a deal.");
+      return;
+    }
+
+    setIsPostingDeal(true);
+    setDealPostError("");
+
+    try {
+      const proofPhotoUrl =
+        normalizeDraftText(dealPostDraft.proof_photo_url) ||
+        (dealPostPhotoFile ? await uploadDealProofPhoto(dealPostPhotoFile) : "");
+
+      if (!proofPhotoUrl) {
+        throw new Error("Proof photo is required before posting.");
+      }
+
+      const hasCoreDealText =
+        Boolean(normalizeDraftText(dealPostDraft.product_name)) ||
+        Boolean(normalizeDraftText(dealPostDraft.display_title)) ||
+        Boolean(normalizeDraftText(dealPostDraft.sale_terms));
+
+      if (!hasCoreDealText) {
+        throw new Error("Add product or deal details before posting.");
+      }
+
+      const productName = normalizeDraftText(dealPostDraft.product_name) || "Deal item - review needed";
+      const needsReview = Boolean(dealPostDraft.needs_review);
+
+      const insertPayload = {
+        store_id: selectedStore.id,
+        posted_by: currentUserProfile.id,
+        barcode: normalizeDraftText(dealPostDraft.barcode) || null,
+        deal_kind: normalizeDraftText(dealPostDraft.deal_kind) || "unknown",
+        deal_scope: normalizeDraftText(dealPostDraft.deal_scope) || "unknown",
+        promotion_type: normalizeDraftText(dealPostDraft.promotion_type) || "unknown",
+        product_name: productName,
+        brand: normalizeDraftText(dealPostDraft.brand) || null,
+        category: normalizeDraftText(dealPostDraft.category) || null,
+        display_title: normalizeDraftText(dealPostDraft.display_title) || productName,
+        display_subtitle: normalizeDraftText(dealPostDraft.display_subtitle) || null,
+        sale_price: parseOptionalNumber(dealPostDraft.sale_price),
+        regular_price: parseOptionalNumber(dealPostDraft.regular_price),
+        unit_price: parseOptionalNumber(dealPostDraft.unit_price),
+        price_type: normalizeDraftText(dealPostDraft.price_type) || "each",
+        discount_percent: parseOptionalNumber(dealPostDraft.discount_percent),
+        discount_amount: parseOptionalNumber(dealPostDraft.discount_amount),
+        buy_quantity: parseOptionalInteger(dealPostDraft.buy_quantity),
+        get_quantity: parseOptionalInteger(dealPostDraft.get_quantity),
+        bundle_quantity: parseOptionalInteger(dealPostDraft.bundle_quantity),
+        bundle_price: parseOptionalNumber(dealPostDraft.bundle_price),
+        minimum_spend: parseOptionalNumber(dealPostDraft.minimum_spend),
+        limit_quantity: parseOptionalInteger(dealPostDraft.limit_quantity),
+        sale_terms: normalizeDraftText(dealPostDraft.sale_terms) || null,
+        requires_loyalty_card: Boolean(dealPostDraft.requires_loyalty_card),
+        coupon_required: Boolean(dealPostDraft.coupon_required),
+        digital_coupon_required: Boolean(dealPostDraft.digital_coupon_required),
+        starts_at: normalizeDraftText(dealPostDraft.starts_at) || null,
+        ends_at: normalizeDraftText(dealPostDraft.ends_at) || null,
+        expires_at: normalizeDraftText(dealPostDraft.expires_at) || null,
+        status: needsReview ? "needs_confirmation" : "active",
+        needs_review: needsReview,
+        ai_confidence: parseOptionalNumber(dealPostDraft.ai_confidence) || 0,
+        proof_photo_url: proofPhotoUrl,
+        ai_raw_text: normalizeDraftText(dealPostDraft.ai_raw_text) || null,
+        source: "photo_deal_post",
+        aisle: normalizeDraftText(dealPostDraft.aisle) || null,
+        section: normalizeDraftText(dealPostDraft.section) || null,
+        shelf: normalizeDraftText(dealPostDraft.shelf) || null,
+      };
+
+      const { error: insertError } = await supabase
+        .from("deal_posts")
+        .insert([insertPayload]);
+
+      if (insertError) {
+        throw new Error(insertError.message || "Could not create deal post.");
+      }
+
+      resetDealPostDraft();
+      setToast({ message: "Deal posted for shoppers following this store.", type: "success" });
+      setAppScreen("deals");
+
+      if (typeof window !== "undefined" && typeof window.loadDealPosts === "function") {
+        await window.loadDealPosts();
+      }
+    } catch (err) {
+      console.error("CREATE_DEAL_POST_ERROR", err);
+      setDealPostError(err?.message || "Could not post this deal right now.");
+    } finally {
+      setIsPostingDeal(false);
+    }
+  };
+
   useEffect(() => {
     if (isVerifiedUser) {
       loadFollowedStores();
@@ -14252,32 +14568,311 @@ export default function App() {
           <div style={{ ...styles.card, marginBottom: 14 }}>
             <div style={styles.sectionTitle}>Post Deal</div>
             <div style={{ fontSize: 14, color: "#475569", marginBottom: 10 }}>
-              Photo-first deal posting is ready for Phase 1 wiring. Take a deal sign photo, review AI fields, and submit.
+              Snap a photo of a sale sign, shelf tag, promotion, clearance tag, or price drop. Barcode is optional.
             </div>
-            {!canPostDeals ? (
+
+            {!isVerifiedUser ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 Sign in to post verified deals for other shoppers.
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    style={{ ...styles.primaryButton, width: "auto", minHeight: 36, marginBottom: 0, padding: "0 12px" }}
+                    onClick={() => {
+                      setLoginMode("signIn");
+                      setAuthError("");
+                      setShowLoginModal(true);
+                    }}
+                  >
+                    Sign in
+                  </button>
+                </div>
               </div>
-            ) : null}
-            {selectedStore ? (
+            ) : !selectedStore ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                Select a store before posting a deal.
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, marginBottom: 0, padding: "0 12px" }}
+                    onClick={() => navigateToScreen("store")}
+                  >
+                    Choose Store
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
               <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700, marginBottom: 10 }}>
                 Posting to: {selectedStore.name}
               </div>
-            ) : (
-              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
-                Select a store in My Stores before posting a deal.
-              </div>
+
+                <label style={{ ...styles.label, marginBottom: 6 }}>Proof photo (required)</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleDealPhotoSelected}
+                  style={{ ...styles.input, padding: "10px" }}
+                />
+
+                {dealPostPhotoPreview ? (
+                  <div style={{ marginBottom: 10 }}>
+                    <img
+                      src={dealPostPhotoPreview}
+                      alt="Deal proof preview"
+                      style={{ width: "100%", maxHeight: 260, objectFit: "cover", borderRadius: 12, border: "1px solid #e2e8f0" }}
+                    />
+                  </div>
+                ) : null}
+
+                <label style={{ ...styles.label, marginBottom: 6 }}>Barcode (optional)</label>
+                <input
+                  type="text"
+                  value={dealPostDraft.barcode}
+                  onChange={(e) => setDealPostDraft((prev) => ({ ...prev, barcode: e.target.value }))}
+                  placeholder="Optional barcode"
+                  style={styles.input}
+                />
+
+                <button
+                  type="button"
+                  style={{ ...styles.primaryButton, width: "100%", minHeight: 42 }}
+                  onClick={handleAnalyzeDealPost}
+                  disabled={isAnalyzingDeal || !dealPostPhotoFile}
+                >
+                  {isAnalyzingDeal ? "Analyzing..." : "Analyze Deal"}
+                </button>
+
+                {dealPostError ? (
+                  <div style={{ ...styles.errorBox, marginBottom: 10 }}>{dealPostError}</div>
+                ) : null}
+
+                {dealAnalysisResult ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 10, background: "#eff6ff", border: "1px solid #bfdbfe" }}>
+                    <div style={{ fontWeight: 800, color: "#1e3a8a", marginBottom: 6 }}>AI found:</div>
+                    <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                      Deal type: <strong>{formatDealKindLabel(dealPostDraft.deal_kind)}</strong>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                      Scope: <strong>{formatDealScopeLabel(dealPostDraft.deal_scope)}</strong>
+                    </div>
+                    {dealPostDraft.promotion_type && dealPostDraft.promotion_type !== "unknown" ? (
+                      <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                        Promotion type: <strong>{dealPostDraft.promotion_type}</strong>
+                      </div>
+                    ) : null}
+                    <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                      Product or promotion: <strong>{dealPostDraft.display_title || dealPostDraft.product_name || "Review needed"}</strong>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                      Price or terms: <strong>{dealPostDraft.display_subtitle || dealPostDraft.sale_terms || "Review needed"}</strong>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#0f172a", marginBottom: 4 }}>
+                      Confidence: <strong>{Number(dealPostDraft.ai_confidence || 0).toFixed(2)}</strong>
+                    </div>
+                    {dealPostDraft.needs_review ? (
+                      <div style={{ fontSize: 13, color: "#b45309", fontWeight: 800 }}>
+                        Review needed - please confirm the deal details before posting.
+                      </div>
+                    ) : null}
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                      <button
+                        type="button"
+                        style={{ ...styles.primaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                        onClick={handleCreateDealPost}
+                        disabled={isPostingDeal}
+                      >
+                        {isPostingDeal ? "Posting..." : "Looks right - post deal"}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                        onClick={() => setActiveDealPostView((prev) => (prev === "edit" ? "review" : "edit"))}
+                      >
+                        {activeDealPostView === "edit" ? "Hide edits" : "Edit details"}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                        onClick={() => {
+                          if (dealPostPhotoPreview) {
+                            try {
+                              URL.revokeObjectURL(dealPostPhotoPreview);
+                            } catch {
+                              // Ignore object URL cleanup errors.
+                            }
+                          }
+                          setDealPostPhotoFile(null);
+                          setDealPostPhotoPreview("");
+                          setDealAnalysisResult(null);
+                          setActiveDealPostView("review");
+                          setDealPostDraft((prev) => ({
+                            ...prev,
+                            proof_photo_url: "",
+                            ai_raw_text: "",
+                            ai_confidence: 0,
+                            needs_review: true,
+                          }));
+                        }}
+                      >
+                        Retake photo
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {dealAnalysisResult && activeDealPostView === "edit" ? (
+                  <div style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10, background: "#f8fafc" }}>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>Edit deal details</div>
+                    <div style={{ display: "grid", gap: 8 }}>
+                      <label style={styles.label}>Deal kind</label>
+                      <select
+                        value={dealPostDraft.deal_kind}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, deal_kind: e.target.value }))}
+                        style={styles.input}
+                      >
+                        <option value="item_sale">item_sale</option>
+                        <option value="promotion">promotion</option>
+                        <option value="price_drop">price_drop</option>
+                        <option value="clearance">clearance</option>
+                        <option value="unknown">unknown</option>
+                      </select>
+
+                      <label style={styles.label}>Deal scope</label>
+                      <select
+                        value={dealPostDraft.deal_scope}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, deal_scope: e.target.value }))}
+                        style={styles.input}
+                      >
+                        <option value="item_specific">item_specific</option>
+                        <option value="brand">brand</option>
+                        <option value="category">category</option>
+                        <option value="storewide">storewide</option>
+                        <option value="unknown">unknown</option>
+                      </select>
+
+                      <label style={styles.label}>Promotion type</label>
+                      <select
+                        value={dealPostDraft.promotion_type}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, promotion_type: e.target.value }))}
+                        style={styles.input}
+                      >
+                        <option value="unknown">unknown</option>
+                        <option value="bogo">bogo</option>
+                        <option value="multibuy">multibuy</option>
+                        <option value="percent_off">percent_off</option>
+                        <option value="dollars_off">dollars_off</option>
+                        <option value="coupon">coupon</option>
+                        <option value="loyalty_price">loyalty_price</option>
+                        <option value="spend_threshold">spend_threshold</option>
+                        <option value="category_sale">category_sale</option>
+                        <option value="brand_promotion">brand_promotion</option>
+                        <option value="storewide">storewide</option>
+                        <option value="clearance">clearance</option>
+                      </select>
+
+                      <label style={styles.label}>Product name</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.product_name}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, product_name: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Brand</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.brand}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, brand: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Category</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.category}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, category: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Sale price</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.sale_price}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, sale_price: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Regular price</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.regular_price}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, regular_price: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Price type</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.price_type}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, price_type: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Sale terms</label>
+                      <textarea
+                        value={dealPostDraft.sale_terms}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, sale_terms: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Ends at</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.ends_at}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, ends_at: e.target.value }))}
+                        placeholder="ISO date or MM/DD/YYYY"
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Barcode</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.barcode}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, barcode: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Aisle</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.aisle}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, aisle: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Section</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.section}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, section: e.target.value }))}
+                        style={styles.input}
+                      />
+
+                      <label style={styles.label}>Shelf</label>
+                      <input
+                        type="text"
+                        value={dealPostDraft.shelf}
+                        onChange={(e) => setDealPostDraft((prev) => ({ ...prev, shelf: e.target.value }))}
+                        style={styles.input}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </>
             )}
-            {dealPostError ? (
-              <div style={{ ...styles.errorBox, marginBottom: 10 }}>{dealPostError}</div>
-            ) : null}
-            <button
-              type="button"
-              style={{ ...styles.secondaryButton, width: "100%", minHeight: 40, marginBottom: 0 }}
-              onClick={() => navigateToScreen("identify")}
-            >
-              Open Scanner / Photo Tools
-            </button>
           </div>
         )}
 
