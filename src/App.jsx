@@ -11867,6 +11867,29 @@ export default function App() {
     }
   };
 
+  const submitDealPostConfirmation = async (dealPostId, actionType, note = null) => {
+    if (!dealPostId || !actionType) {
+      throw new Error("dealPostId and actionType are required.");
+    }
+
+    const validActions = ["still_active", "price_changed", "deal_ended", "wrong_item", "wrong_store", "flag_photo"];
+    if (!validActions.includes(actionType)) {
+      throw new Error(`Invalid actionType: ${actionType}`);
+    }
+
+    const { data, error } = await supabase.rpc("submit_deal_post_confirmation", {
+      p_deal_post_id: dealPostId,
+      p_action_type: actionType,
+      p_note: note || null,
+    });
+
+    if (error) {
+      throw new Error(`Failed to submit confirmation: ${error.message}`);
+    }
+
+    return data;
+  };
+
   useEffect(() => {
     if (isVerifiedUser) {
       loadFollowedStores();
