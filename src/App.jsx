@@ -26,6 +26,10 @@ const AUTH_REDIRECT_URL =
   window.location.origin;
 
 const FORCE_PHASE_1_SMOKE_TEST = false;
+const DEAL_POST_CREATED_POINTS = 5;
+const DEAL_CONFIRM_ACTIVE_POINTS = 2;
+const DEAL_MARK_ENDED_POINTS = 2;
+const DEAL_FLAG_REVIEW_POINTS = 1;
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -1382,6 +1386,7 @@ export default function App() {
   const [myDealActivityMessage, setMyDealActivityMessage] = useState("");
   const [isRunningPhase1SmokeTest, setIsRunningPhase1SmokeTest] = useState(false);
   const [phase1SmokeTestReport, setPhase1SmokeTestReport] = useState([]);
+  const hasLoggedDealPointsSchemaFollowUpRef = useRef(false);
 
   // Architecture boundary aliases:
   // - desiredShoppingListItems: user intent list (store-neutral)
@@ -11463,16 +11468,45 @@ export default function App() {
         shelf: normalizeDraftText(dealPostDraft.shelf) || null,
       };
 
-      const { error: insertError } = await supabase
+      const { data: insertedDealRows, error: insertError } = await supabase
         .from("deal_posts")
-        .insert([insertPayload]);
+        .insert([insertPayload])
+        .select("id")
+        .limit(1);
 
       if (insertError) {
         throw new Error(insertError.message || "Could not create deal post.");
       }
 
+      let pointsAwarded = 0;
+      const insertedDealPostId = insertedDealRows?.[0]?.id || null;
+
+      if (insertedDealPostId && isVerifiedUser && currentUserProfile?.id && !currentUserProfile?.is_guest) {
+        const awardResult = await awardDealPointEvent({
+          userId: currentUserProfile.id,
+          eventType: "deal_post_created",
+          points: DEAL_POST_CREATED_POINTS,
+          referenceId: `deal_post_created:${insertedDealPostId}`,
+          metadata: {
+            deal_post_id: insertedDealPostId,
+            action_type: "created",
+          },
+        });
+
+        if (awardResult.awarded) {
+          pointsAwarded = awardResult.pointsAwarded;
+          await fetchUserPoints();
+        }
+      }
+
       resetDealPostDraft();
-      setToast({ message: "Deal posted for shoppers following this store.", type: "success" });
+      setToast({
+        message:
+          pointsAwarded > 0
+            ? `Deal posted for shoppers following this store. (+${pointsAwarded} pts)`
+            : "Deal posted for shoppers following this store.",
+        type: "success",
+      });
       await loadDealPosts();
       await loadMyDealActivity();
       setAppScreen("deals");
@@ -11967,6 +12001,82 @@ export default function App() {
     return data;
   };
 
+  const logDealPointsSchemaFollowUpNote = (missingColumns) => {
+    const missing = Array.isArray(missingColumns) ? missingColumns.filter(Boolean) : [];
+    if (!missing.length) return;
+    if (hasLoggedDealPointsSchemaFollowUpRef.current) return;
+    hasLoggedDealPointsSchemaFollowUpRef.current = true;
+    console.warn(
+      "POINT_EVENTS_SCHEMA_FOLLOW_UP",
+      `Missing columns on point_events for idempotent deal activity awards: ${missing.join(", ")}. Add these columns to support dedupe and metadata safely.`
+    );
+  };
+
+  const awardDealPointEvent = async ({ userId, eventType, points, referenceId, metadata }) => {
+    if (!userId || !eventType || !Number.isFinite(Number(points)) || Number(points) === 0) {
+      return { awarded: false, pointsAwarded: 0 };
+    }
+
+    const insertVariants = [
+      {
+        user_id: userId,
+        event_type: eventType,
+        points: Number(points),
+        reference_id: referenceId,
+        metadata: metadata || null,
+        source: "app",
+      },
+      {
+        user_id: userId,
+        event_type: eventType,
+        points: Number(points),
+        metadata: metadata || null,
+        source: "app",
+      },
+      {
+        user_id: userId,
+        event_type: eventType,
+        points: Number(points),
+        source: "app",
+      },
+    ];
+
+    const missingColumns = new Set();
+    let lastError = null;
+
+    for (const payload of insertVariants) {
+      const { error } = await supabase
+        .from("point_events")
+        .insert([payload]);
+
+      if (!error) {
+        return { awarded: true, pointsAwarded: Number(points) };
+      }
+
+      lastError = error;
+      const errorText = String(error?.message || "").toLowerCase();
+      if (errorText.includes("column") && errorText.includes("reference_id")) {
+        missingColumns.add("reference_id");
+      }
+      if (errorText.includes("column") && errorText.includes("metadata")) {
+        missingColumns.add("metadata");
+      }
+    }
+
+    if (missingColumns.size > 0) {
+      logDealPointsSchemaFollowUpNote(Array.from(missingColumns));
+    }
+
+    console.warn("DEAL_POINT_EVENT_AWARD_FAILED", {
+      eventType,
+      points,
+      referenceId,
+      error: lastError?.message || lastError,
+    });
+
+    return { awarded: false, pointsAwarded: 0 };
+  };
+
   const handleSubmitDealConfirmation = async (dealPost, actionType, note = null) => {
     if (!isVerifiedUser) {
       setLoginMode("signIn");
@@ -11995,12 +12105,35 @@ export default function App() {
     }
 
     const dealPostId = dealPost.id;
+    const isOwnDeal = isOwnDealPost(dealPost);
     const normalizedNote =
       typeof note === "string"
         ? note.trim()
         : typeof dealConfirmationNote === "string"
           ? dealConfirmationNote.trim()
           : "";
+
+    let hasPriorUserConfirmationForDeal = false;
+    if (currentUserProfile?.id) {
+      try {
+        const { count, error: priorConfirmationError } = await supabase
+          .from("deal_post_confirmations")
+          .select("id", { count: "exact", head: true })
+          .eq("deal_post_id", dealPostId)
+          .eq("user_id", currentUserProfile.id);
+
+        if (priorConfirmationError) {
+          console.warn("DEAL_CONFIRMATION_HISTORY_LOOKUP_FAILED", priorConfirmationError);
+          // Fail closed for anti-abuse: if lookup fails, do not award points.
+          hasPriorUserConfirmationForDeal = true;
+        } else {
+          hasPriorUserConfirmationForDeal = Number(count || 0) > 0;
+        }
+      } catch (confirmationHistoryErr) {
+        console.warn("DEAL_CONFIRMATION_HISTORY_LOOKUP_EXCEPTION", confirmationHistoryErr);
+        hasPriorUserConfirmationForDeal = true;
+      }
+    }
 
     setIsSubmittingDealConfirmation(true);
     setActiveDealConfirmationDealId(dealPostId);
@@ -12032,6 +12165,52 @@ export default function App() {
       await loadDealPosts();
       await loadMyDealActivity();
 
+      let confirmationPointsAwarded = 0;
+      if (
+        !isOwnDeal &&
+        isVerifiedUser &&
+        currentUserProfile?.id &&
+        !currentUserProfile?.is_guest &&
+        !hasPriorUserConfirmationForDeal
+      ) {
+        const confirmationPointsByAction = {
+          still_active: DEAL_CONFIRM_ACTIVE_POINTS,
+          deal_ended: DEAL_MARK_ENDED_POINTS,
+          wrong_item: DEAL_FLAG_REVIEW_POINTS,
+          wrong_store: DEAL_FLAG_REVIEW_POINTS,
+          flag_photo: DEAL_FLAG_REVIEW_POINTS,
+        };
+
+        const confirmationEventTypeByAction = {
+          still_active: "deal_confirmed_active",
+          deal_ended: "deal_marked_ended",
+          wrong_item: "deal_flagged_for_review",
+          wrong_store: "deal_flagged_for_review",
+          flag_photo: "deal_flagged_for_review",
+        };
+
+        const pointsToAward = Number(confirmationPointsByAction[String(actionType || "")] || 0);
+        const eventType = confirmationEventTypeByAction[String(actionType || "")] || null;
+
+        if (pointsToAward > 0 && eventType) {
+          const awardResult = await awardDealPointEvent({
+            userId: currentUserProfile.id,
+            eventType,
+            points: pointsToAward,
+            referenceId: `deal_confirmation:${dealPostId}`,
+            metadata: {
+              deal_post_id: dealPostId,
+              action_type: String(actionType || ""),
+            },
+          });
+
+          if (awardResult.awarded) {
+            confirmationPointsAwarded = awardResult.pointsAwarded;
+            await fetchUserPoints();
+          }
+        }
+      }
+
       const successMessageByAction = {
         still_active: "Thanks - deal marked still active.",
         price_changed: "Thanks - deal marked for price review.",
@@ -12041,7 +12220,11 @@ export default function App() {
         flag_photo: "Thanks - photo flagged for review.",
       };
 
-      const successMessage = successMessageByAction[String(actionType || "")] || "Thanks for confirming this deal.";
+      const successMessageBase = successMessageByAction[String(actionType || "")] || "Thanks for confirming this deal.";
+      const successMessage =
+        confirmationPointsAwarded > 0
+          ? `${successMessageBase} (+${confirmationPointsAwarded} pts)`
+          : successMessageBase;
       setDealConfirmationMessage(successMessage);
       setToast({ message: successMessage, type: "success" });
       setError("");
