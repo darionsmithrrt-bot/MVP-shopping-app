@@ -25,7 +25,7 @@ import mvpLogo from "./assets/mvp-logo.png";
 const AUTH_REDIRECT_URL =
   window.location.origin;
 
-const FORCE_PHASE_1_SMOKE_TEST = true;
+const FORCE_PHASE_1_SMOKE_TEST = false;
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
