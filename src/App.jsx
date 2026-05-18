@@ -25,7 +25,7 @@ import mvpLogo from "./assets/mvp-logo.png";
 const AUTH_REDIRECT_URL =
   window.location.origin;
 
-const FORCE_PHASE_1_SMOKE_TEST = false;
+const FORCE_PHASE_1_SMOKE_TEST = true;
 const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
