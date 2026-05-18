@@ -11029,6 +11029,149 @@ export default function App() {
     return `$${parsed.toFixed(2)}`;
   };
 
+  const formatDealPostedTime = (value) => {
+    const timestamp = Date.parse(String(value || ""));
+    if (!Number.isFinite(timestamp)) return formatTimestamp(value);
+
+    const diffMs = Date.now() - timestamp;
+    const diffMinutes = Math.max(0, Math.floor(diffMs / 60000));
+    const diffHours = Math.floor(diffMinutes / 60);
+
+    if (diffMinutes < 1) return "Just now";
+    if (diffMinutes < 60) return `${diffMinutes} min ago`;
+    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
+    if (diffHours < 48) return "Yesterday";
+    return formatTimestamp(value);
+  };
+
+  const getDealCardTitle = (deal) =>
+    normalizeDraftText(deal?.display_title) ||
+    normalizeDraftText(deal?.product_name) ||
+    "Deal needs review";
+
+  const getDealCardPriceSummary = (deal) => {
+    const salePriceText = formatCurrencyValue(deal?.sale_price);
+    const regularPriceText = formatCurrencyValue(deal?.regular_price);
+    const discountPercent = parseOptionalNumber(deal?.discount_percent);
+    const discountAmount = parseOptionalNumber(deal?.discount_amount);
+
+    let discountText = "";
+    if (Number.isFinite(discountPercent) && discountPercent > 0) {
+      discountText = `${Math.round(discountPercent)}% off`;
+    } else if (Number.isFinite(discountAmount) && discountAmount > 0) {
+      discountText = `${formatCurrencyValue(discountAmount)} off`;
+    }
+
+    return {
+      salePriceText,
+      regularPriceText,
+      discountText,
+    };
+  };
+
+  const getDealCardSubtitle = (deal) => {
+    const explicitSubtitle = normalizeDraftText(deal?.display_subtitle);
+    if (explicitSubtitle) return explicitSubtitle;
+
+    const saleTerms = normalizeDraftText(deal?.sale_terms);
+    if (saleTerms) return saleTerms;
+
+    const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
+    if (salePriceText && regularPriceText) return `${salePriceText} now, was ${regularPriceText}`;
+    if (salePriceText) return `${salePriceText} deal price`;
+    if (regularPriceText) return `Regularly ${regularPriceText}`;
+    return "Deal details pending review";
+  };
+
+  const getNormalizedDealFeedFilter = (value) => {
+    const supportedFilters = [
+      "all",
+      "item_sale",
+      "promotion",
+      "price_drop",
+      "clearance",
+      "needs_check",
+      "ending_ended",
+      "flagged",
+    ];
+    return supportedFilters.includes(String(value || "")) ? value : "all";
+  };
+
+  const getDealPostStatusSortRank = (deal, activeFilter) => {
+    const statusKey = String(deal?.status || "").toLowerCase();
+
+    if (activeFilter === "ending_ended") {
+      if (statusKey === "ended" || statusKey === "expired") return 0;
+      if (statusKey === "active" || statusKey === "needs_confirmation") return 1;
+      if (statusKey === "flagged") return 2;
+      return 3;
+    }
+
+    if (activeFilter === "flagged") {
+      if (statusKey === "flagged" || Number(deal?.flag_count || 0) > 0) return 0;
+      if (statusKey === "active" || statusKey === "needs_confirmation") return 1;
+      if (statusKey === "ended" || statusKey === "expired") return 2;
+      return 3;
+    }
+
+    if (statusKey === "active" || statusKey === "needs_confirmation") return 0;
+    if (statusKey === "ended" || statusKey === "expired") return 1;
+    if (statusKey === "flagged") return 2;
+    return 3;
+  };
+
+  const sortDealPostsForFeed = (dealPostsList, activeFilter) => {
+    return [...(Array.isArray(dealPostsList) ? dealPostsList : [])].sort((a, b) => {
+      const rankDiff =
+        getDealPostStatusSortRank(a, activeFilter) -
+        getDealPostStatusSortRank(b, activeFilter);
+      if (rankDiff !== 0) return rankDiff;
+
+      const createdAtA = Date.parse(String(a?.created_at || "")) || 0;
+      const createdAtB = Date.parse(String(b?.created_at || "")) || 0;
+      if (createdAtA !== createdAtB) return createdAtB - createdAtA;
+
+      const stillActiveA = Number(a?.still_active_count || 0);
+      const stillActiveB = Number(b?.still_active_count || 0);
+      if (stillActiveA !== stillActiveB) return stillActiveB - stillActiveA;
+
+      const flagCountA = Number(a?.flag_count || 0);
+      const flagCountB = Number(b?.flag_count || 0);
+      if (flagCountA !== flagCountB) return flagCountA - flagCountB;
+
+      return 0;
+    });
+  };
+
+  const filterDealPostsForFeed = (dealPostsList, activeFilter) => {
+    return (Array.isArray(dealPostsList) ? dealPostsList : []).filter((deal) => {
+      const statusKey = String(deal?.status || "").toLowerCase();
+      const isNeedsCheck = statusKey === "needs_confirmation" || Boolean(deal?.needs_review);
+      const isFlagged = statusKey === "flagged" || Number(deal?.flag_count || 0) > 0;
+      const isEndingOrEnded = statusKey === "ended" || statusKey === "expired";
+
+      if (statusKey === "removed") return false;
+
+      if (activeFilter === "needs_check") {
+        return isNeedsCheck;
+      }
+
+      if (activeFilter === "ending_ended") {
+        return isEndingOrEnded;
+      }
+
+      if (activeFilter === "flagged") {
+        return isFlagged;
+      }
+
+      if (activeFilter === "all") {
+        return statusKey === "active" || statusKey === "needs_confirmation";
+      }
+
+      return String(deal?.deal_kind || "") === activeFilter;
+    });
+  };
+
   const addSmokeResult = (results, step, passed, message, details = {}) => {
     const entry = {
       step,
@@ -11133,8 +11276,8 @@ export default function App() {
     try {
       let query = supabase
         .from("deal_posts")
-        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
-        .in("status", ["active", "needs_confirmation"])
+        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, discount_percent, discount_amount, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
+        .in("status", ["active", "needs_confirmation", "ended", "expired", "flagged"])
         .order("created_at", { ascending: false })
         .limit(50);
 
@@ -11190,7 +11333,7 @@ export default function App() {
       const [{ data: postedDeals, error: postedDealsError }, { data: confirmations, error: confirmationsError }] = await Promise.all([
         supabase
           .from("deal_posts")
-          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, stores(name)")
+          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, still_active_count, ended_count, flag_count, stores(name)")
           .eq("posted_by", userId)
           .order("created_at", { ascending: false })
           .limit(20),
@@ -12587,35 +12730,12 @@ export default function App() {
     }
 
     const dealPostId = dealPost.id;
-    const isOwnDeal = isOwnDealPost(dealPost);
     const normalizedNote =
       typeof note === "string"
         ? note.trim()
         : typeof dealConfirmationNote === "string"
           ? dealConfirmationNote.trim()
           : "";
-
-    let hasPriorUserConfirmationForDeal = false;
-    if (currentUserProfile?.id) {
-      try {
-        const { count, error: priorConfirmationError } = await supabase
-          .from("deal_post_confirmations")
-          .select("id", { count: "exact", head: true })
-          .eq("deal_post_id", dealPostId)
-          .eq("user_id", currentUserProfile.id);
-
-        if (priorConfirmationError) {
-          console.warn("DEAL_CONFIRMATION_HISTORY_LOOKUP_FAILED", priorConfirmationError);
-          // Fail closed for anti-abuse: if lookup fails, do not award points.
-          hasPriorUserConfirmationForDeal = true;
-        } else {
-          hasPriorUserConfirmationForDeal = Number(count || 0) > 0;
-        }
-      } catch (confirmationHistoryErr) {
-        console.warn("DEAL_CONFIRMATION_HISTORY_LOOKUP_EXCEPTION", confirmationHistoryErr);
-        hasPriorUserConfirmationForDeal = true;
-      }
-    }
 
     setIsSubmittingDealConfirmation(true);
     setActiveDealConfirmationDealId(dealPostId);
@@ -12647,52 +12767,6 @@ export default function App() {
       await loadDealPosts();
       await loadMyDealActivity();
 
-      let confirmationPointsAwarded = 0;
-      if (
-        !isOwnDeal &&
-        isVerifiedUser &&
-        currentUserProfile?.id &&
-        !currentUserProfile?.is_guest &&
-        !hasPriorUserConfirmationForDeal
-      ) {
-        const confirmationPointsByAction = {
-          still_active: DEAL_CONFIRM_ACTIVE_POINTS,
-          deal_ended: DEAL_MARK_ENDED_POINTS,
-          wrong_item: DEAL_FLAG_REVIEW_POINTS,
-          wrong_store: DEAL_FLAG_REVIEW_POINTS,
-          flag_photo: DEAL_FLAG_REVIEW_POINTS,
-        };
-
-        const confirmationEventTypeByAction = {
-          still_active: "deal_confirmed_active",
-          deal_ended: "deal_marked_ended",
-          wrong_item: "deal_flagged_for_review",
-          wrong_store: "deal_flagged_for_review",
-          flag_photo: "deal_flagged_for_review",
-        };
-
-        const pointsToAward = Number(confirmationPointsByAction[String(actionType || "")] || 0);
-        const eventType = confirmationEventTypeByAction[String(actionType || "")] || null;
-
-        if (pointsToAward > 0 && eventType) {
-          const awardResult = await awardDealPointEvent({
-            userId: currentUserProfile.id,
-            eventType,
-            points: pointsToAward,
-            referenceId: `deal_confirmation:${dealPostId}`,
-            metadata: {
-              deal_post_id: dealPostId,
-              action_type: String(actionType || ""),
-            },
-          });
-
-          if (awardResult.awarded) {
-            confirmationPointsAwarded = awardResult.pointsAwarded;
-            await fetchUserPoints();
-          }
-        }
-      }
-
       const successMessageByAction = {
         still_active: "Thanks - deal marked still active.",
         price_changed: "Thanks - deal marked for price review.",
@@ -12702,11 +12776,7 @@ export default function App() {
         flag_photo: "Thanks - photo flagged for review.",
       };
 
-      const successMessageBase = successMessageByAction[String(actionType || "")] || "Thanks for confirming this deal.";
-      const successMessage =
-        confirmationPointsAwarded > 0
-          ? `${successMessageBase} (+${confirmationPointsAwarded} pts)`
-          : successMessageBase;
+      const successMessage = successMessageByAction[String(actionType || "")] || "Thanks for confirming this deal.";
       setDealConfirmationMessage(successMessage);
       setToast({ message: successMessage, type: "success" });
       setError("");
@@ -15229,6 +15299,9 @@ export default function App() {
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
                         const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
                         const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                        const stillActiveCount = Number(deal?.still_active_count || 0);
+                        const endedCount = Number(deal?.ended_count || 0);
+                        const flagCount = Number(deal?.flag_count || 0);
                         return (
                           <div key={String(deal?.id || Math.random())} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 8, background: "#ffffff" }}>
                             <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
@@ -15236,6 +15309,11 @@ export default function App() {
                               {String(deal?.deal_kind || "unknown")} • {statusLabel}
                             </div>
                             <div style={{ fontSize: 12, color: "#475569" }}>Store: {storeText}</div>
+                            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4, fontSize: 11, color: "#334155" }}>
+                              <span>Still active: {stillActiveCount}</span>
+                              <span>Ended: {endedCount}</span>
+                              <span>Flags: {flagCount}</span>
+                            </div>
                             <div style={{ fontSize: 11, color: "#64748b" }}>{formatTimestamp(deal?.created_at)}</div>
                           </div>
                         );
@@ -16099,10 +16177,10 @@ export default function App() {
                 { key: "price_drop", label: "Price Drops" },
                 { key: "clearance", label: "Clearance" },
                 { key: "needs_check", label: "Needs Check" },
+                { key: "ending_ended", label: "Ending/Ended" },
+                { key: "flagged", label: "Flagged" },
               ].map((chip) => {
-                const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
-                  ? activeDealPostView
-                  : "all";
+                const activeFilter = getNormalizedDealFeedFilter(activeDealPostView);
                 const isActive = activeFilter === chip.key;
 
                 return (
@@ -16129,45 +16207,9 @@ export default function App() {
             </div>
 
             {(() => {
-              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
-                ? activeDealPostView
-                : "all";
-
-              const prioritizedDealPosts = [...(Array.isArray(dealPosts) ? dealPosts : [])].sort((a, b) => {
-                const statusRank = (deal) => {
-                  const key = String(deal?.status || "").toLowerCase();
-                  if (key === "active" || key === "needs_confirmation") return 0;
-                  if (key === "ended" || key === "expired" || key === "flagged") return 1;
-                  return 2;
-                };
-
-                const rankDiff = statusRank(a) - statusRank(b);
-                if (rankDiff !== 0) return rankDiff;
-
-                const createdAtA = Date.parse(String(a?.created_at || "")) || 0;
-                const createdAtB = Date.parse(String(b?.created_at || "")) || 0;
-                if (createdAtA !== createdAtB) return createdAtB - createdAtA;
-
-                const stillActiveA = Number(a?.still_active_count || 0);
-                const stillActiveB = Number(b?.still_active_count || 0);
-                return stillActiveB - stillActiveA;
-              });
-
-              const visibleDealPosts = prioritizedDealPosts.filter((deal) => {
-                const statusKey = String(deal?.status || "").toLowerCase();
-                const isNeedsCheck = statusKey === "needs_confirmation" || Boolean(deal?.needs_review);
-
-                if (activeFilter === "needs_check") {
-                  return isNeedsCheck;
-                }
-
-                if (activeFilter === "all") {
-                  const flagCount = Number(deal?.flag_count || 0);
-                  return flagCount < 3;
-                }
-
-                return String(deal?.deal_kind || "") === activeFilter;
-              });
+              const activeFilter = getNormalizedDealFeedFilter(activeDealPostView);
+              const prioritizedDealPosts = sortDealPostsForFeed(dealPosts, activeFilter);
+              const visibleDealPosts = filterDealPostsForFeed(prioritizedDealPosts, activeFilter);
 
               return (
                 <div style={{ ...styles.infoBox, marginBottom: 10, background: "#f8fafc" }}>
@@ -16361,46 +16403,89 @@ export default function App() {
               </div>
             ) : null}
 
+            {shouldShowPhase1SmokeTest ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10, background: "#f8fafc", border: "1px solid #cbd5e1" }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
+                  Real Deal Field Test
+                </div>
+                <div style={{ fontSize: 12, color: "#475569", marginBottom: 8 }}>
+                  Development-only checklist for testing a real sale or promotion flow without relying only on smoke tests.
+                </div>
+
+                <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
+                  {[
+                    "Signed in as verified user",
+                    "Store selected",
+                    "Store followed",
+                    "Real sale/promotion photo captured",
+                    "AI analyzed deal",
+                    "User reviewed/edited deal details",
+                    "Deal posted",
+                    "Deal appeared in Store Feed",
+                    "Community action submitted",
+                    "product_locations not modified by deal post",
+                  ].map((item, index) => (
+                    <div
+                      key={`real-deal-field-test-${index}`}
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        fontSize: 12,
+                        color: "#334155",
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        background: "#ffffff",
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <span style={{ fontWeight: 900, color: "#64748b", minWidth: 18 }}>
+                        {index + 1}.
+                      </span>
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    onClick={() => navigateToScreen("deals")}
+                  >
+                    Go to Store Feed
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    onClick={() => navigateToScreen("postDeal")}
+                  >
+                    Go to Post Deal
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    disabled={isRunningPhase1SmokeTest}
+                    onClick={runPhase1DealPostSmokeTest}
+                  >
+                    Run Phase 1 Smoke Test
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    disabled={isRunningPhase2SmokeTest}
+                    onClick={runPhase2DealConfirmationSmokeTest}
+                  >
+                    Run Phase 2 Smoke Test
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {(() => {
-              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance", "needs_check"].includes(activeDealPostView)
-                ? activeDealPostView
-                : "all";
-
-              const prioritizedDealPosts = [...(Array.isArray(dealPosts) ? dealPosts : [])].sort((a, b) => {
-                const statusRank = (deal) => {
-                  const key = String(deal?.status || "").toLowerCase();
-                  if (key === "active" || key === "needs_confirmation") return 0;
-                  if (key === "ended" || key === "expired" || key === "flagged") return 1;
-                  return 2;
-                };
-
-                const rankDiff = statusRank(a) - statusRank(b);
-                if (rankDiff !== 0) return rankDiff;
-
-                const createdAtA = Date.parse(String(a?.created_at || "")) || 0;
-                const createdAtB = Date.parse(String(b?.created_at || "")) || 0;
-                if (createdAtA !== createdAtB) return createdAtB - createdAtA;
-
-                const stillActiveA = Number(a?.still_active_count || 0);
-                const stillActiveB = Number(b?.still_active_count || 0);
-                return stillActiveB - stillActiveA;
-              });
-
-              const filteredDealPosts = prioritizedDealPosts.filter((deal) => {
-                const statusKey = String(deal?.status || "").toLowerCase();
-                const isNeedsCheck = statusKey === "needs_confirmation" || Boolean(deal?.needs_review);
-
-                if (activeFilter === "needs_check") {
-                  return isNeedsCheck;
-                }
-
-                if (activeFilter === "all") {
-                  const flagCount = Number(deal?.flag_count || 0);
-                  return flagCount < 3;
-                }
-
-                return String(deal?.deal_kind || "") === activeFilter;
-              });
+              const activeFilter = getNormalizedDealFeedFilter(activeDealPostView);
+              const prioritizedDealPosts = sortDealPostsForFeed(dealPosts, activeFilter);
+              const filteredDealPosts = filterDealPostsForFeed(prioritizedDealPosts, activeFilter);
 
               if (isLoadingDealPosts) {
                 return (
@@ -16437,8 +16522,9 @@ export default function App() {
               return (
                 <div style={{ display: "grid", gap: 10, marginBottom: 10 }}>
                   {filteredDealPosts.map((deal) => {
-                    const salePriceText = formatCurrencyValue(deal?.sale_price);
-                    const regularPriceText = formatCurrencyValue(deal?.regular_price);
+                    const dealTitle = getDealCardTitle(deal);
+                    const dealSubtitle = getDealCardSubtitle(deal);
+                    const { salePriceText, regularPriceText, discountText } = getDealCardPriceSummary(deal);
                     const storeName = deal?.stores?.name || selectedStore?.name || "Store";
                     const locationParts = [deal?.aisle, deal?.section, deal?.shelf].filter(Boolean);
                     const needsConfirmation = String(deal?.status || "") === "needs_confirmation" || Boolean(deal?.needs_review);
@@ -16456,6 +16542,8 @@ export default function App() {
                     const endedCount = Number(deal?.ended_count || 0);
                     const flagCount = Number(deal?.flag_count || 0);
                     const confirmationCount = Number(deal?.confirmation_count || 0);
+                    const postedTimeLabel = formatDealPostedTime(deal?.created_at);
+                    const promotionTypeLabel = normalizeDraftText(deal?.promotion_type);
                     const trustLabel =
                       stillActiveCount >= 2 && flagCount === 0
                         ? "Community confirmed"
@@ -16483,138 +16571,216 @@ export default function App() {
                     return (
                       <div
                         key={deal?.id || `${deal?.store_id || "store"}-${deal?.created_at || Math.random()}`}
-                        style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10, background: "#ffffff" }}
+                        style={{
+                          border: "1px solid #dbe4f0",
+                          borderRadius: 18,
+                          overflow: "hidden",
+                          background: "#ffffff",
+                          boxShadow: "0 10px 28px rgba(15, 23, 42, 0.08)",
+                        }}
                       >
-                        {deal?.proof_photo_url ? (
-                          <img
-                            src={deal.proof_photo_url}
-                            alt={deal?.display_title || deal?.product_name || "Deal proof"}
-                            style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 8 }}
-                          />
-                        ) : null}
+                        <div style={{ position: "relative", background: "#e2e8f0" }}>
+                          {deal?.proof_photo_url ? (
+                            <img
+                              src={deal.proof_photo_url}
+                              alt={dealTitle}
+                              style={{ width: "100%", height: 210, objectFit: "cover", display: "block" }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                height: 160,
+                                background: "linear-gradient(135deg, #dbeafe 0%, #f8fafc 100%)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                color: "#475569",
+                                fontSize: 13,
+                                fontWeight: 700,
+                              }}
+                            >
+                              Proof photo unavailable
+                            </div>
+                          )}
 
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
-                          <span style={{ fontSize: 11, fontWeight: 800, color: "#166534", border: "1px solid #86efac", background: "#dcfce7", borderRadius: 999, padding: "2px 8px" }}>
-                            Photo proof
-                          </span>
-                          {needsConfirmation ? (
-                            <span style={{ fontSize: 11, fontWeight: 800, color: "#92400e", border: "1px solid #fcd34d", background: "#fef3c7", borderRadius: 999, padding: "2px 8px" }}>
-                              Needs confirmation
+                          <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#166534", border: "1px solid #86efac", background: "rgba(220, 252, 231, 0.95)", borderRadius: 999, padding: "4px 10px" }}>
+                              Photo proof
                             </span>
-                          ) : null}
-                          <span style={{ fontSize: 11, fontWeight: 700, color: "#1e3a8a", border: "1px solid #bfdbfe", background: "#eff6ff", borderRadius: 999, padding: "2px 8px" }}>
-                            {formatDealKindLabel(deal?.deal_kind)}
-                          </span>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", border: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 999, padding: "2px 8px" }}>
-                            {statusLabel}
-                          </span>
-                          {trustLabel ? (
-                            <span style={{ fontSize: 11, fontWeight: 700, color: "#075985", border: "1px solid #bae6fd", background: "#e0f2fe", borderRadius: 999, padding: "2px 8px" }}>
-                              {trustLabel}
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#0f172a", background: "rgba(255, 255, 255, 0.95)", border: "1px solid rgba(226, 232, 240, 0.95)", borderRadius: 999, padding: "4px 10px" }}>
+                              {postedTimeLabel}
                             </span>
-                          ) : null}
+                          </div>
                         </div>
 
-                        <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
-                          {deal?.display_title || deal?.product_name || "Deal item"}
-                        </div>
-                        {deal?.display_subtitle ? (
-                          <div style={{ fontSize: 13, color: "#334155", marginBottom: 4 }}>
-                            {deal.display_subtitle}
-                          </div>
-                        ) : null}
-                        {deal?.promotion_type && deal.promotion_type !== "unknown" ? (
-                          <div style={{ fontSize: 12, color: "#475569", marginBottom: 4 }}>
-                            Promotion type: {deal.promotion_type}
-                          </div>
-                        ) : null}
-                        {salePriceText ? (
-                          <div style={{ fontSize: 14, fontWeight: 800, color: "#166534", marginBottom: 4 }}>
-                            Sale: {salePriceText}
-                            {regularPriceText ? ` (was ${regularPriceText})` : ""}
-                          </div>
-                        ) : regularPriceText ? (
-                          <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
-                            Regular: {regularPriceText}
-                          </div>
-                        ) : null}
-                        {deal?.sale_terms ? (
-                          <div style={{ fontSize: 12, color: "#475569", marginBottom: 4 }}>
-                            Terms: {deal.sale_terms}
-                          </div>
-                        ) : null}
-                        <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
-                          Store: {storeName}
-                        </div>
-                        {deal?.barcode ? (
-                          <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
-                            Barcode: {deal.barcode}
-                          </div>
-                        ) : null}
-                        {locationParts.length > 0 ? (
-                          <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
-                            {locationParts.join(" • ")}
-                          </div>
-                        ) : null}
-                        <div style={{ marginTop: 8, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
-                          <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
-                            Community check
-                          </div>
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginBottom: 8 }}>
-                            <div style={{ fontSize: 12, color: "#334155" }}>Still active: {stillActiveCount}</div>
-                            <div style={{ fontSize: 12, color: "#334155" }}>Ended reports: {endedCount}</div>
-                            <div style={{ fontSize: 12, color: "#334155" }}>Flags: {flagCount}</div>
-                            <div style={{ fontSize: 12, color: "#334155" }}>Total checks: {confirmationCount}</div>
+                        <div style={{ padding: 14 }}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                            <span style={{ fontSize: 11, fontWeight: 800, color: needsConfirmation ? "#92400e" : "#1e3a8a", border: needsConfirmation ? "1px solid #fcd34d" : "1px solid #bfdbfe", background: needsConfirmation ? "#fef3c7" : "#eff6ff", borderRadius: 999, padding: "3px 9px" }}>
+                              {formatDealKindLabel(deal?.deal_kind)}
+                            </span>
+                            <span style={{ fontSize: 11, fontWeight: 800, color: "#334155", border: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 999, padding: "3px 9px" }}>
+                              {statusLabel}
+                            </span>
+                            {trustLabel ? (
+                              <span style={{ fontSize: 11, fontWeight: 800, color: "#075985", border: "1px solid #bae6fd", background: "#e0f2fe", borderRadius: 999, padding: "3px 9px" }}>
+                                {trustLabel}
+                              </span>
+                            ) : null}
                           </div>
 
-                          {!isVerifiedUser ? (
-                            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
-                              Sign in to confirm deals.
+                          <div style={{ fontSize: 18, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginBottom: 6 }}>
+                            {dealTitle}
+                          </div>
+
+                          <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.4, marginBottom: 10 }}>
+                            {dealSubtitle}
+                          </div>
+
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                              {storeName}
+                            </div>
+                            {promotionTypeLabel && promotionTypeLabel !== "unknown" ? (
+                              <div style={{ fontSize: 11, color: "#64748b", textTransform: "capitalize" }}>
+                                {promotionTypeLabel.replace(/_/g, " ")}
+                              </div>
+                            ) : null}
+                          </div>
+
+                          {(salePriceText || regularPriceText || discountText || normalizeDraftText(deal?.sale_terms)) ? (
+                            <div style={{ border: "1px solid #dcfce7", background: "#f0fdf4", borderRadius: 14, padding: 12, marginBottom: 12 }}>
+                              <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: discountText || regularPriceText ? 6 : 0 }}>
+                                {salePriceText ? (
+                                  <span style={{ fontSize: 22, fontWeight: 900, color: "#166534", lineHeight: 1 }}>
+                                    {salePriceText}
+                                  </span>
+                                ) : null}
+                                {regularPriceText ? (
+                                  <span style={{ fontSize: 13, fontWeight: 700, color: "#64748b", textDecoration: salePriceText ? "line-through" : "none" }}>
+                                    {regularPriceText}
+                                  </span>
+                                ) : null}
+                                {discountText ? (
+                                  <span style={{ fontSize: 11, fontWeight: 900, color: "#166534", border: "1px solid #86efac", background: "#dcfce7", borderRadius: 999, padding: "2px 8px" }}>
+                                    {discountText}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {!salePriceText && normalizeDraftText(deal?.sale_terms) ? (
+                                <div style={{ fontSize: 12, color: "#166534", lineHeight: 1.4 }}>
+                                  {deal.sale_terms}
+                                </div>
+                              ) : null}
                             </div>
                           ) : null}
 
-                          {isVerifiedUser && isOwnStillActiveBlocked ? (
-                            <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
-                              Other shoppers must confirm your deal.
+                          {locationParts.length > 0 ? (
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                              {deal?.aisle ? (
+                                <span style={{ fontSize: 11, fontWeight: 800, color: "#1e3a8a", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 999, padding: "3px 9px" }}>
+                                  Aisle {deal.aisle}
+                                </span>
+                              ) : null}
+                              {deal?.section ? (
+                                <span style={{ fontSize: 11, fontWeight: 800, color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 999, padding: "3px 9px" }}>
+                                  {deal.section}
+                                </span>
+                              ) : null}
+                              {deal?.shelf ? (
+                                <span style={{ fontSize: 11, fontWeight: 800, color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 999, padding: "3px 9px" }}>
+                                  Shelf {deal.shelf}
+                                </span>
+                              ) : null}
                             </div>
                           ) : null}
 
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
-                            {communityActions.map((action) => {
-                              const isActionInFlight = activeInFlightAction === action.actionType;
-                              const isDisabled =
-                                isDealConfirmationInFlight ||
-                                isGuestViewer ||
-                                (action.disableWhenOwnDeal && isOwnStillActiveBlocked) ||
-                                !canConfirmDealPost(deal, action.actionType);
+                          <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: 12, marginTop: 4 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                              <div style={{ fontSize: 13, fontWeight: 900, color: "#0f172a" }}>
+                                  Community check
+                              </div>
+                              <div style={{ fontSize: 11, color: "#64748b" }}>
+                                Posted {postedTimeLabel}
+                              </div>
+                            </div>
 
-                              return (
-                                <button
-                                  key={`${deal?.id || "deal"}-${action.actionType}`}
-                                  type="button"
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
+                              {[
+                                { label: "Still active", value: stillActiveCount, color: "#166534", background: "#f0fdf4", border: "#bbf7d0" },
+                                { label: "Ended", value: endedCount, color: "#92400e", background: "#fffbeb", border: "#fde68a" },
+                                { label: "Flags", value: flagCount, color: "#991b1b", background: "#fef2f2", border: "#fecaca" },
+                                { label: "Checks", value: confirmationCount, color: "#1e3a8a", background: "#eff6ff", border: "#bfdbfe" },
+                              ].map((metric) => (
+                                <div
+                                  key={metric.label}
                                   style={{
-                                    ...styles.secondaryButton,
-                                    width: "100%",
-                                    minHeight: 34,
-                                    marginBottom: 0,
-                                    padding: "0 8px",
-                                    fontSize: 12,
-                                    opacity: isDisabled ? 0.55 : 1,
-                                    cursor: isDisabled ? "not-allowed" : "pointer",
-                                  }}
-                                  disabled={isDisabled}
-                                  onClick={() => {
-                                    handleSubmitDealConfirmation(deal, action.actionType);
+                                    border: `1px solid ${metric.border}`,
+                                    background: metric.background,
+                                    borderRadius: 12,
+                                    padding: "8px 10px",
                                   }}
                                 >
-                                  {isActionInFlight ? "Submitting..." : action.label}
-                                </button>
-                              );
-                            })}
+                                  <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", marginBottom: 2 }}>
+                                    {metric.label}
+                                  </div>
+                                  <div style={{ fontSize: 18, fontWeight: 900, color: metric.color }}>
+                                    {metric.value}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {!isVerifiedUser ? (
+                              <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                                Sign in to confirm deals.
+                              </div>
+                            ) : null}
+
+                            {isVerifiedUser && isOwnStillActiveBlocked ? (
+                              <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
+                                Other shoppers must confirm your deal.
+                              </div>
+                            ) : null}
+
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+                              {communityActions.map((action) => {
+                                const isActionInFlight = activeInFlightAction === action.actionType;
+                                const isDisabled =
+                                  isDealConfirmationInFlight ||
+                                  (action.disableWhenOwnDeal && isOwnStillActiveBlocked) ||
+                                  !canConfirmDealPost(deal, action.actionType);
+
+                                return (
+                                  <button
+                                    key={`${deal?.id || "deal"}-${action.actionType}`}
+                                    type="button"
+                                    style={{
+                                      ...styles.secondaryButton,
+                                      width: "100%",
+                                      minHeight: 38,
+                                      marginBottom: 0,
+                                      padding: "0 10px",
+                                      fontSize: 12,
+                                      fontWeight: 800,
+                                      opacity: isDisabled ? 0.55 : 1,
+                                      cursor: isDisabled ? "not-allowed" : "pointer",
+                                      background: isDisabled ? "#f8fafc" : "#ffffff",
+                                    }}
+                                    disabled={isDisabled}
+                                    onClick={() => {
+                                      if (isGuestViewer) {
+                                        handleSubmitDealConfirmation(deal, action.actionType);
+                                        return;
+                                      }
+                                      handleSubmitDealConfirmation(deal, action.actionType);
+                                    }}
+                                  >
+                                    {isActionInFlight ? "Submitting..." : action.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                        <div style={{ fontSize: 11, color: "#64748b" }}>
-                          Posted: {formatTimestamp(deal?.created_at)}
                         </div>
                       </div>
                     );
