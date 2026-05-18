@@ -10983,6 +10983,73 @@ export default function App() {
     return "Unknown";
   };
 
+  const formatCurrencyValue = (value) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return null;
+    return `$${parsed.toFixed(2)}`;
+  };
+
+  const loadDealPosts = async () => {
+    if (!isVerifiedUser) {
+      setDealPosts([]);
+      setDealFeedMessage("Sign in to follow stores and receive updates.");
+      setIsLoadingDealPosts(false);
+      return;
+    }
+
+    const followedIds = (followedStoreIds || [])
+      .map((id) => String(id || "").trim())
+      .filter(Boolean);
+    const selectedStoreId = String(selectedStore?.id || "").trim();
+
+    if (!followedIds.length && !selectedStoreId) {
+      setDealPosts([]);
+      setDealFeedMessage("Follow stores to see local deal posts here.");
+      setIsLoadingDealPosts(false);
+      return;
+    }
+
+    setIsLoadingDealPosts(true);
+
+    try {
+      let query = supabase
+        .from("deal_posts")
+        .select("id, store_id, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, stores(name)")
+        .in("status", ["active", "needs_confirmation"])
+        .order("created_at", { ascending: false })
+        .limit(50);
+
+      if (followedIds.length > 0) {
+        query = query.in("store_id", followedIds);
+      } else if (selectedStoreId) {
+        query = query.eq("store_id", selectedStoreId);
+      }
+
+      const { data, error: dealPostsError } = await query;
+
+      if (dealPostsError) {
+        throw dealPostsError;
+      }
+
+      const rows = Array.isArray(data) ? data : [];
+      setDealPosts(rows);
+
+      if (!rows.length) {
+        setDealFeedMessage("No deal posts yet. Be the first to post a photo-verified deal.");
+      } else if (!followedIds.length && selectedStoreId) {
+        setDealFeedMessage("Previewing selected store deals. Follow this store to receive updates.");
+      } else {
+        setDealFeedMessage("");
+      }
+    } catch (err) {
+      console.warn("LOAD_DEAL_POSTS_ERROR", err?.message || err);
+      setDealPosts([]);
+      setDealFeedMessage("Could not load deal posts right now.");
+    } finally {
+      setIsLoadingDealPosts(false);
+    }
+  };
+
   const handleDealPhotoSelected = (event) => {
     const file = event?.target?.files?.[0] || null;
     if (!file) return;
@@ -11245,11 +11312,8 @@ export default function App() {
 
       resetDealPostDraft();
       setToast({ message: "Deal posted for shoppers following this store.", type: "success" });
+      await loadDealPosts();
       setAppScreen("deals");
-
-      if (typeof window !== "undefined" && typeof window.loadDealPosts === "function") {
-        await window.loadDealPosts();
-      }
     } catch (err) {
       console.error("CREATE_DEAL_POST_ERROR", err);
       setDealPostError(err?.message || "Could not post this deal right now.");
@@ -11267,6 +11331,11 @@ export default function App() {
     setFollowedStoreIds([]);
     setIsLoadingFollowedStores(false);
   }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
+
+  useEffect(() => {
+    if (activeScreen !== "deals") return;
+    loadDealPosts();
+  }, [activeScreen, isVerifiedUser, followedStoreIds, selectedStore?.id]);
 
   const handleUpdateProfilePoints = async (earnedPoints) => {
     if (!currentUserProfile || earnedPoints <= 0) return;
@@ -14511,6 +14580,42 @@ export default function App() {
               Photo-verified sales, promotions, price drops, and clearance finds from stores you follow.
             </div>
 
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+              {[
+                { key: "all", label: "All" },
+                { key: "item_sale", label: "Sales" },
+                { key: "promotion", label: "Promotions" },
+                { key: "price_drop", label: "Price Drops" },
+                { key: "clearance", label: "Clearance" },
+              ].map((chip) => {
+                const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance"].includes(activeDealPostView)
+                  ? activeDealPostView
+                  : "all";
+                const isActive = activeFilter === chip.key;
+
+                return (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => setActiveDealPostView(chip.key)}
+                    style={{
+                      ...styles.secondaryButton,
+                      width: "auto",
+                      minHeight: 30,
+                      marginBottom: 0,
+                      padding: "0 10px",
+                      fontSize: 12,
+                      background: isActive ? "#dbeafe" : "#f8fafc",
+                      border: isActive ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+                      color: isActive ? "#1e3a8a" : "#0f172a",
+                    }}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {isLoadingFollowedStores ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 Loading followed stores...
@@ -14554,10 +14659,133 @@ export default function App() {
               </div>
             ) : null}
 
+            {(() => {
+              const activeFilter = ["all", "item_sale", "promotion", "price_drop", "clearance"].includes(activeDealPostView)
+                ? activeDealPostView
+                : "all";
+
+              const filteredDealPosts = activeFilter === "all"
+                ? dealPosts
+                : dealPosts.filter((deal) => String(deal?.deal_kind || "") === activeFilter);
+
+              if (isLoadingDealPosts) {
+                return (
+                  <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                    Loading deal posts...
+                  </div>
+                );
+              }
+
+              if (!filteredDealPosts.length) {
+                return (
+                  <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                    No deal posts yet. Be the first to post a photo-verified deal.
+                  </div>
+                );
+              }
+
+              return (
+                <div style={{ display: "grid", gap: 10, marginBottom: 10 }}>
+                  {filteredDealPosts.map((deal) => {
+                    const salePriceText = formatCurrencyValue(deal?.sale_price);
+                    const regularPriceText = formatCurrencyValue(deal?.regular_price);
+                    const storeName = deal?.stores?.name || selectedStore?.name || "Store";
+                    const locationParts = [deal?.aisle, deal?.section, deal?.shelf].filter(Boolean);
+                    const needsConfirmation = String(deal?.status || "") === "needs_confirmation" || Boolean(deal?.needs_review);
+
+                    return (
+                      <div
+                        key={deal?.id || `${deal?.store_id || "store"}-${deal?.created_at || Math.random()}`}
+                        style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10, background: "#ffffff" }}
+                      >
+                        {deal?.proof_photo_url ? (
+                          <img
+                            src={deal.proof_photo_url}
+                            alt={deal?.display_title || deal?.product_name || "Deal proof"}
+                            style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 8 }}
+                          />
+                        ) : null}
+
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                          <span style={{ fontSize: 11, fontWeight: 800, color: "#166534", border: "1px solid #86efac", background: "#dcfce7", borderRadius: 999, padding: "2px 8px" }}>
+                            Photo proof
+                          </span>
+                          {needsConfirmation ? (
+                            <span style={{ fontSize: 11, fontWeight: 800, color: "#92400e", border: "1px solid #fcd34d", background: "#fef3c7", borderRadius: 999, padding: "2px 8px" }}>
+                              Needs confirmation
+                            </span>
+                          ) : null}
+                          <span style={{ fontSize: 11, fontWeight: 700, color: "#1e3a8a", border: "1px solid #bfdbfe", background: "#eff6ff", borderRadius: 999, padding: "2px 8px" }}>
+                            {formatDealKindLabel(deal?.deal_kind)}
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: "#334155", border: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 999, padding: "2px 8px" }}>
+                            {String(deal?.status || "active")}
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
+                          {deal?.display_title || deal?.product_name || "Deal item"}
+                        </div>
+                        {deal?.display_subtitle ? (
+                          <div style={{ fontSize: 13, color: "#334155", marginBottom: 4 }}>
+                            {deal.display_subtitle}
+                          </div>
+                        ) : null}
+                        {deal?.promotion_type && deal.promotion_type !== "unknown" ? (
+                          <div style={{ fontSize: 12, color: "#475569", marginBottom: 4 }}>
+                            Promotion type: {deal.promotion_type}
+                          </div>
+                        ) : null}
+                        {salePriceText ? (
+                          <div style={{ fontSize: 14, fontWeight: 800, color: "#166534", marginBottom: 4 }}>
+                            Sale: {salePriceText}
+                            {regularPriceText ? ` (was ${regularPriceText})` : ""}
+                          </div>
+                        ) : regularPriceText ? (
+                          <div style={{ fontSize: 13, color: "#475569", marginBottom: 4 }}>
+                            Regular: {regularPriceText}
+                          </div>
+                        ) : null}
+                        {deal?.sale_terms ? (
+                          <div style={{ fontSize: 12, color: "#475569", marginBottom: 4 }}>
+                            Terms: {deal.sale_terms}
+                          </div>
+                        ) : null}
+                        <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
+                          Store: {storeName}
+                        </div>
+                        {deal?.barcode ? (
+                          <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
+                            Barcode: {deal.barcode}
+                          </div>
+                        ) : null}
+                        {locationParts.length > 0 ? (
+                          <div style={{ fontSize: 12, color: "#334155", marginBottom: 2 }}>
+                            {locationParts.join(" • ")}
+                          </div>
+                        ) : null}
+                        <div style={{ fontSize: 11, color: "#64748b" }}>
+                          Posted: {formatTimestamp(deal?.created_at)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               style={{ ...styles.primaryButton, width: "100%", minHeight: 44, marginBottom: 0 }}
-              onClick={() => navigateToScreen("postDeal")}
+              onClick={() => {
+                if (!canPostDeals) {
+                  setLoginMode("signIn");
+                  setAuthError("Sign in to post verified deals for other shoppers.");
+                  setShowLoginModal(true);
+                  return;
+                }
+                navigateToScreen("postDeal");
+              }}
             >
               Post a Deal
             </button>
