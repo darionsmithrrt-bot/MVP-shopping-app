@@ -1415,6 +1415,7 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [activeScreen, setActiveScreen] = useState("landing");
+  const [landingCardsVisible, setLandingCardsVisible] = useState(false);
   const [loginForm, setLoginForm] = useState({
     username: "",
     password: "",
@@ -3585,6 +3586,21 @@ export default function App() {
     shoppingListItems.length,
     selectedStore?.id,
   ]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") {
+      setLandingCardsVisible(false);
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      setLandingCardsVisible(true);
+    }, 30);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [activeScreen]);
 
   useEffect(() => {
     if (!hasHydratedLocalShoppingList) return;
@@ -15443,7 +15459,7 @@ export default function App() {
           </div>
 
           {/* -- My Deal Activity -- */}
-          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
+          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deal Activity</div>
 
             {!isVerifiedUser ? (
@@ -15488,7 +15504,7 @@ export default function App() {
                         const endedCount = Number(deal?.ended_count || 0);
                         const flagCount = Number(deal?.flag_count || 0);
                         return (
-                          <div key={String(deal?.id || Math.random())} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 8, background: "#ffffff" }}>
+                          <div key={String(deal?.id || Math.random())} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#fde047", boxShadow: "4px 4px 0 #111827" }}>
                             <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
                             <div style={{ fontSize: 12, color: "#475569" }}>
                               {String(deal?.deal_kind || "unknown")} • {statusLabel}
@@ -15516,7 +15532,7 @@ export default function App() {
                   ) : (
                     <div style={{ display: "grid", gap: 6 }}>
                       {myDealConfirmations.slice(0, 20).map((confirmation) => (
-                        <div key={String(confirmation?.id || Math.random())} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 8, background: "#ffffff" }}>
+                        <div key={String(confirmation?.id || Math.random())} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#dbeafe", boxShadow: "4px 4px 0 #111827" }}>
                           <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>
                             {String(confirmation?.action_type || "unknown")}
                           </div>
@@ -15534,7 +15550,7 @@ export default function App() {
           </div>
 
           {/* ── Store context ── */}
-          <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
+          <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>Current Store</div>
             {selectedStore ? (
               <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
@@ -15553,7 +15569,7 @@ export default function App() {
           </div>
 
           {/* ── Desired Shopping List & Route summary ── */}
-          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
+          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>Desired Shopping List</div>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
               <div style={{ fontSize: 13, color: "#0f172a" }}>Items: <strong>{listCount}</strong></div>
@@ -15762,132 +15778,132 @@ export default function App() {
             </button>
           </div>
 
-          <h1 style={styles.introTitle}>Find Anything in Seconds</h1>
-          <p style={styles.introTagline}>
-            Aisle. Shelf. Done.
+          <h1 style={{ ...styles.introTitle, fontSize: 46, lineHeight: 0.95, letterSpacing: "-1.8px", marginBottom: 10 }}>
+            REAL DEALS. REAL SHOPPERS.
+          </h1>
+          <p style={{ ...styles.introTagline, fontSize: 15, fontWeight: 700, color: "#111827", marginBottom: 16 }}>
+            Post photo-proof sales, follow stores, and help your community confirm what’s still active.
           </p>
 
-          <button
-            style={styles.introPrimaryButton}
-            onClick={handleStartShoppingSmarter}
-          >
-            Start Shopping Smarter
-          </button>
+          <div style={{
+            width: "100%",
+            display: "grid",
+            gap: 12,
+            marginTop: 4,
+            marginBottom: 6,
+          }}>
+            {[
+              {
+                title: "Live Store Feed",
+                description: "See latest deals, confirmations, and what shoppers say is still active right now.",
+                buttonLabel: "Open Store Feed",
+                action: () => navigateToScreen("deals"),
+                cardColor: "#fef08a",
+                sticker: "LIVE",
+              },
+              {
+                title: "Post a Deal",
+                description: "Share photo-proof sales in seconds so your area sees what is actually worth the trip.",
+                buttonLabel: "Post Deal",
+                action: () => navigateToScreen("postDeal"),
+                cardColor: "#86efac",
+                sticker: "NEW",
+              },
+              {
+                title: "Scan While Shopping",
+                description: "Scan items in-store, confirm prices, and build your in-store cart while you walk aisles.",
+                buttonLabel: "Start Scanning",
+                action: () => navigateToScreen("identify"),
+                cardColor: "#93c5fd",
+                sticker: "SCAN",
+              },
+              {
+                title: "Follow Stores",
+                description: "Choose your stores and follow them to prioritize nearby deals and local updates.",
+                buttonLabel: "Choose Stores",
+                action: () => navigateToScreen("store"),
+                cardColor: "#f9a8d4",
+                sticker: "LOCAL",
+              },
+            ].map((card, index) => (
+              <div
+                key={card.title}
+                style={{
+                  position: "relative",
+                  textAlign: "left",
+                  background: card.cardColor,
+                  border: "3px solid #111111",
+                  borderRadius: 18,
+                  padding: "14px 14px 16px",
+                  boxShadow: "6px 6px 0 #111111",
+                  transform: landingCardsVisible ? "translateY(0)" : "translateY(18px)",
+                  opacity: landingCardsVisible ? 1 : 0,
+                  transition: "transform 280ms ease " + (index * 90) + "ms, opacity 280ms ease " + (index * 90) + "ms",
+                }}
+              >
+                <div
+                  style={{
+                    position: "absolute",
+                    top: -12,
+                    right: 10,
+                    background: "#ffffff",
+                    border: "3px solid #111111",
+                    borderRadius: 999,
+                    padding: "3px 10px",
+                    fontSize: 11,
+                    fontWeight: 900,
+                    letterSpacing: "0.05em",
+                    transform: "rotate(-6deg)",
+                  }}
+                >
+                  {card.sticker}
+                </div>
 
-          {(() => {
-            const { points, next, progress } = getNextLevelProgress();
-            return (
-              <div style={{
-                background: "linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%)",
-                border: "1.5px solid #c7f3ed",
-                borderRadius: 16,
-                padding: "16px 16px 14px",
-                margin: "12px 0",
-                textAlign: "left",
-              }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 28, lineHeight: 1 }}>{getUserLevelEmoji()}</span>
-                    <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Your Rank</div>
-                      <div style={{ fontSize: 15, fontWeight: 900, color: "#0f172a", lineHeight: 1.2 }}>{getUserLevelTitle()}</div>
-                    </div>
-                  </div>
-                  <div style={{ background: "linear-gradient(90deg, #14b8a6, #6366f1)", borderRadius: 20, padding: "4px 12px" }}>
-                    <span style={{ fontSize: 14, fontWeight: 800, color: "#ffffff" }}>{points} pts</span>
-                  </div>
+                <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1.05, color: "#111111", marginBottom: 8 }}>
+                  {card.title}
                 </div>
-                <div style={{ background: "#dbeafe", borderRadius: 999, height: 10, overflow: "hidden", marginBottom: 6 }}>
-                  <div style={{ width: `${progress}%`, background: "linear-gradient(90deg, #14b8a6, #6366f1)", height: "100%", borderRadius: 999, transition: "width 0.5s ease" }} />
+                <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.45, color: "#1f2937", marginBottom: 12 }}>
+                  {card.description}
                 </div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>
-                  {progress}% toward next level{points < 500 ? ` — ${next - points} pts to go` : " — Max level reached! 🎉"}
-                </div>
+
+                <button
+                  type="button"
+                  style={{
+                    width: "100%",
+                    minHeight: 48,
+                    borderRadius: 12,
+                    border: "3px solid #111111",
+                    background: "#ffffff",
+                    color: "#111111",
+                    fontSize: 14,
+                    fontWeight: 900,
+                    cursor: "pointer",
+                    boxShadow: "4px 4px 0 #111111",
+                  }}
+                  onClick={card.action}
+                >
+                  {card.buttonLabel}
+                </button>
               </div>
-            );
-          })()}
+            ))}
+          </div>
 
           <button
-            style={styles.introSecondaryButton}
+            style={{
+              ...styles.introSecondaryButton,
+              marginTop: 12,
+              border: "3px solid #111111",
+              boxShadow: "4px 4px 0 #111111",
+              fontWeight: 900,
+              background: "#ffffff",
+            }}
             onClick={() => setShowOnboarding(true)}
           >
-            How it works
+            How It Works
           </button>
 
-          <div style={styles.introCommunityCard}>
-            <div style={styles.introCommunityTitle}>Can’t find an item?</div>
-
-            <button
-              style={styles.introCommunityButton}
-              onClick={async () => {
-                if (authUser && !currentUserProfile) {
-                  await loadOrCreateSupabaseProfile(authUser);
-                }
-
-                if (!authUser && !currentUserProfile) {
-                  setAuthError("Sign in or continue as guest to request help finding an item.");
-                  setShowOnboarding(false);
-                  setShowLoginModal(true);
-                  return;
-                }
-
-                setShowOnboarding(false);
-                setShowLoginModal(false);
-                setShowItemRequestModal(true);
-              }}
-            >
-              Request Help Finding an Item
-            </button>
-
-            <p style={styles.introCommunityText}>
-              Tell the community what you’re looking for. If another shopper sees it, they can submit the aisle, shelf, price, or store location.
-            </p>
-          </div>
-
-          <div style={{ width: "100%", marginTop: 12, marginBottom: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
-              <span style={{ fontSize: 18 }}>&#x1F3AF;</span>
-              <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a" }}>Today’s Missions</div>
-            </div>
-
-            <div style={{ display: "grid", gap: 10 }}>
-              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: "12px 14px", textAlign: "left" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 18 }}>&#x1F4CD;</span>
-                    <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>Map 1 item location</div>
-                  </div>
-                  <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 800, color: "#16a34a" }}>+10 pts</div>
-                </div>
-                <div style={{ fontSize: 12, color: "#64748b", paddingLeft: 26 }}>Add aisle, section, and shelf.</div>
-              </div>
-
-              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: "12px 14px", textAlign: "left" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 18 }}>&#x2705;</span>
-                    <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>Confirm a location</div>
-                  </div>
-                  <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 800, color: "#16a34a" }}>+3 pts</div>
-                </div>
-                <div style={{ fontSize: 12, color: "#64748b", paddingLeft: 26 }}>Help verify another shopper’s find.</div>
-              </div>
-
-              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: "12px 14px", textAlign: "left" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 18 }}>&#x270F;&#xFE0F;</span>
-                    <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>Improve product details</div>
-                  </div>
-                  <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 800, color: "#16a34a" }}>+5 pts</div>
-                </div>
-                <div style={{ fontSize: 12, color: "#64748b", paddingLeft: 26 }}>Correct name, brand, size, or quantity.</div>
-              </div>
-            </div>
-          </div>
-
-          <p style={styles.introFooter}>
-            Photo-first shopping intelligence powered by community contributions.
+          <p style={{ ...styles.introFooter, color: "#111827", fontWeight: 700 }}>
+            Built by shoppers in real stores, one verified deal at a time.
           </p>
 
           {showItemRequestModal && (
@@ -16807,11 +16823,11 @@ export default function App() {
                       <div
                         key={deal?.id || `${deal?.store_id || "store"}-${deal?.created_at || Math.random()}`}
                         style={{
-                          border: "1px solid #dbe4f0",
-                          borderRadius: 18,
+                          border: "3px solid #111827",
+                          borderRadius: 10,
                           overflow: "hidden",
                           background: "#ffffff",
-                          boxShadow: "0 10px 28px rgba(15, 23, 42, 0.08)",
+                          boxShadow: "6px 6px 0 #111827",
                         }}
                       >
                         <div style={{ position: "relative", background: "#e2e8f0" }}>
@@ -16825,13 +16841,13 @@ export default function App() {
                             <div
                               style={{
                                 height: 160,
-                                background: "linear-gradient(135deg, #dbeafe 0%, #f8fafc 100%)",
+                                background: "#dbeafe",
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "center",
-                                color: "#475569",
+                                color: "#111827",
                                 fontSize: 13,
-                                fontWeight: 700,
+                                fontWeight: 900,
                               }}
                             >
                               Proof photo unavailable
@@ -16839,10 +16855,10 @@ export default function App() {
                           )}
 
                           <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
-                            <span style={{ fontSize: 11, fontWeight: 900, color: "#166534", border: "1px solid #86efac", background: "rgba(220, 252, 231, 0.95)", borderRadius: 999, padding: "4px 10px" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", border: "2px solid #111827", background: "#22c55e", borderRadius: 10, padding: "4px 10px" }}>
                               Photo proof
                             </span>
-                            <span style={{ fontSize: 11, fontWeight: 900, color: "#0f172a", background: "rgba(255, 255, 255, 0.95)", border: "1px solid rgba(226, 232, 240, 0.95)", borderRadius: 999, padding: "4px 10px" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "2px solid #111827", borderRadius: 10, padding: "4px 10px" }}>
                               {postedTimeLabel}
                             </span>
                           </div>
@@ -16929,7 +16945,7 @@ export default function App() {
                             </div>
                           ) : null}
 
-                          <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: 12, marginTop: 4 }}>
+                            <div style={{ borderTop: "2px solid #111827", paddingTop: 12, marginTop: 4 }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
                               <div style={{ fontSize: 13, fontWeight: 900, color: "#0f172a" }}>
                                   Community check
@@ -16980,6 +16996,15 @@ export default function App() {
                             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
                               {communityActions.map((action) => {
                                 const isActionInFlight = activeInFlightAction === action.actionType;
+                                const toneByAction = {
+                                  still_active: "#22c55e",
+                                  price_changed: "#3b82f6",
+                                  deal_ended: "#ef4444",
+                                  wrong_item: "#ef4444",
+                                  wrong_store: "#ef4444",
+                                  flag_photo: "#fde047",
+                                };
+                                const actionTone = toneByAction[action.actionType] || "#ffffff";
                                 const isDisabled =
                                   isDealConfirmationInFlight ||
                                   (action.disableWhenOwnDeal && isOwnStillActiveBlocked) ||
@@ -16996,10 +17021,13 @@ export default function App() {
                                       marginBottom: 0,
                                       padding: "0 10px",
                                       fontSize: 12,
-                                      fontWeight: 800,
+                                      fontWeight: 900,
                                       opacity: isDisabled ? 0.55 : 1,
                                       cursor: isDisabled ? "not-allowed" : "pointer",
-                                      background: isDisabled ? "#f8fafc" : "#ffffff",
+                                      border: "2px solid #111827",
+                                      boxShadow: "3px 3px 0 #111827",
+                                      color: "#111827",
+                                      background: isDisabled ? "#e5e7eb" : actionTone,
                                     }}
                                     disabled={isDisabled}
                                     onClick={() => {
@@ -20605,19 +20633,31 @@ export default function App() {
 }
 
 // ============================================================================
-// STYLES - MVP Brand Design System
+// STYLES - Neo-Brutalist Design System
 // ============================================================================
 
-const MVP_GRADIENT = "linear-gradient(135deg, #22c55e 0%, #14b8a6 50%, #3b82f6 100%)";
-const MVP_GRADIENT_HOVER = "linear-gradient(135deg, #16a34a 0%, #0d9488 50%, #2563eb 100%)";
+// Design Tokens
+const NEO_BLACK = "#111827";
+const NEO_SHADOW = "6px 6px 0 #111827";
+const NEO_SHADOW_SM = "4px 4px 0 #111827";
+const NEO_ELECTRIC_GREEN = "#22FF55";
+const NEO_DEAL_YELLOW = "#FFE600";
+const NEO_WARNING_RED = "#FF2222";
+const NEO_INFO_BLUE = "#2563EB";
+const NEO_BORDER = "3px solid #111827";
+const NEO_BORDER_SM = "2px solid #111827";
+const NEO_FONT = "'Arial Black', 'Impact', 'Helvetica Neue', Arial, sans-serif";
+// Legacy alias kept for any inline references
+const MVP_GRADIENT = NEO_ELECTRIC_GREEN;
+const MVP_GRADIENT_HOVER = "#16e648";
 
 const styles = {
   page: {
     minHeight: "100vh",
-    background: "linear-gradient(160deg, #f0fdf4 0%, #f0fdfa 40%, #eff6ff 100%)",
-    color: "#0f172a",
+    background: "#F8F8F8",
+    color: "#111827",
     padding: 20,
-    fontFamily: "system-ui, -apple-system, sans-serif",
+    fontFamily: NEO_FONT,
   },
   container: {
     maxWidth: 480,
@@ -20628,16 +20668,16 @@ const styles = {
     justifyContent: "center",
     alignItems: "center",
     height: "100vh",
-    background: "linear-gradient(160deg, #f0fdf4 0%, #f0fdfa 40%, #eff6ff 100%)",
+    background: "#F8F8F8",
   },
   cardLarge: {
     width: "90%",
     maxWidth: "400px",
     padding: "28px 24px",
-    borderRadius: "24px",
-    background: "#fff",
-    boxShadow: "0 8px 40px rgba(59,130,246,0.10), 0 2px 8px rgba(0,0,0,0.06)",
-    border: "1px solid #e2e8f0",
+    borderRadius: 8,
+    background: "#ffffff",
+    boxShadow: NEO_SHADOW,
+    border: NEO_BORDER,
   },
   introPage: {
     minHeight: "100vh",
@@ -20645,17 +20685,16 @@ const styles = {
     alignItems: "center",
     justifyContent: "center",
     padding: "24px 18px",
-    background: "radial-gradient(circle at top, rgba(20,184,166,0.24) 0%, rgba(20,184,166,0) 32%), linear-gradient(160deg, #064e3b 0%, #10b981 34%, #14b8a6 66%, #2563eb 100%)",
+    background: "#E8FFF0",
   },
   introHeroCard: {
     width: "100%",
     maxWidth: 420,
-    padding: 28,
-    borderRadius: 28,
-    background: "linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.84) 100%)",
-    border: "1px solid rgba(255,255,255,0.45)",
-    boxShadow: "0 24px 60px rgba(15,23,42,0.28), inset 0 1px 0 rgba(255,255,255,0.6)",
-    backdropFilter: "blur(18px)",
+    padding: 22,
+    borderRadius: 8,
+    background: "#ffffff",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW,
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
@@ -20673,27 +20712,26 @@ const styles = {
     width: 54,
     height: 54,
     objectFit: "contain",
-    borderRadius: 12,
-    filter: "drop-shadow(0 6px 12px rgba(15,23,42,0.2))",
+    borderRadius: 8,
+    border: NEO_BORDER_SM,
   },
   leaderboardHeaderButton: {
-    border: "1px solid #cbd5e1",
+    border: NEO_BORDER,
     background: "#ffffff",
-    color: "#0f172a",
+    color: "#111827",
     minHeight: 40,
     padding: "0 14px",
-    borderRadius: 999,
+    borderRadius: 6,
     fontSize: 13,
-    fontWeight: 700,
+    fontWeight: 900,
     cursor: "pointer",
-    boxShadow: "0 4px 10px rgba(15,23,42,0.1)",
+    boxShadow: NEO_SHADOW_SM,
   },
   introLogo: {
     width: 126,
     height: 126,
     objectFit: "contain",
     marginBottom: 12,
-    filter: "drop-shadow(0 14px 24px rgba(15,23,42,0.24))",
   },
   introTitle: {
     fontSize: 44,
@@ -20701,102 +20739,109 @@ const styles = {
     fontWeight: 900,
     letterSpacing: "-1.5px",
     margin: "0 0 8px",
-    color: "#0f172a",
+    color: "#111827",
+    textTransform: "uppercase",
   },
   introSubtitle: {
     fontSize: 22,
     lineHeight: 1.2,
-    fontWeight: 800,
-    color: "#064e3b",
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 12,
   },
   introTagline: {
     fontSize: 15,
     lineHeight: 1.7,
-    color: "#334155",
+    color: "#374151",
+    fontWeight: 700,
     margin: "0 0 20px",
     maxWidth: 320,
   },
   introInput: {
     width: "100%",
     minHeight: 54,
-    borderRadius: 18,
-    border: "1.5px solid rgba(15,23,42,0.12)",
-    background: "rgba(255,255,255,0.92)",
-    color: "#0f172a",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
     padding: "0 16px",
     fontSize: 16,
-    fontWeight: 600,
+    fontWeight: 700,
     marginBottom: 14,
     boxSizing: "border-box",
-    boxShadow: "inset 0 1px 2px rgba(15,23,42,0.06)",
   },
   introPrimaryButton: {
     width: "100%",
     minHeight: 56,
-    borderRadius: 18,
-    border: "none",
-    background: "linear-gradient(135deg, #064e3b 0%, #10b981 34%, #14b8a6 68%, #2563eb 100%)",
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: 800,
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    fontSize: 17,
+    fontWeight: 900,
     cursor: "pointer",
-    boxShadow: "0 14px 28px rgba(6,78,59,0.22)",
+    boxShadow: NEO_SHADOW,
     marginBottom: 12,
+    textTransform: "uppercase",
+    letterSpacing: "0.5px",
   },
   introSecondaryButton: {
     width: "100%",
     minHeight: 54,
-    borderRadius: 18,
-    border: "1.5px solid rgba(15,23,42,0.10)",
-    background: "rgba(255,255,255,0.8)",
-    color: "#0f172a",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
     fontSize: 15,
-    fontWeight: 800,
+    fontWeight: 900,
     cursor: "pointer",
-    boxShadow: "0 8px 18px rgba(15,23,42,0.08)",
+    boxShadow: NEO_SHADOW_SM,
   },
   introCommunityCard: {
     width: "100%",
     marginTop: 14,
     marginBottom: 4,
     padding: "16px 14px",
-    borderRadius: 18,
-    background: "#ffffff",
-    border: "1px solid #dbeafe",
-    boxShadow: "0 8px 22px rgba(15,23,42,0.08)",
+    borderRadius: 8,
+    background: "#FFFDE0",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   introCommunityTitle: {
     fontSize: 17,
-    fontWeight: 800,
-    color: "#0f172a",
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 10,
     textAlign: "left",
+    textTransform: "uppercase",
   },
   introCommunityButton: {
     width: "100%",
     minHeight: 46,
-    borderRadius: 14,
-    border: "none",
-    background: "linear-gradient(135deg, #10b981 0%, #2563eb 100%)",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: NEO_INFO_BLUE,
     color: "#ffffff",
     fontSize: 14,
-    fontWeight: 800,
+    fontWeight: 900,
     cursor: "pointer",
     marginBottom: 10,
-    boxShadow: "0 8px 18px rgba(37,99,235,0.2)",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   introCommunityText: {
     margin: 0,
     fontSize: 13,
     lineHeight: 1.6,
-    color: "#475569",
+    color: "#374151",
+    fontWeight: 700,
     textAlign: "left",
   },
   introFooter: {
     fontSize: 12,
     lineHeight: 1.6,
-    color: "#475569",
+    color: "#374151",
+    fontWeight: 700,
     margin: "16px 0 0",
     maxWidth: 300,
   },
@@ -20809,10 +20854,10 @@ const styles = {
   onboardingStepCard: {
     textAlign: "left",
     padding: "18px 16px",
-    borderRadius: 20,
-    background: "linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(248,250,252,0.96) 100%)",
-    border: "1px solid rgba(20,184,166,0.14)",
-    boxShadow: "0 10px 24px rgba(15,23,42,0.08)",
+    borderRadius: 8,
+    background: "#ffffff",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   topRightIconContainer: {
     position: "absolute",
@@ -20821,15 +20866,15 @@ const styles = {
     zIndex: 10,
   },
   loginIconButton: {
-    fontSize: 18,
-    fontWeight: 800,
-    color: "#0f172a",
+    fontSize: 16,
+    fontWeight: 900,
+    color: "#111827",
     background: "#ffffff",
-    borderRadius: "50%",
+    borderRadius: 8,
     width: 44,
     height: 44,
-    border: "1px solid #cbd5e1",
-    boxShadow: "0 6px 16px rgba(15, 23, 42, 0.12)",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
@@ -20841,46 +20886,56 @@ const styles = {
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: "rgba(0,0,0,0.65)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     zIndex: 1000,
   },
   modalCard: {
-    background: "white",
-    borderRadius: 20,
+    background: "#ffffff",
+    borderRadius: 8,
     padding: 24,
     width: "85%",
     maxWidth: 400,
     position: "relative",
-    boxShadow: "0 10px 30px rgba(0,0,0,0.2)",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
+    fontSize: 22,
+    fontWeight: 900,
     marginBottom: 16,
     textAlign: "center",
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   modalInput: {
     width: "100%",
     padding: 12,
     marginBottom: 12,
-    borderRadius: 10,
-    border: "1px solid #ccc",
+    borderRadius: 6,
+    border: NEO_BORDER,
     fontSize: 16,
+    fontWeight: 700,
+    color: "#111827",
+    background: "#ffffff",
     boxSizing: "border-box",
   },
   modalPrimaryButton: {
     width: "100%",
     padding: 14,
-    borderRadius: 12,
-    border: "none",
-    background: "linear-gradient(135deg, #10b981, #2563eb)",
-    color: "white",
-    fontWeight: "bold",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    fontWeight: 900,
+    fontSize: 15,
     marginBottom: 10,
     cursor: "pointer",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   authModeToggleRow: {
     display: "grid",
@@ -20889,71 +20944,86 @@ const styles = {
     marginBottom: 12,
   },
   authModeToggleButton: {
-    minHeight: 36,
-    borderRadius: 10,
-    border: "1px solid #cbd5e1",
-    background: "#f8fafc",
-    color: "#334155",
-    fontSize: 12,
+    minHeight: 40,
+    borderRadius: 6,
+    border: NEO_BORDER_SM,
+    background: "#F8F8F8",
+    color: "#374151",
+    fontSize: 13,
     fontWeight: 700,
     cursor: "pointer",
   },
   authModeToggleButtonActive: {
-    background: "#e0f2fe",
-    border: "1px solid #7dd3fc",
-    color: "#0c4a6e",
+    background: "#111827",
+    border: NEO_BORDER_SM,
+    color: "#ffffff",
   },
   modalSecondaryButton: {
     width: "100%",
     padding: 12,
-    borderRadius: 12,
-    border: "1px solid #cbd5e1",
-    background: "#f9fafb",
-    color: "#0f172a",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
+    fontWeight: 700,
     cursor: "pointer",
+    boxShadow: NEO_SHADOW_SM,
   },
   modalClose: {
     position: "absolute",
     top: 10,
     right: 12,
-    background: "transparent",
-    border: "none",
+    background: "#ffffff",
+    border: NEO_BORDER_SM,
+    color: "#111827",
     fontSize: 18,
+    fontWeight: 900,
     cursor: "pointer",
+    width: 32,
+    height: 32,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 4,
   },
   itemRequestModalCard: {
-    background: "white",
-    borderRadius: 20,
+    background: "#ffffff",
+    borderRadius: 8,
     padding: 22,
     width: "90%",
     maxWidth: 460,
-    boxShadow: "0 16px 34px rgba(0,0,0,0.22)",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW,
   },
   itemRequestModalTitle: {
-    fontSize: 20,
-    fontWeight: 800,
-    color: "#0f172a",
+    fontSize: 22,
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 14,
     textAlign: "left",
+    textTransform: "uppercase",
   },
   itemRequestFieldLabel: {
     display: "block",
     fontSize: 13,
-    fontWeight: 700,
-    color: "#334155",
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 6,
+    textTransform: "uppercase",
+    letterSpacing: "0.5px",
   },
   itemRequestModalInput: {
     width: "100%",
-    border: "1px solid #cbd5e1",
-    borderRadius: 12,
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "11px 12px",
     marginBottom: 12,
     fontSize: 16,
-    color: "#0f172a",
+    fontWeight: 700,
+    color: "#111827",
     background: "#ffffff",
     boxSizing: "border-box",
-    minHeight: 44,
+    minHeight: 48,
   },
   itemRequestSuggestionList: {
     display: "grid",
@@ -20962,24 +21032,26 @@ const styles = {
   },
   itemRequestSuggestionButton: {
     width: "100%",
-    border: "1px solid #dbeafe",
-    background: "#f8fafc",
-    borderRadius: 10,
+    border: NEO_BORDER,
+    background: "#FFFDE0",
+    borderRadius: 6,
     padding: "10px 12px",
     cursor: "pointer",
     textAlign: "left",
     display: "flex",
     flexDirection: "column",
     gap: 2,
+    boxShadow: NEO_SHADOW_SM,
   },
   itemRequestSuggestionTitle: {
     fontSize: 14,
-    fontWeight: 700,
-    color: "#0f172a",
+    fontWeight: 900,
+    color: "#111827",
   },
   itemRequestSuggestionBrand: {
     fontSize: 12,
-    color: "#64748b",
+    fontWeight: 700,
+    color: "#374151",
   },
   itemRequestModalActions: {
     display: "grid",
@@ -20988,31 +21060,35 @@ const styles = {
   },
   itemRequestSubmitButton: {
     width: "100%",
-    minHeight: 46,
-    borderRadius: 12,
-    border: "none",
-    background: "linear-gradient(135deg, #10b981, #2563eb)",
-    color: "#ffffff",
-    fontSize: 14,
-    fontWeight: 800,
+    minHeight: 48,
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    fontSize: 15,
+    fontWeight: 900,
     cursor: "pointer",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   itemRequestCancelButton: {
     width: "100%",
-    minHeight: 44,
-    borderRadius: 12,
-    border: "1px solid #cbd5e1",
-    background: "#f8fafc",
-    color: "#0f172a",
+    minHeight: 48,
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
     fontSize: 14,
-    fontWeight: 700,
+    fontWeight: 900,
     cursor: "pointer",
+    boxShadow: NEO_SHADOW_SM,
   },
   itemRequestHint: {
     marginTop: 12,
     fontSize: 12,
-    color: "#64748b",
-    borderTop: "1px solid #e2e8f0",
+    fontWeight: 700,
+    color: "#374151",
+    borderTop: NEO_BORDER_SM,
     paddingTop: 10,
   },
   profileHeader: {
@@ -21026,8 +21102,8 @@ const styles = {
   },
   errorText: {
     fontSize: 13,
-    color: "#ef4444",
-    fontWeight: 700,
+    color: NEO_WARNING_RED,
+    fontWeight: 900,
     marginBottom: 10,
   },
   headerMetaRow: {
@@ -21042,50 +21118,50 @@ const styles = {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    background: "linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)",
-    color: "#92400e",
-    border: "1px solid #fcd34d",
-    borderRadius: 999,
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "7px 14px",
     fontSize: 13,
-    fontWeight: 700,
-    boxShadow: "0 2px 8px rgba(251,191,36,0.15)",
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW_SM,
   },
   progressPlaceholder: {
     display: "inline-flex",
     alignItems: "center",
-    background: "linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%)",
-    color: "#0369a1",
-    border: "1px solid #bae6fd",
-    borderRadius: 999,
+    background: NEO_INFO_BLUE,
+    color: "#ffffff",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "7px 14px",
     fontSize: 13,
-    fontWeight: 700,
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW_SM,
   },
   title: {
-    fontSize: 30,
+    fontSize: 34,
     fontWeight: 900,
     marginBottom: 10,
     textAlign: "center",
-    background: MVP_GRADIENT,
-    WebkitBackgroundClip: "text",
-    WebkitTextFillColor: "transparent",
-    backgroundClip: "text",
-    letterSpacing: "-0.5px",
+    color: "#111827",
+    letterSpacing: "-1px",
+    textTransform: "uppercase",
   },
   subtitle: {
-    fontSize: 15,
+    fontSize: 16,
     marginBottom: 24,
-    lineHeight: 1.6,
+    lineHeight: 1.5,
     textAlign: "center",
-    color: "#475569",
+    color: "#374151",
+    fontWeight: 800,
   },
   card: {
     background: "#ffffff",
-    borderRadius: 24,
+    borderRadius: 8,
     padding: 24,
-    boxShadow: "0 8px 32px rgba(59,130,246,0.07), 0 2px 8px rgba(0,0,0,0.04)",
-    border: "1px solid #e8f4fd",
+    boxShadow: NEO_SHADOW,
+    border: NEO_BORDER,
   },
   scannerContainer: {
     marginBottom: 24,
@@ -21101,9 +21177,9 @@ const styles = {
     left: 20,
     width: 40,
     height: 40,
-    borderTop: "3px solid #14b8a6",
-    borderLeft: "3px solid #14b8a6",
-    borderTopLeftRadius: 12,
+    borderTop: NEO_BORDER,
+    borderLeft: NEO_BORDER,
+    borderTopLeftRadius: 4,
     zIndex: 10,
   },
   scannerCornerTopRight: {
@@ -21112,9 +21188,9 @@ const styles = {
     right: 20,
     width: 40,
     height: 40,
-    borderTop: "3px solid #14b8a6",
-    borderRight: "3px solid #14b8a6",
-    borderTopRightRadius: 12,
+    borderTop: NEO_BORDER,
+    borderRight: NEO_BORDER,
+    borderTopRightRadius: 4,
     zIndex: 10,
   },
   scannerCornerBottomLeft: {
@@ -21123,9 +21199,9 @@ const styles = {
     left: 20,
     width: 40,
     height: 40,
-    borderBottom: "3px solid #22c55e",
-    borderLeft: "3px solid #22c55e",
-    borderBottomLeftRadius: 12,
+    borderBottom: `3px solid ${NEO_ELECTRIC_GREEN}`,
+    borderLeft: `3px solid ${NEO_ELECTRIC_GREEN}`,
+    borderBottomLeftRadius: 4,
     zIndex: 10,
   },
   scannerCornerBottomRight: {
@@ -21134,27 +21210,27 @@ const styles = {
     right: 20,
     width: 40,
     height: 40,
-    borderBottom: "3px solid #22c55e",
-    borderRight: "3px solid #22c55e",
-    borderBottomRightRadius: 12,
+    borderBottom: `3px solid ${NEO_ELECTRIC_GREEN}`,
+    borderRight: `3px solid ${NEO_ELECTRIC_GREEN}`,
+    borderBottomRightRadius: 4,
     zIndex: 10,
   },
   videoWrap: {
     position: "relative",
     width: "100%",
     minHeight: 340,
-    background: "#f8fafc",
-    borderRadius: 20,
+    background: "#111827",
+    borderRadius: 8,
     overflow: "hidden",
-    boxShadow: "0 4px 24px rgba(59,130,246,0.10), inset 0 1px 0 rgba(255,255,255,0.8)",
-    border: "2px solid #e0f2fe",
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW,
   },
   video: {
     width: "100%",
     height: 340,
     objectFit: "cover",
     display: "block",
-    background: "#f8fafc",
+    background: "#111827",
   },
   overlay: {
     position: "absolute",
@@ -21163,42 +21239,40 @@ const styles = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    background: "rgba(248,250,252,0.92)",
-    color: "#334155",
+    background: "rgba(255,255,255,0.95)",
+    color: "#111827",
     textAlign: "center",
     padding: "0 24px",
-    backdropFilter: "blur(4px)",
   },
   overlayIcon: {
     fontSize: 56,
     marginBottom: 16,
-    opacity: 0.75,
   },
   overlayText: {
     fontSize: 20,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 8,
-    color: "#0f172a",
+    color: "#111827",
+    textTransform: "uppercase",
   },
   overlaySubtext: {
     fontSize: 15,
-    opacity: 0.8,
+    fontWeight: 700,
     lineHeight: 1.5,
-    color: "#64748b",
+    color: "#374151",
   },
   captureOverlay: {
     position: "absolute",
     left: 20,
     right: 20,
     bottom: 20,
-    background: "rgba(255,255,255,0.97)",
-    backdropFilter: "blur(14px)",
-    border: "1px solid rgba(20,184,166,0.2)",
-    color: "#0f172a",
+    background: "#ffffff",
+    border: NEO_BORDER,
+    color: "#111827",
     padding: 20,
-    borderRadius: 20,
+    borderRadius: 8,
     textAlign: "center",
-    boxShadow: "0 8px 32px rgba(59,130,246,0.12)",
+    boxShadow: NEO_SHADOW,
   },
   captureIcon: {
     fontSize: 28,
@@ -21206,12 +21280,13 @@ const styles = {
   },
   captureText: {
     fontSize: 18,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 6,
+    textTransform: "uppercase",
   },
   captureSubtext: {
     fontSize: 15,
-    opacity: 0.9,
+    fontWeight: 700,
     lineHeight: 1.3,
   },
   scannerControls: {
@@ -21221,19 +21296,18 @@ const styles = {
   scanButton: {
     minHeight: 64,
     padding: "0 36px",
-    borderRadius: 32,
-    border: "none",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 18,
-    fontWeight: 800,
-    background: MVP_GRADIENT,
-    color: "#ffffff",
+    fontWeight: 900,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     gap: 12,
-    boxShadow: "0 4px 24px rgba(20,184,166,0.30)",
-    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-    active: { transform: "scale(0.97)" },
+    boxShadow: NEO_SHADOW,
+    textTransform: "uppercase",
   },
   scanButtonIcon: {
     fontSize: 20,
@@ -21241,18 +21315,18 @@ const styles = {
   stopButton: {
     minHeight: 64,
     padding: "0 36px",
-    borderRadius: 32,
-    border: "none",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 18,
-    fontWeight: 800,
-    background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
+    fontWeight: 900,
+    background: NEO_WARNING_RED,
     color: "#ffffff",
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     gap: 12,
-    boxShadow: "0 4px 20px rgba(239,68,68,0.30)",
-    transition: "transform 0.15s ease, box-shadow 0.15s ease",
+    boxShadow: NEO_SHADOW,
+    textTransform: "uppercase",
   },
   stopButtonIcon: {
     fontSize: 20,
@@ -21267,87 +21341,86 @@ const styles = {
   },
   secondaryButton: {
     flex: 1,
-    minHeight: 52,
-    borderRadius: 16,
-    border: "1.5px solid #e2e8f0",
+    minHeight: 50,
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 15,
-    fontWeight: 700,
+    fontWeight: 900,
     background: "#ffffff",
-    color: "#475569",
+    color: "#111827",
     cursor: "pointer",
-    transition: "all 0.15s ease",
-    boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   confirmButton: {
     flex: 1,
     minHeight: 52,
-    borderRadius: 16,
-    border: "none",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 15,
-    fontWeight: 700,
-    background: MVP_GRADIENT,
-    color: "#ffffff",
+    fontWeight: 900,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
     cursor: "pointer",
-    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-    boxShadow: "0 4px 18px rgba(20,184,166,0.22)",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   editButton: {
     flex: 1,
-    minHeight: 52,
-    borderRadius: 16,
-    border: "1.5px solid #e2e8f0",
+    minHeight: 50,
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 15,
-    fontWeight: 700,
-    background: "#f8fafc",
-    color: "#64748b",
+    fontWeight: 900,
+    background: "#FFE0E0",
+    color: "#111827",
     cursor: "pointer",
-    transition: "all 0.15s ease",
-    boxShadow: "0 2px 8px rgba(0,0,0,0.03)",
+    boxShadow: NEO_SHADOW_SM,
   },
   photoPromptBox: {
-    background: "linear-gradient(135deg, #f0fdf4 0%, #f0fdfa 100%)",
-    border: "1px solid #bbf7d0",
-    borderRadius: 18,
+    background: "#E8FFF0",
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 18,
     marginBottom: 16,
-    boxShadow: "0 2px 10px rgba(34,197,94,0.07)",
+    boxShadow: NEO_SHADOW_SM,
   },
   photoPromptText: {
     fontSize: 15,
     marginBottom: 12,
-    color: "#374151",
-    fontWeight: 600,
+    color: "#111827",
+    fontWeight: 800,
   },
   photoButtonSolid: {
     width: "100%",
     minHeight: 52,
-    borderRadius: 16,
-    border: "none",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 15,
-    fontWeight: 800,
-    background: MVP_GRADIENT,
-    color: "#ffffff",
+    fontWeight: 900,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
     cursor: "pointer",
     marginBottom: 12,
-    boxShadow: "0 4px 18px rgba(20,184,166,0.22)",
-    transition: "transform 0.15s ease",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   libraryButton: {
     position: "relative",
     width: "100%",
     minHeight: 52,
-    borderRadius: 16,
-    border: "1.5px solid #e2e8f0",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 15,
-    fontWeight: 700,
+    fontWeight: 900,
     background: "#ffffff",
-    color: "#475569",
+    color: "#111827",
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
-    boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
+    boxShadow: NEO_SHADOW_SM,
   },
   realFileInput: {
     position: "absolute",
@@ -21358,8 +21431,9 @@ const styles = {
   photoHelpText: {
     marginTop: 12,
     fontSize: 13,
+    fontWeight: 700,
     lineHeight: 1.6,
-    color: "#64748b",
+    color: "#374151",
   },
   fieldBlock: {
     marginBottom: 14,
@@ -21368,62 +21442,64 @@ const styles = {
     display: "block",
     marginBottom: 8,
     fontSize: 14,
-    fontWeight: 700,
-    color: "#334155",
+    fontWeight: 900,
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "0.4px",
   },
   stepLabel: {
     fontSize: 13,
-    fontWeight: 800,
-    background: MVP_GRADIENT,
-    WebkitBackgroundClip: "text",
-    WebkitTextFillColor: "transparent",
-    backgroundClip: "text",
+    fontWeight: 900,
+    color: NEO_INFO_BLUE,
     marginBottom: 6,
+    textTransform: "uppercase",
+    letterSpacing: "1px",
   },
   stepTitle: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: 900,
-    color: "#0f172a",
+    color: "#111827",
     marginBottom: 16,
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   select: {
     width: "100%",
     minHeight: 48,
-    borderRadius: 14,
-    border: "1.5px solid #d1d5db",
+    borderRadius: 6,
+    border: NEO_BORDER,
     background: "#ffffff",
-    color: "#0f172a",
+    color: "#111827",
     padding: "12px 14px",
     fontSize: 16,
-    boxShadow: "inset 0 1px 2px rgba(15,23,42,0.05)",
+    fontWeight: 700,
   },
   input: {
     width: "100%",
     minHeight: 48,
-    borderRadius: 14,
-    border: "1.5px solid #d1d5db",
+    borderRadius: 6,
+    border: NEO_BORDER,
     background: "#ffffff",
-    color: "#0f172a",
+    color: "#111827",
     padding: "12px 14px",
     fontSize: 16,
+    fontWeight: 700,
     marginBottom: 12,
     boxSizing: "border-box",
-    boxShadow: "inset 0 1px 2px rgba(15,23,42,0.05)",
-    transition: "border-color 0.15s ease",
   },
   textarea: {
     width: "100%",
     minHeight: 96,
-    borderRadius: 14,
-    border: "1.5px solid #d1d5db",
+    borderRadius: 6,
+    border: NEO_BORDER,
     background: "#ffffff",
-    color: "#0f172a",
+    color: "#111827",
     padding: "12px 14px",
     fontSize: 16,
+    fontWeight: 700,
     marginBottom: 12,
     resize: "vertical",
     boxSizing: "border-box",
-    boxShadow: "inset 0 1px 2px rgba(15,23,42,0.05)",
   },
   quickButtonRow: {
     display: "flex",
@@ -21441,43 +21517,41 @@ const styles = {
   },
   quickAreaButton: {
     padding: "10px 14px",
-    borderRadius: 999,
-    border: "1px solid #e0f2fe",
-    background: "#f8fafc",
-    color: "#334155",
+    borderRadius: 6,
+    border: NEO_BORDER_SM,
+    background: "#ffffff",
+    color: "#374151",
     fontSize: 13,
     fontWeight: 700,
     cursor: "pointer",
-    transition: "all 0.15s ease",
   },
   quickAreaButtonActive: {
-    background: MVP_GRADIENT,
+    background: "#111827",
     color: "#ffffff",
-    border: "1px solid transparent",
-    boxShadow: "0 2px 10px rgba(20,184,166,0.20)",
+    border: NEO_BORDER_SM,
+    fontWeight: 900,
   },
   quickButton: {
     flex: 1,
     minHeight: 46,
-    borderRadius: 14,
-    border: "1.5px solid #e2e8f0",
-    background: "#f8fafc",
-    color: "#1f2937",
+    borderRadius: 6,
+    border: NEO_BORDER_SM,
+    background: "#ffffff",
+    color: "#374151",
     fontSize: 14,
-    fontWeight: 600,
+    fontWeight: 700,
     cursor: "pointer",
     padding: "0 12px",
-    transition: "all 0.15s ease",
     display: "flex",
     alignItems: "center",
     gap: 8,
     textAlign: "left",
   },
   quickButtonActive: {
-    background: MVP_GRADIENT,
+    background: "#111827",
     color: "#ffffff",
-    border: "1px solid transparent",
-    boxShadow: "0 2px 10px rgba(20,184,166,0.20)",
+    border: NEO_BORDER_SM,
+    fontWeight: 900,
   },
   statusChips: {
     display: "flex",
@@ -21487,75 +21561,84 @@ const styles = {
     alignItems: "center",
   },
   statusChip: {
-    background: MVP_GRADIENT,
-    color: "#ffffff",
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "10px 20px",
-    borderRadius: 24,
-    fontSize: 15,
-    fontWeight: 700,
+    fontSize: 14,
+    fontWeight: 900,
     display: "flex",
     alignItems: "center",
     gap: 8,
-    boxShadow: "0 4px 14px rgba(20,184,166,0.22)",
+    boxShadow: NEO_SHADOW_SM,
     flex: "0 1 auto",
     minWidth: "fit-content",
+    textTransform: "uppercase",
   },
   barcodeChip: {
-    background: "#f1f5f9",
-    border: "1px solid #e2e8f0",
-    color: "#64748b",
+    background: "#F8F8F8",
+    border: NEO_BORDER_SM,
+    color: "#374151",
     padding: "5px 12px",
-    borderRadius: 18,
+    borderRadius: 6,
     fontSize: 13,
     fontFamily: "monospace",
+    fontWeight: 700,
     display: "flex",
     alignItems: "center",
     gap: 5,
   },
   methodChip: {
-    background: "#f1f5f9",
-    color: "#64748b",
+    background: "#F8F8F8",
+    border: NEO_BORDER_SM,
+    color: "#374151",
     padding: "5px 12px",
-    borderRadius: 18,
+    borderRadius: 6,
     fontSize: 13,
+    fontWeight: 700,
     display: "flex",
     alignItems: "center",
     gap: 5,
   },
   pointsChip: {
-    background: "linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)",
-    color: "#78350f",
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "9px 18px",
-    borderRadius: 22,
-    fontSize: 15,
-    fontWeight: 700,
+    fontSize: 14,
+    fontWeight: 900,
     display: "flex",
     alignItems: "center",
     gap: 6,
-    boxShadow: "0 4px 12px rgba(251,191,36,0.25)",
+    boxShadow: NEO_SHADOW_SM,
     flex: "0 1 auto",
     minWidth: "fit-content",
   },
   confirmChip: {
-    background: "linear-gradient(135deg, #dcfce7 0%, #d1fae5 100%)",
-    color: "#166534",
+    background: "#D4FFE6",
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "8px 16px",
-    borderRadius: 20,
-    fontSize: 14,
-    fontWeight: 700,
+    fontSize: 13,
+    fontWeight: 900,
     display: "flex",
     alignItems: "center",
     gap: 6,
-    border: "1px solid #bbf7d0",
+    boxShadow: NEO_SHADOW_SM,
     flex: "0 1 auto",
     minWidth: "fit-content",
   },
   confidenceChip: {
-    background: "#fef3c7",
-    color: "#92400e",
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    border: NEO_BORDER_SM,
     padding: "5px 12px",
-    borderRadius: 18,
+    borderRadius: 6,
     fontSize: 13,
+    fontWeight: 900,
     display: "flex",
     alignItems: "center",
     gap: 5,
@@ -21564,87 +21647,93 @@ const styles = {
     fontSize: 16,
   },
   errorBox: {
-    background: "#fef2f2",
-    border: "1px solid #fecaca",
-    color: "#dc2626",
+    background: NEO_WARNING_RED,
+    border: NEO_BORDER,
+    color: "#ffffff",
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 8,
     marginBottom: 16,
-    fontSize: 14,
-    fontWeight: 600,
-    boxShadow: "0 2px 8px rgba(239,68,68,0.08)",
+    fontSize: 15,
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW,
   },
   successBox: {
-    background: "linear-gradient(135deg, #f0fdf4 0%, #d1fae5 100%)",
-    border: "1px solid #86efac",
-    color: "#166534",
+    background: "#D4FFE6",
+    border: NEO_BORDER,
+    color: "#111827",
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 8,
     marginTop: 16,
     fontSize: 15,
-    fontWeight: 600,
-    boxShadow: "0 2px 8px rgba(34,197,94,0.10)",
+    fontWeight: 800,
+    boxShadow: NEO_SHADOW_SM,
   },
   infoBox: {
-    background: "linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%)",
-    border: "1px solid #bae6fd",
-    color: "#0369a1",
-    borderRadius: 16,
+    background: NEO_INFO_BLUE,
+    border: NEO_BORDER,
+    color: "#ffffff",
+    borderRadius: 8,
     padding: 14,
     marginBottom: 16,
-    fontWeight: 700,
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW,
   },
   priceSourceBadge: {
     display: "inline-flex",
     alignItems: "center",
     gap: 8,
-    border: "1px solid #e2e8f0",
-    borderRadius: 999,
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "6px 12px",
     fontSize: 12,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 10,
+    background: "#F8F8F8",
+    boxShadow: NEO_SHADOW_SM,
   },
   aiPriceConfirmationCard: {
-    border: "1px solid #bae6fd",
-    background: "linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%)",
-    borderRadius: 16,
+    border: NEO_BORDER,
+    background: "#E8F4FF",
+    borderRadius: 8,
     padding: 14,
     marginBottom: 12,
+    boxShadow: NEO_SHADOW_SM,
   },
   aiPriceConfirmationTitle: {
     fontSize: 15,
-    fontWeight: 800,
-    color: "#0369a1",
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 10,
+    textTransform: "uppercase",
   },
   aiPriceConfirmedBar: {
-    border: "1px solid #86efac",
-    background: "linear-gradient(135deg, #dcfce7 0%, #d1fae5 100%)",
-    color: "#166534",
-    borderRadius: 12,
+    border: NEO_BORDER,
+    background: "#D4FFE6",
+    color: "#111827",
+    borderRadius: 6,
     padding: "8px 12px",
     fontSize: 13,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 10,
     display: "flex",
     alignItems: "center",
     gap: 6,
+    boxShadow: NEO_SHADOW_SM,
   },
   aiSummaryCard: {
-    border: "1px solid #e0f2fe",
+    border: NEO_BORDER,
     background: "#ffffff",
-    borderRadius: 20,
+    borderRadius: 8,
     padding: 18,
-    boxShadow: "0 8px 24px rgba(59,130,246,0.08)",
+    boxShadow: NEO_SHADOW,
   },
   aiSummaryImageWrap: {
     width: "100%",
     height: 180,
-    borderRadius: 14,
+    borderRadius: 8,
     overflow: "hidden",
-    background: "#f8fafc",
-    border: "1px solid #e2e8f0",
+    background: "#F8F8F8",
+    border: NEO_BORDER,
     marginBottom: 12,
     display: "flex",
     alignItems: "center",
@@ -21657,35 +21746,40 @@ const styles = {
     background: "#fff",
   },
   aiSummaryImageFallback: {
-    color: "#94a3b8",
+    color: "#374151",
     fontSize: 14,
-    fontWeight: 600,
+    fontWeight: 700,
   },
   aiSummaryName: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: 900,
-    color: "#0f172a",
+    color: "#111827",
     lineHeight: 1.2,
     marginBottom: 4,
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   aiSummaryBrand: {
     fontSize: 14,
-    color: "#475569",
+    color: "#374151",
     marginBottom: 6,
-    fontWeight: 700,
+    fontWeight: 800,
+    textTransform: "uppercase",
+    letterSpacing: "0.5px",
   },
   aiSummaryMeta: {
     fontSize: 15,
-    color: "#334155",
+    color: "#374151",
     marginBottom: 3,
-    fontWeight: 700,
+    fontWeight: 800,
   },
   aiSummaryPrice: {
-    fontSize: 22,
+    fontSize: 28,
     fontWeight: 900,
-    color: "#065f46",
+    color: "#111827",
     marginTop: 4,
     marginBottom: 8,
+    letterSpacing: "-1px",
   },
   aiSummaryConfidenceRow: {
     display: "flex",
@@ -21697,77 +21791,84 @@ const styles = {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    border: "1px solid #fcd34d",
-    background: "#fef3c7",
-    color: "#92400e",
-    borderRadius: 999,
+    border: NEO_BORDER,
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    borderRadius: 6,
     padding: "4px 10px",
     fontSize: 12,
-    fontWeight: 700,
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW_SM,
   },
   aiSummaryConfidencePillHigh: {
-    border: "1px solid #86efac",
-    background: "#dcfce7",
-    color: "#166534",
+    border: NEO_BORDER,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    boxShadow: NEO_SHADOW_SM,
   },
   aiSummaryConfidenceAutoTag: {
-    border: "1px solid #93c5fd",
-    background: "#dbeafe",
-    color: "#1d4ed8",
-    borderRadius: 999,
+    border: NEO_BORDER_SM,
+    background: NEO_INFO_BLUE,
+    color: "#ffffff",
+    borderRadius: 4,
     padding: "1px 6px",
     fontSize: 10,
-    fontWeight: 800,
+    fontWeight: 900,
     lineHeight: 1.2,
   },
   aiSummaryReviewLabel: {
     display: "inline-flex",
-    border: "1px solid #fcd34d",
-    background: "#fef3c7",
-    color: "#92400e",
-    borderRadius: 999,
+    border: NEO_BORDER,
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    borderRadius: 6,
     padding: "4px 10px",
     fontSize: 12,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 2,
+    boxShadow: NEO_SHADOW_SM,
   },
   detectedUnitHint: {
     fontSize: 12,
-    color: "#0369a1",
+    color: NEO_INFO_BLUE,
     marginBottom: 10,
-    fontWeight: 700,
+    fontWeight: 900,
+    textTransform: "uppercase",
   },
   inlineWarning: {
-    border: "1px solid #fcd34d",
-    background: "#fef3c7",
-    color: "#92400e",
-    borderRadius: 12,
+    border: NEO_BORDER,
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    borderRadius: 6,
     padding: "8px 12px",
-    fontSize: 12,
-    fontWeight: 700,
+    fontSize: 13,
+    fontWeight: 900,
     marginBottom: 10,
+    boxShadow: NEO_SHADOW_SM,
   },
   bestKnownLocationCard: {
     background: "#ffffff",
-    border: "1px solid #e0f2fe",
-    borderRadius: 22,
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 20,
     marginBottom: 20,
-    boxShadow: "0 6px 24px rgba(59,130,246,0.08)",
+    boxShadow: NEO_SHADOW,
   },
   debugBox: {
-    background: "#f8fafc",
-    border: "1px solid #e2e8f0",
-    color: "#475569",
+    background: "#F8F8F8",
+    border: NEO_BORDER_SM,
+    color: "#374151",
     padding: 16,
-    borderRadius: 14,
+    borderRadius: 6,
     marginBottom: 16,
+    fontWeight: 700,
   },
   debugTitle: {
     fontSize: 13,
-    fontWeight: 700,
+    fontWeight: 900,
     marginBottom: 8,
-    color: "#64748b",
+    color: "#111827",
+    textTransform: "uppercase",
   },
   debugPre: {
     margin: 0,
@@ -21778,25 +21879,22 @@ const styles = {
   },
   productCard: {
     background: "#ffffff",
-    border: "1px solid #e0f2fe",
-    borderRadius: 22,
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 24,
-    boxShadow: "0 6px 24px rgba(59,130,246,0.08)",
+    boxShadow: NEO_SHADOW,
     marginBottom: 20,
   },
   productHeader: {
     fontSize: 13,
-    fontWeight: 800,
+    fontWeight: 900,
     marginBottom: 18,
     textTransform: "uppercase",
-    letterSpacing: 1,
+    letterSpacing: 1.5,
     display: "flex",
     alignItems: "center",
     gap: 10,
-    background: MVP_GRADIENT,
-    WebkitBackgroundClip: "text",
-    WebkitTextFillColor: "transparent",
-    backgroundClip: "text",
+    color: "#111827",
   },
   resultIcon: {
     fontSize: 18,
@@ -21854,21 +21952,26 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 10,
-    color: "#475569",
+    color: "#374151",
+    fontWeight: 700,
   },
   metaLabel: {
-    fontWeight: 700,
-    color: "#64748b",
+    fontWeight: 900,
+    color: "#111827",
     minWidth: 65,
+    textTransform: "uppercase",
+    fontSize: 12,
+    letterSpacing: "0.5px",
   },
   barcodeCode: {
-    background: "#f0fdfa",
+    background: "#F8F8F8",
     padding: "4px 8px",
-    borderRadius: 8,
+    borderRadius: 4,
     fontFamily: "monospace",
     fontSize: 14,
-    color: "#0d9488",
-    border: "1px solid #99f6e4",
+    fontWeight: 700,
+    color: "#374151",
+    border: NEO_BORDER_SM,
   },
   actionsRow: {
     display: "flex",
@@ -21879,66 +21982,75 @@ const styles = {
   actionButton: {
     flex: 1,
     minHeight: 52,
-    borderRadius: 14,
-    border: "1.5px solid #e2e8f0",
+    borderRadius: 8,
+    border: NEO_BORDER,
     fontSize: 14,
-    fontWeight: 700,
-    background: "#f8fafc",
-    color: "#334155",
+    fontWeight: 900,
+    background: "#ffffff",
+    color: "#111827",
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    transition: "all 0.15s ease",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   sectionBox: {
     marginTop: 12,
     padding: 20,
     background: "#ffffff",
-    borderRadius: 20,
-    border: "1px solid #e0f2fe",
-    boxShadow: "0 4px 18px rgba(59,130,246,0.07)",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW,
   },
   sectionTitle: {
-    fontSize: 17,
-    fontWeight: 800,
+    fontSize: 20,
+    fontWeight: 900,
     marginBottom: 16,
-    color: "#0f172a",
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "0.02em",
   },
   panelTitle: {
-    fontSize: 21,
+    fontSize: 22,
     fontWeight: 900,
     marginBottom: 8,
-    color: "#0f172a",
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   panelSubtitle: {
     fontSize: 14,
-    color: "#475569",
+    color: "#374151",
+    fontWeight: 700,
     marginBottom: 14,
     lineHeight: 1.5,
   },
   reviewBox: {
-    background: "linear-gradient(135deg, #f8fafc 0%, #f0fdf4 100%)",
-    border: "1px solid #e2e8f0",
-    borderRadius: 18,
+    background: "#FFFDE0",
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 18,
     textAlign: "left",
     lineHeight: 1.8,
+    boxShadow: NEO_SHADOW_SM,
   },
   rewardsSection: {
     background: "#ffffff",
-    borderRadius: 24,
+    borderRadius: 8,
     padding: 20,
     marginTop: 14,
-    boxShadow: "0 8px 32px rgba(59,130,246,0.07), 0 2px 8px rgba(0,0,0,0.04)",
-    border: "1px solid #e0f2fe",
+    boxShadow: NEO_SHADOW,
+    border: NEO_BORDER,
   },
   rewardsSectionHeader: {
-    fontSize: 17,
-    fontWeight: 800,
+    fontSize: 22,
+    fontWeight: 900,
     marginBottom: 12,
-    color: "#0f172a",
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   rewardsGrid: {
     display: "flex",
@@ -21946,84 +22058,89 @@ const styles = {
     gap: 10,
   },
   rewardCard: {
-    border: "1px solid #e0f2fe",
-    borderRadius: 16,
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 14,
     background: "#ffffff",
-    boxShadow: "0 2px 10px rgba(59,130,246,0.05)",
-    transition: "box-shadow 0.15s ease",
+    boxShadow: NEO_SHADOW_SM,
   },
   cartItemImage: {
     width: 56,
     height: 56,
     minWidth: 56,
-    borderRadius: 12,
+    borderRadius: 6,
     objectFit: "cover",
-    background: "#f1f5f9",
+    background: "#F8F8F8",
+    border: NEO_BORDER_SM,
   },
   rewardTitle: {
-    fontSize: 15,
-    fontWeight: 700,
-    color: "#0f172a",
+    fontSize: 16,
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 4,
+    textTransform: "uppercase",
   },
   rewardDescription: {
     fontSize: 14,
-    color: "#64748b",
+    color: "#374151",
     lineHeight: 1.4,
     marginBottom: 8,
+    fontWeight: 700,
   },
   rewardPoints: {
     display: "inline-flex",
     alignItems: "center",
-    borderRadius: 999,
+    borderRadius: 6,
     padding: "5px 12px",
     fontSize: 13,
-    fontWeight: 700,
-    color: "#92400e",
-    background: "linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)",
-    border: "1px solid #fcd34d",
+    fontWeight: 900,
+    color: "#111827",
+    background: NEO_DEAL_YELLOW,
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   rewardEmptyState: {
     fontSize: 14,
-    color: "#94a3b8",
+    fontWeight: 700,
+    color: "#374151",
     textAlign: "center",
     padding: "16px 0",
   },
   closeButton: {
-    background: "none",
-    border: "none",
-    color: "#94a3b8",
+    background: "#ffffff",
+    border: NEO_BORDER_SM,
+    color: "#111827",
     fontSize: 20,
+    fontWeight: 900,
     cursor: "pointer",
     padding: 0,
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 8,
-    transition: "background 0.15s ease",
+    borderRadius: 6,
   },
   toast: {
     position: "fixed",
     bottom: "calc(24px + env(safe-area-inset-bottom, 0px))",
     left: "50%",
     transform: "translateX(-50%) translateY(0)",
-    background: MVP_GRADIENT,
+    background: "#111827",
     color: "#ffffff",
     padding: "16px 28px",
-    borderRadius: 28,
+    borderRadius: 8,
     fontSize: 15,
-    fontWeight: 700,
-    boxShadow: "0 8px 32px rgba(20,184,166,0.28)",
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW,
     zIndex: 10001,
-    border: "1px solid rgba(255,255,255,0.2)",
+    border: `3px solid ${NEO_ELECTRIC_GREEN}`,
     opacity: 1,
     transition: "all 0.4s cubic-bezier(0.32, 0.72, 0, 1)",
     whiteSpace: "normal",
     maxWidth: "calc(100vw - 48px)",
     textAlign: "center",
+    textTransform: "uppercase",
   },
   locationCardHeader: {
     display: "flex",
@@ -22033,25 +22150,29 @@ const styles = {
     gap: 12,
   },
   locationCardTitle: {
-    fontSize: 19,
-    fontWeight: 800,
-    color: "#0f172a",
+    fontSize: 20,
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 4,
+    textTransform: "uppercase",
+    letterSpacing: "-0.5px",
   },
   locationCardSubtitle: {
     fontSize: 14,
-    color: "#64748b",
-    fontWeight: 500,
+    color: "#374151",
+    fontWeight: 700,
   },
   confidenceBadge: {
-    background: MVP_GRADIENT,
-    color: "#ffffff",
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "8px 16px",
-    borderRadius: 20,
-    fontSize: 14,
-    fontWeight: 700,
+    fontSize: 13,
+    fontWeight: 900,
     whiteSpace: "nowrap",
-    boxShadow: "0 2px 10px rgba(20,184,166,0.20)",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   locationDetailsGrid: {
     display: "grid",
@@ -22059,9 +22180,10 @@ const styles = {
     gap: 12,
     marginBottom: 16,
     padding: "14px",
-    background: "linear-gradient(135deg, #f0fdf4 0%, #f0fdfa 100%)",
-    borderRadius: 16,
-    border: "1px solid #bbf7d0",
+    background: "#E8FFF0",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   locationDetail: {
     display: "flex",
@@ -22070,32 +22192,35 @@ const styles = {
   },
   locationDetailLabel: {
     fontSize: 11,
-    fontWeight: 700,
+    fontWeight: 900,
     textTransform: "uppercase",
-    letterSpacing: 0.8,
-    color: "#94a3b8",
+    letterSpacing: 1,
+    color: "#374151",
   },
   locationDetailValue: {
     fontSize: 17,
-    fontWeight: 800,
-    color: "#0f172a",
+    fontWeight: 900,
+    color: "#111827",
   },
   locationNotesBox: {
-    background: "#fefce8",
-    border: "1px solid #fde047",
+    background: "#FFFDE0",
+    border: NEO_BORDER,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 8,
     fontSize: 14,
-    color: "#713f12",
+    fontWeight: 800,
+    color: "#111827",
     marginBottom: 12,
     lineHeight: 1.5,
+    boxShadow: NEO_SHADOW_SM,
   },
   locationMetaRow: {
     display: "flex",
     gap: 16,
     marginBottom: 16,
     fontSize: 13,
-    color: "#64748b",
+    fontWeight: 700,
+    color: "#374151",
   },
   locationMeta: {
     display: "flex",
@@ -22104,27 +22229,28 @@ const styles = {
   },
   metaIcon: {
     fontSize: 14,
-    color: "#22c55e",
+    color: NEO_ELECTRIC_GREEN,
   },
   metaText: {
     fontSize: 13,
+    fontWeight: 700,
   },
   primaryButton: {
     flex: 1,
     minHeight: 52,
-    background: MVP_GRADIENT,
-    color: "#ffffff",
-    border: "none",
-    borderRadius: 16,
+    background: NEO_ELECTRIC_GREEN,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 8,
     fontSize: 15,
-    fontWeight: 700,
+    fontWeight: 900,
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-    boxShadow: "0 4px 16px rgba(20,184,166,0.22)",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   storeBadgeRow: {
     display: "flex",
@@ -22138,91 +22264,97 @@ const styles = {
     display: "inline-flex",
     alignItems: "center",
     gap: 6,
-    background: "linear-gradient(135deg, #f0fdfa 0%, #e0f2fe 100%)",
-    color: "#0369a1",
-    border: "1px solid #99f6e4",
-    borderRadius: 999,
-    padding: "8px 16px",
+    background: NEO_DEAL_YELLOW,
+    color: "#111827",
+    border: NEO_BORDER,
+    borderRadius: 6,
+    padding: "8px 12px",
     fontSize: 14,
-    fontWeight: 700,
+    fontWeight: 900,
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   changeStoreButton: {
-    background: "none",
-    border: "1px solid #e2e8f0",
-    borderRadius: 999,
-    color: "#64748b",
+    background: "#ffffff",
+    border: NEO_BORDER,
+    borderRadius: 8,
+    color: "#111827",
     fontSize: 13,
-    fontWeight: 600,
+    fontWeight: 900,
     padding: "6px 14px",
     cursor: "pointer",
-    transition: "all 0.15s ease",
+    boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
   },
   storeOptionButton: {
     width: "100%",
     minHeight: 52,
-    borderRadius: 14,
-    border: "1.5px solid #e2e8f0",
-    background: "#f8fafc",
-    color: "#0f172a",
+    borderRadius: 8,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
     fontSize: 15,
-    fontWeight: 600,
+    fontWeight: 900,
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     padding: "0 16px",
     gap: 8,
     textAlign: "left",
-    boxShadow: "0 1px 4px rgba(0,0,0,0.04)",
-    transition: "all 0.15s ease",
+    boxShadow: NEO_SHADOW_SM,
   },
   suggestedStoreCard: {
-    background: "linear-gradient(135deg, #f0fdf4 0%, #f0fdfa 100%)",
-    border: "1px solid #99f6e4",
-    borderRadius: 18,
+    background: "#E8FFF0",
+    border: NEO_BORDER,
+    borderRadius: 8,
     padding: 16,
     marginBottom: 16,
-    boxShadow: "0 2px 10px rgba(20,184,166,0.10)",
+    boxShadow: NEO_SHADOW_SM,
   },
   suggestedStoreTitle: {
     fontSize: 16,
-    fontWeight: 800,
-    color: "#065f46",
+    fontWeight: 900,
+    color: "#111827",
     marginBottom: 12,
+    textTransform: "uppercase",
   },
   fieldConfidenceBadge: {
     marginTop: -4,
     marginBottom: 12,
     fontSize: 12,
-    fontWeight: 700,
-    color: "#92400e",
-    background: "#fef3c7",
-    border: "1px solid #fcd34d",
-    borderRadius: 10,
+    fontWeight: 900,
+    color: "#111827",
+    background: NEO_DEAL_YELLOW,
+    border: NEO_BORDER,
+    borderRadius: 6,
     padding: "6px 8px",
+    boxShadow: NEO_SHADOW_SM,
   },
   fieldConfidenceBadgeHigh: {
-    color: "#166534",
-    background: "#dcfce7",
-    border: "1px solid #86efac",
+    color: "#111827",
+    background: NEO_ELECTRIC_GREEN,
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   fieldConfidenceBadgeEdited: {
-    color: "#1d4ed8",
-    background: "#dbeafe",
-    border: "1px solid #93c5fd",
+    color: "#ffffff",
+    background: NEO_INFO_BLUE,
+    border: NEO_BORDER,
+    boxShadow: NEO_SHADOW_SM,
   },
   lockedInput: {
-    background: "#f0fdfa",
-    borderColor: "#99f6e4",
-    color: "#0f172a",
+    background: "#E8FFF0",
+    borderColor: "#111827",
+    color: "#111827",
   },
   editInlineButton: {
-    minHeight: 34,
-    borderRadius: 10,
-    border: "1px solid #99f6e4",
-    background: "#f0fdfa",
-    color: "#0d9488",
+    minHeight: 36,
+    borderRadius: 6,
+    border: NEO_BORDER,
+    background: "#E8FFF0",
+    color: "#111827",
     fontSize: 12,
-    fontWeight: 700,
+    fontWeight: 900,
     cursor: "pointer",
     padding: "0 10px",
     marginBottom: 10,
