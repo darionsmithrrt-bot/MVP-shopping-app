@@ -21,6 +21,7 @@ import { blobToFile, extractAiProductData } from "./utils/productUtils";
 import { useRewards } from "./hooks/useRewards";
 import ScanditCapacitorScannerTest from "./ScanditCapacitorScannerTest";
 import mvpLogo from "./assets/mvp-logo.png";
+import shelfProofSplash from "./assets/shelfproof-splash.png";
 
 const AUTH_REDIRECT_URL =
   window.location.origin;
@@ -1406,6 +1407,7 @@ export default function App() {
   const [loginMode, setLoginMode] = useState("signIn");
   const [authError, setAuthError] = useState("");
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
+  const [showSplashScreen, setShowSplashScreen] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [activeOnboardingStep, setActiveOnboardingStep] = useState(0);
   const [onboardingCardVisible, setOnboardingCardVisible] = useState(false);
@@ -2864,7 +2866,7 @@ export default function App() {
 
   const createTemporarySupabaseProfile = (user) => {
     const username = user?.email?.split("@")[0] || "mvp_shopper";
-    const displayName = user?.email?.split("@")[0] || "MVP Shopper";
+    const displayName = user?.email?.split("@")[0] || "ShelfProof Shopper";
 
     return {
       id: user?.id,
@@ -2915,7 +2917,7 @@ export default function App() {
         display_name:
           user.user_metadata?.display_name ||
           user.email?.split("@")[0] ||
-          "MVP Shopper",
+          "ShelfProof Shopper",
         email: user.email,
         trust_score: 0,
         points: 0,
@@ -15147,8 +15149,72 @@ export default function App() {
   };
 
   // ============================================================================
+  // SPLASH SCREEN
+  // ============================================================================
+
+  const ShelfProofSplashScreen = () => (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 99999,
+        background: "#ffffff",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        animation: "splashFadeIn 0.35s ease forwards",
+      }}
+    >
+      <style>{`
+        @keyframes splashFadeIn {
+          from { opacity: 0; transform: scale(0.96); }
+          to   { opacity: 1; transform: scale(1); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes splashFadeIn {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+          }
+        }
+      `}</style>
+      <img
+        src={shelfProofSplash}
+        alt="ShelfProof"
+        style={{
+          width: "min(72vw, 280px)",
+          height: "auto",
+          objectFit: "contain",
+        }}
+      />
+      <p
+        style={{
+          marginTop: 18,
+          fontSize: 15,
+          fontWeight: 800,
+          color: "#374151",
+          letterSpacing: "0.02em",
+          textAlign: "center",
+          padding: "0 24px",
+        }}
+      >
+        Real deals. Real shelves. Real shoppers.
+      </p>
+    </div>
+  );
+
+  useEffect(() => {
+    const splashTimer = window.setTimeout(() => {
+      setShowSplashScreen(false);
+    }, 2200);
+    return () => window.clearTimeout(splashTimer);
+  }, []);
+
+  // ============================================================================
   // RENDER - Main UI
   // ============================================================================
+
+  if (showSplashScreen) return <ShelfProofSplashScreen />;
 
   if (isCheckingProfile || isAuthLoading) {
     return (
@@ -15157,11 +15223,11 @@ export default function App() {
           {renderAuthDebugBanner()}
           <img
             src={mvpLogo}
-            alt="MVP logo"
+            alt="ShelfProof logo"
             style={styles.introHeaderLogo}
           />
           <h2 style={{ margin: "10px 0 6px", fontSize: 24, fontWeight: 900, color: "#0f172a" }}>
-            MVP - Most Valuable Purchase
+            ShelfProof
           </h2>
           <p style={{ margin: "0 0 18px", color: "#475569", fontSize: 15 }}>
             Loading your shopping session...
@@ -15350,7 +15416,7 @@ export default function App() {
 
           {/* ── Header row ── */}
           <div style={styles.introHeaderRow}>
-            <img src={mvpLogo} alt="MVP logo" style={styles.introHeaderLogo} />
+            <img src={mvpLogo} alt="ShelfProof logo" style={styles.introHeaderLogo} />
             <span style={{ fontWeight: 900, fontSize: 18, color: "#0f172a", flex: 1 }}>Profile</span>
             <button
               type="button"
@@ -15632,7 +15698,7 @@ export default function App() {
       },
       {
         title: "AI READS IT",
-        description: "MVP extracts the item, price, terms, and expiration for you to review.",
+        description: "ShelfProof extracts the item, price, terms, and expiration for you to review.",
         color: "#2563EB",
       },
       {
@@ -15650,11 +15716,11 @@ export default function App() {
           {renderAuthDebugBanner()}
           <img
             src={mvpLogo}
-            alt="MVP logo"
+            alt="ShelfProof logo"
             style={styles.introLogo}
           />
 
-          <div style={{ ...styles.introSubtitle, marginBottom: 12 }}>How MVP Works</div>
+          <div style={{ ...styles.introSubtitle, marginBottom: 12 }}>How ShelfProof Works</div>
 
           <div
             style={{
@@ -15845,8 +15911,8 @@ export default function App() {
           {renderAuthDebugBanner()}
           <div style={styles.introHeaderRow}>
             <img
-              src={mvpLogo}
-              alt="MVP logo"
+              src={shelfProofSplash}
+              alt="ShelfProof"
               style={styles.introHeaderLogo}
             />
 
@@ -15868,8 +15934,8 @@ export default function App() {
           <h1 style={{ ...styles.introTitle, fontSize: 46, lineHeight: 0.95, letterSpacing: "-1.8px", marginBottom: 10 }}>
             REAL DEALS. REAL SHOPPERS.
           </h1>
-          <p style={{ ...styles.introTagline, fontSize: 15, fontWeight: 700, color: "#111827", marginBottom: 16 }}>
-            Post photo-proof sales, follow stores, and help your community confirm what’s still active.
+          <p style={styles.shelfproofHeroSlogan4d}>
+            Real deals. Real shelves. Real shoppers.
           </p>
 
           <div style={{
@@ -15897,10 +15963,10 @@ export default function App() {
                 sticker: "NEW",
               },
               {
-                title: "Scan While Shopping",
+                title: "Scan / Cart",
                 description: "Scan items in-store, confirm prices, and build your in-store cart while you walk aisles.",
-                buttonLabel: "Start Scanning",
-                action: () => navigateToScreen("identify"),
+                buttonLabel: "Open Cart",
+                action: () => navigateToScreen("cart"),
                 cardColor: "#93c5fd",
                 sticker: "SCAN",
               },
@@ -15995,85 +16061,6 @@ export default function App() {
           <p style={{ ...styles.introFooter, color: "#111827", fontWeight: 700 }}>
             Built by shoppers in real stores, one verified deal at a time.
           </p>
-
-          {showItemRequestModal && (
-            <div style={styles.modalOverlay}>
-              <div style={styles.itemRequestModalCard}>
-                <h2 style={styles.itemRequestModalTitle}>Request Help Finding an Item</h2>
-
-                <label style={styles.itemRequestFieldLabel}>Product</label>
-                <input
-                  style={styles.itemRequestModalInput}
-                  placeholder="Example: Dove body wash, Tide pods, oat milk"
-                  value={itemRequestForm.product_name}
-                  onChange={(e) =>
-                    setItemRequestForm((prev) => ({ ...prev, product_name: e.target.value }))
-                  }
-                />
-
-                {itemRequestSuggestions.length > 0 && (
-                  <div style={styles.itemRequestSuggestionList}>
-                    {itemRequestSuggestions.map((suggestion, index) => (
-                      <button
-                        key={`${suggestion.product_name}-${suggestion.brand}-${index}`}
-                        type="button"
-                        style={styles.itemRequestSuggestionButton}
-                        onClick={() => applyItemRequestSuggestion(suggestion)}
-                      >
-                        <span style={styles.itemRequestSuggestionTitle}>{suggestion.product_name}</span>
-                        {suggestion.brand ? (
-                          <span style={styles.itemRequestSuggestionBrand}>{suggestion.brand}</span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <label style={styles.itemRequestFieldLabel}>Brand (optional)</label>
-                <input
-                  style={styles.itemRequestModalInput}
-                  placeholder="Example: Dove, Tide, Oatly"
-                  value={itemRequestForm.brand}
-                  onChange={(e) =>
-                    setItemRequestForm((prev) => ({ ...prev, brand: e.target.value }))
-                  }
-                />
-
-                <label style={styles.itemRequestFieldLabel}>Notes (optional)</label>
-                <textarea
-                  style={styles.itemRequestModalInput}
-                  placeholder="Size, scent, flavor, or anything helpful"
-                  value={itemRequestForm.notes}
-                  onChange={(e) =>
-                    setItemRequestForm((prev) => ({ ...prev, notes: e.target.value }))
-                  }
-                />
-
-                <div style={styles.itemRequestModalActions}>
-                  <button
-                    style={styles.itemRequestSubmitButton}
-                    disabled={isSavingItemRequest}
-                    onClick={handleSubmitItemRequest}
-                  >
-                    {isSavingItemRequest ? "Submitting..." : "Submit Request"}
-                  </button>
-
-                  <button
-                    style={styles.itemRequestCancelButton}
-                    onClick={() => {
-                      setShowItemRequestModal(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-
-                <div style={styles.itemRequestHint}>
-                  Pick a suggestion or keep typing to refine your request.
-                </div>
-              </div>
-            </div>
-          )}
 
           {showLoginModal && (
             <div style={styles.modalOverlay}>
@@ -16348,7 +16335,7 @@ export default function App() {
           <div style={styles.progressPlaceholder}>Level 1 Contributor</div>
         </div>
 
-        <h1 style={styles.title}>MVP - Most Valuable Purchase</h1>
+        <h1 style={styles.title}>ShelfProof</h1>
         <p style={styles.subtitle}>
           Identify items by photo first, confirm AI details, and add barcode only
           when available. Barcode is optional for produce, meat, poultry, bakery,
@@ -20031,7 +20018,7 @@ export default function App() {
               <div style={styles.rewardDescription}>
                 Confirm or edit item details. Barcode is optional.
               </div>
-              {imageDebugResult ? (
+              {isDebugMode && imageDebugResult ? (
                 <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>
                   {JSON.stringify(imageDebugResult, null, 2)}
                 </pre>
@@ -20870,6 +20857,21 @@ const styles = {
     fontWeight: 700,
     margin: "0 0 20px",
     maxWidth: 320,
+  },
+  shelfproofHeroSlogan4d: {
+    margin: "0 0 16px",
+    padding: "0 6px",
+    maxWidth: 360,
+    fontSize: 24,
+    lineHeight: 1.08,
+    fontWeight: 900,
+    color: "#111111",
+    letterSpacing: "-0.6px",
+    textTransform: "none",
+    textAlign: "center",
+    transform: "perspective(560px) rotateX(7deg) skewX(-2deg)",
+    textShadow:
+      "1px 1px 0 #22c55e, 2px 2px 0 #16a34a, 4px 4px 0 #111827, 6px 6px 0 rgba(17, 24, 39, 0.25)",
   },
   introInput: {
     width: "100%",
