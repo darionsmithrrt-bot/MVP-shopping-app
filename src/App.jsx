@@ -1413,6 +1413,8 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [activeOnboardingStep, setActiveOnboardingStep] = useState(0);
+  const [onboardingCardVisible, setOnboardingCardVisible] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [activeScreen, setActiveScreen] = useState("landing");
   const [landingCardsVisible, setLandingCardsVisible] = useState(false);
@@ -3601,6 +3603,22 @@ export default function App() {
       window.clearTimeout(timerId);
     };
   }, [activeScreen]);
+
+  useEffect(() => {
+    if (!showOnboarding) {
+      setOnboardingCardVisible(false);
+      return;
+    }
+
+    setOnboardingCardVisible(false);
+    const timerId = window.setTimeout(() => {
+      setOnboardingCardVisible(true);
+    }, 30);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [showOnboarding, activeOnboardingStep]);
 
   useEffect(() => {
     if (!hasHydratedLocalShoppingList) return;
@@ -15675,6 +15693,31 @@ export default function App() {
   };
 
   if ((activeScreen === "landing" || !currentUserProfile) && showOnboarding) {
+    const onboardingSteps = [
+      {
+        title: "FOLLOW STORES",
+        description: "Choose the stores you actually shop at.",
+        color: "#22FF55",
+      },
+      {
+        title: "SNAP THE DEAL",
+        description: "Post a photo of a sale sign, shelf tag, clearance label, or promotion.",
+        color: "#FFE600",
+      },
+      {
+        title: "AI READS IT",
+        description: "MVP extracts the item, price, terms, and expiration for you to review.",
+        color: "#2563EB",
+      },
+      {
+        title: "SHOPPERS CONFIRM",
+        description: "Verified shoppers mark deals still active, changed, ended, or wrong.",
+        color: "#FF5A1F",
+      },
+    ];
+    const isLastOnboardingStep = activeOnboardingStep === onboardingSteps.length - 1;
+    const activeStepCard = onboardingSteps[activeOnboardingStep];
+
     return (
       <div style={styles.introPage}>
         <div style={styles.introHeroCard}>
@@ -15685,56 +15728,174 @@ export default function App() {
             style={styles.introLogo}
           />
 
-          <div style={styles.introSubtitle}>How MVP Works</div>
+          <div style={{ ...styles.introSubtitle, marginBottom: 12 }}>How MVP Works</div>
 
-          <div style={styles.onboardingGrid}>
-            <div style={styles.onboardingStepCard}>
-              <div style={{ fontSize: 26, marginBottom: 10 }}>1.</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>
-                Snap the item
+          <div
+            style={{
+              width: "100%",
+              background: "#ffffff",
+              border: "4px solid #111827",
+              borderRadius: 8,
+              padding: "18px 14px 16px",
+              boxShadow: "8px 8px 0 #111827",
+              marginBottom: 12,
+              transform: onboardingCardVisible ? "translateX(0)" : "translateX(18px)",
+              opacity: onboardingCardVisible ? 1 : 0,
+              transition: "transform 260ms ease, opacity 260ms ease",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 900, textTransform: "uppercase", color: "#111827", letterSpacing: 0.4 }}>
+                Step {activeOnboardingStep + 1} of {onboardingSteps.length}
               </div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, color: "#475569" }}>
-                Capture the product label, size, and shelf price.
+              <div
+                style={{
+                  background: activeStepCard.color,
+                  border: "3px solid #111827",
+                  borderRadius: 6,
+                  minWidth: 42,
+                  height: 34,
+                  display: "grid",
+                  placeItems: "center",
+                  fontSize: 18,
+                  fontWeight: 900,
+                  color: "#111827",
+                  boxShadow: "4px 4px 0 #111827",
+                  transform: "rotate(-6deg)",
+                }}
+              >
+                {activeOnboardingStep + 1}
               </div>
             </div>
 
-            <div style={styles.onboardingStepCard}>
-              <div style={{ fontSize: 26, marginBottom: 10 }}>2.</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>
-                Let AI assist
-              </div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, color: "#475569" }}>
-                MVP extracts product name, size, quantity, and price when visible.
-              </div>
+            <div style={{ fontSize: 30, fontWeight: 900, lineHeight: 0.95, color: "#111827", textTransform: "uppercase", marginBottom: 10, letterSpacing: "-0.8px" }}>
+              {activeStepCard.title}
             </div>
 
-            <div style={styles.onboardingStepCard}>
-              <div style={{ fontSize: 26, marginBottom: 10 }}>3.</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>
-                Add the location
-              </div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, color: "#475569" }}>
-                Confirm aisle, section, and shelf so others can find it faster.
-              </div>
+            <div style={{ fontSize: 15, lineHeight: 1.5, color: "#1f2937", fontWeight: 700, marginBottom: 14 }}>
+              {activeStepCard.description}
             </div>
 
-            <div style={styles.onboardingStepCard}>
-              <div style={{ fontSize: 26, marginBottom: 10 }}>4.</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>
-                Build your Smart Cart
-              </div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, color: "#475569" }}>
-                Compare prices, group by aisle, and improve with every contribution.
-              </div>
+            <div style={{ display: "flex", justifyContent: "center", gap: 8, marginBottom: 14 }}>
+              {onboardingSteps.map((step, index) => (
+                <button
+                  key={step.title}
+                  type="button"
+                  onClick={() => setActiveOnboardingStep(index)}
+                  aria-label={`Go to step ${index + 1}`}
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: 999,
+                    border: "2px solid #111827",
+                    background: index === activeOnboardingStep ? step.color : "#ffffff",
+                    boxShadow: index === activeOnboardingStep ? "2px 2px 0 #111827" : "none",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                />
+              ))}
+            </div>
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                style={{
+                  flex: 1,
+                  minHeight: 46,
+                  borderRadius: 6,
+                  border: "3px solid #111827",
+                  background: "#ffffff",
+                  color: "#111827",
+                  fontSize: 14,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  boxShadow: "4px 4px 0 #111827",
+                }}
+                onClick={() => {
+                  if (activeOnboardingStep === 0) {
+                    setShowOnboarding(false);
+                    return;
+                  }
+                  setActiveOnboardingStep((prev) => Math.max(0, prev - 1));
+                }}
+              >
+                {activeOnboardingStep === 0 ? "Back to Start" : "Back"}
+              </button>
+
+              {!isLastOnboardingStep ? (
+                <button
+                  type="button"
+                  style={{
+                    flex: 1,
+                    minHeight: 46,
+                    borderRadius: 6,
+                    border: "3px solid #111827",
+                    background: "#22FF55",
+                    color: "#111827",
+                    fontSize: 14,
+                    fontWeight: 900,
+                    textTransform: "uppercase",
+                    cursor: "pointer",
+                    boxShadow: "4px 4px 0 #111827",
+                  }}
+                  onClick={() => setActiveOnboardingStep((prev) => Math.min(onboardingSteps.length - 1, prev + 1))}
+                >
+                  Next
+                </button>
+              ) : null}
             </div>
           </div>
 
-          <button
-            style={styles.introSecondaryButton}
-            onClick={() => setShowOnboarding(false)}
-          >
-            Back to Start
-          </button>
+          {isLastOnboardingStep ? (
+            <div style={{ width: "100%", display: "grid", gap: 10 }}>
+              <button
+                type="button"
+                style={{
+                  width: "100%",
+                  minHeight: 48,
+                  borderRadius: 6,
+                  border: "3px solid #111827",
+                  background: "#FFE600",
+                  color: "#111827",
+                  fontSize: 15,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  boxShadow: "4px 4px 0 #111827",
+                }}
+                onClick={() => {
+                  setShowOnboarding(false);
+                  navigateToScreen("deals");
+                }}
+              >
+                Store Feed
+              </button>
+              <button
+                type="button"
+                style={{
+                  width: "100%",
+                  minHeight: 48,
+                  borderRadius: 6,
+                  border: "3px solid #111827",
+                  background: "#22FF55",
+                  color: "#111827",
+                  fontSize: 15,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  boxShadow: "4px 4px 0 #111827",
+                }}
+                onClick={() => {
+                  setShowOnboarding(false);
+                  navigateToScreen("postDeal");
+                }}
+              >
+                Post a Deal
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     );
@@ -15897,7 +16058,10 @@ export default function App() {
               fontWeight: 900,
               background: "#ffffff",
             }}
-            onClick={() => setShowOnboarding(true)}
+            onClick={() => {
+              setActiveOnboardingStep(0);
+              setShowOnboarding(true);
+            }}
           >
             How It Works
           </button>
@@ -16797,14 +16961,12 @@ export default function App() {
                     const promotionTypeLabel = normalizeDraftText(deal?.promotion_type);
                     const trustLabel =
                       stillActiveCount >= 2 && flagCount === 0
-                        ? "Community confirmed"
-                        : (statusKey === "needs_confirmation" || Boolean(deal?.needs_review))
-                          ? "Needs shopper check"
+                        ? "Community Confirmed"
+                        : (statusKey === "needs_confirmation" || Boolean(deal?.needs_review) || statusKey === "flagged")
+                          ? "Needs Check"
                           : statusKey === "ended"
-                            ? "Reported ended"
-                            : statusKey === "flagged"
-                              ? "Flagged for review"
-                              : "";
+                            ? "Ended"
+                            : "";
                     const isGuestViewer = !isVerifiedUser;
                     const isOwnStillActiveBlocked = isOwnDealPost(deal);
                     const activeInFlightAction = dealConfirmationInFlightById?.[deal?.id] || "";
@@ -16823,102 +16985,116 @@ export default function App() {
                       <div
                         key={deal?.id || `${deal?.store_id || "store"}-${deal?.created_at || Math.random()}`}
                         style={{
-                          border: "3px solid #111827",
-                          borderRadius: 10,
+                          border: "4px solid #111827",
+                          borderRadius: 8,
                           overflow: "hidden",
                           background: "#ffffff",
-                          boxShadow: "6px 6px 0 #111827",
+                          boxShadow: "8px 8px 0 #111827",
                         }}
                       >
-                        <div style={{ position: "relative", background: "#e2e8f0" }}>
+                        <div style={{ position: "relative", background: "#dbeafe", borderBottom: "4px solid #111827" }}>
                           {deal?.proof_photo_url ? (
                             <img
                               src={deal.proof_photo_url}
                               alt={dealTitle}
-                              style={{ width: "100%", height: 210, objectFit: "cover", display: "block" }}
+                              style={{ width: "100%", height: 238, objectFit: "cover", display: "block" }}
                             />
                           ) : (
                             <div
                               style={{
-                                height: 160,
-                                background: "#dbeafe",
+                                height: 190,
+                                background: "#FFE600",
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "center",
                                 color: "#111827",
-                                fontSize: 13,
+                                fontSize: 14,
                                 fontWeight: 900,
+                                textTransform: "uppercase",
+                                letterSpacing: 0.4,
                               }}
                             >
                               Proof photo unavailable
                             </div>
                           )}
 
-                          <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
-                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", border: "2px solid #111827", background: "#22c55e", borderRadius: 10, padding: "4px 10px" }}>
-                              Photo proof
+                          <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", border: "3px solid #111827", background: "#FFE600", borderRadius: 6, padding: "5px 10px", textTransform: "uppercase", boxShadow: "4px 4px 0 #111827" }}>
+                              Photo Proof
                             </span>
-                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "2px solid #111827", borderRadius: 10, padding: "4px 10px" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "3px solid #111827", borderRadius: 6, padding: "5px 10px", textTransform: "uppercase" }}>
                               {postedTimeLabel}
                             </span>
                           </div>
                         </div>
 
-                        <div style={{ padding: 14 }}>
-                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-                            <span style={{ fontSize: 11, fontWeight: 800, color: needsConfirmation ? "#92400e" : "#1e3a8a", border: needsConfirmation ? "1px solid #fcd34d" : "1px solid #bfdbfe", background: needsConfirmation ? "#fef3c7" : "#eff6ff", borderRadius: 999, padding: "3px 9px" }}>
+                        <div style={{ padding: 14, background: "#ffffff" }}>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", border: "3px solid #111827", background: needsConfirmation ? "#FFE600" : "#22FF55", borderRadius: 6, padding: "4px 10px", textTransform: "uppercase", boxShadow: "3px 3px 0 #111827" }}>
                               {formatDealKindLabel(deal?.deal_kind)}
                             </span>
-                            <span style={{ fontSize: 11, fontWeight: 800, color: "#334155", border: "1px solid #e2e8f0", background: "#f8fafc", borderRadius: 999, padding: "3px 9px" }}>
+                            <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", border: "3px solid #111827", background: "#ffffff", borderRadius: 6, padding: "4px 10px", textTransform: "uppercase" }}>
                               {statusLabel}
                             </span>
                             {trustLabel ? (
-                              <span style={{ fontSize: 11, fontWeight: 800, color: "#075985", border: "1px solid #bae6fd", background: "#e0f2fe", borderRadius: 999, padding: "3px 9px" }}>
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 900,
+                                  color: trustLabel === "Ended" ? "#ffffff" : "#111827",
+                                  border: "3px solid #111827",
+                                  background: trustLabel === "Community Confirmed" ? "#22FF55" : trustLabel === "Needs Check" ? "#FFE600" : "#FF2222",
+                                  borderRadius: 6,
+                                  padding: "4px 10px",
+                                  textTransform: "uppercase",
+                                  boxShadow: "3px 3px 0 #111827",
+                                }}
+                              >
                                 {trustLabel}
                               </span>
                             ) : null}
                           </div>
 
-                          <div style={{ fontSize: 18, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginBottom: 6 }}>
+                          <div style={{ fontSize: 26, fontWeight: 900, color: "#111827", lineHeight: 1.05, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.3 }}>
                             {dealTitle}
                           </div>
 
-                          <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.4, marginBottom: 10 }}>
+                          <div style={{ fontSize: 13, color: "#1f2937", lineHeight: 1.4, marginBottom: 10, fontWeight: 700 }}>
                             {dealSubtitle}
                           </div>
 
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-                            <div style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                            <div style={{ fontSize: 12, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>
                               {storeName}
                             </div>
                             {promotionTypeLabel && promotionTypeLabel !== "unknown" ? (
-                              <div style={{ fontSize: 11, color: "#64748b", textTransform: "capitalize" }}>
+                              <div style={{ fontSize: 11, color: "#111827", textTransform: "uppercase", fontWeight: 800 }}>
                                 {promotionTypeLabel.replace(/_/g, " ")}
                               </div>
                             ) : null}
                           </div>
 
                           {(salePriceText || regularPriceText || discountText || normalizeDraftText(deal?.sale_terms)) ? (
-                            <div style={{ border: "1px solid #dcfce7", background: "#f0fdf4", borderRadius: 14, padding: 12, marginBottom: 12 }}>
-                              <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: discountText || regularPriceText ? 6 : 0 }}>
+                            <div style={{ border: "3px solid #111827", background: "#FFE600", borderRadius: 8, padding: 12, marginBottom: 12, boxShadow: "4px 4px 0 #111827" }}>
+                              <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: discountText || regularPriceText ? 6 : 0 }}>
                                 {salePriceText ? (
-                                  <span style={{ fontSize: 22, fontWeight: 900, color: "#166534", lineHeight: 1 }}>
+                                  <span style={{ fontSize: 34, fontWeight: 900, color: "#111827", lineHeight: 1, letterSpacing: 0.2 }}>
                                     {salePriceText}
                                   </span>
                                 ) : null}
                                 {regularPriceText ? (
-                                  <span style={{ fontSize: 13, fontWeight: 700, color: "#64748b", textDecoration: salePriceText ? "line-through" : "none" }}>
+                                  <span style={{ fontSize: 14, fontWeight: 900, color: "#111827", textDecoration: salePriceText ? "line-through" : "none" }}>
                                     {regularPriceText}
                                   </span>
                                 ) : null}
                                 {discountText ? (
-                                  <span style={{ fontSize: 11, fontWeight: 900, color: "#166534", border: "1px solid #86efac", background: "#dcfce7", borderRadius: 999, padding: "2px 8px" }}>
+                                  <span style={{ fontSize: 12, fontWeight: 900, color: "#111827", border: "3px solid #111827", background: "#ffffff", borderRadius: 6, padding: "2px 8px", textTransform: "uppercase" }}>
                                     {discountText}
                                   </span>
                                 ) : null}
                               </div>
                               {!salePriceText && normalizeDraftText(deal?.sale_terms) ? (
-                                <div style={{ fontSize: 12, color: "#166534", lineHeight: 1.4 }}>
+                                <div style={{ fontSize: 14, color: "#111827", lineHeight: 1.35, fontWeight: 900, textTransform: "uppercase" }}>
                                   {deal.sale_terms}
                                 </div>
                               ) : null}
@@ -16928,53 +17104,54 @@ export default function App() {
                           {locationParts.length > 0 ? (
                             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
                               {deal?.aisle ? (
-                                <span style={{ fontSize: 11, fontWeight: 800, color: "#1e3a8a", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 999, padding: "3px 9px" }}>
+                                <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "2px solid #111827", borderRadius: 6, padding: "3px 8px", textTransform: "uppercase" }}>
                                   Aisle {deal.aisle}
                                 </span>
                               ) : null}
                               {deal?.section ? (
-                                <span style={{ fontSize: 11, fontWeight: 800, color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 999, padding: "3px 9px" }}>
+                                <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "2px solid #111827", borderRadius: 6, padding: "3px 8px", textTransform: "uppercase" }}>
                                   {deal.section}
                                 </span>
                               ) : null}
                               {deal?.shelf ? (
-                                <span style={{ fontSize: 11, fontWeight: 800, color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 999, padding: "3px 9px" }}>
+                                <span style={{ fontSize: 11, fontWeight: 900, color: "#111827", background: "#ffffff", border: "2px solid #111827", borderRadius: 6, padding: "3px 8px", textTransform: "uppercase" }}>
                                   Shelf {deal.shelf}
                                 </span>
                               ) : null}
                             </div>
                           ) : null}
 
-                            <div style={{ borderTop: "2px solid #111827", paddingTop: 12, marginTop: 4 }}>
+                          <div style={{ borderTop: "3px solid #111827", paddingTop: 12, marginTop: 4 }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-                              <div style={{ fontSize: 13, fontWeight: 900, color: "#0f172a" }}>
-                                  Community check
+                              <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>
+                                Community Check
                               </div>
-                              <div style={{ fontSize: 11, color: "#64748b" }}>
+                              <div style={{ fontSize: 11, color: "#111827", fontWeight: 800, textTransform: "uppercase" }}>
                                 Posted {postedTimeLabel}
                               </div>
                             </div>
 
                             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
                               {[
-                                { label: "Still active", value: stillActiveCount, color: "#166534", background: "#f0fdf4", border: "#bbf7d0" },
-                                { label: "Ended", value: endedCount, color: "#92400e", background: "#fffbeb", border: "#fde68a" },
-                                { label: "Flags", value: flagCount, color: "#991b1b", background: "#fef2f2", border: "#fecaca" },
-                                { label: "Checks", value: confirmationCount, color: "#1e3a8a", background: "#eff6ff", border: "#bfdbfe" },
+                                { label: "Still active", value: stillActiveCount, color: "#111827", background: "#22FF55" },
+                                { label: "Ended", value: endedCount, color: "#111827", background: "#FFE600" },
+                                { label: "Flags", value: flagCount, color: "#ffffff", background: "#FF2222" },
+                                { label: "Checks", value: confirmationCount, color: "#ffffff", background: "#2563EB" },
                               ].map((metric) => (
                                 <div
                                   key={metric.label}
                                   style={{
-                                    border: `1px solid ${metric.border}`,
+                                    border: "3px solid #111827",
                                     background: metric.background,
-                                    borderRadius: 12,
+                                    borderRadius: 8,
                                     padding: "8px 10px",
+                                    boxShadow: "3px 3px 0 #111827",
                                   }}
                                 >
-                                  <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", marginBottom: 2 }}>
+                                  <div style={{ fontSize: 11, fontWeight: 900, color: metric.color, textTransform: "uppercase", marginBottom: 2 }}>
                                     {metric.label}
                                   </div>
-                                  <div style={{ fontSize: 18, fontWeight: 900, color: metric.color }}>
+                                  <div style={{ fontSize: 22, fontWeight: 900, color: metric.color }}>
                                     {metric.value}
                                   </div>
                                 </div>
@@ -16982,13 +17159,13 @@ export default function App() {
                             </div>
 
                             {!isVerifiedUser ? (
-                              <div style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                              <div style={{ fontSize: 12, color: "#111827", marginBottom: 8, fontWeight: 800 }}>
                                 Sign in to confirm deals.
                               </div>
                             ) : null}
 
                             {isVerifiedUser && isOwnStillActiveBlocked ? (
-                              <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
+                              <div style={{ fontSize: 12, color: "#111827", marginBottom: 8, fontWeight: 800, background: "#FFE600", border: "2px solid #111827", borderRadius: 6, padding: "6px 8px" }}>
                                 Other shoppers must confirm your deal.
                               </div>
                             ) : null}
@@ -16997,14 +17174,23 @@ export default function App() {
                               {communityActions.map((action) => {
                                 const isActionInFlight = activeInFlightAction === action.actionType;
                                 const toneByAction = {
-                                  still_active: "#22c55e",
-                                  price_changed: "#3b82f6",
-                                  deal_ended: "#ef4444",
-                                  wrong_item: "#ef4444",
-                                  wrong_store: "#ef4444",
-                                  flag_photo: "#fde047",
+                                  still_active: "#22FF55",
+                                  price_changed: "#2563EB",
+                                  deal_ended: "#FF5A1F",
+                                  wrong_item: "#FF2222",
+                                  wrong_store: "#FF2222",
+                                  flag_photo: "#FFE600",
+                                };
+                                const textByAction = {
+                                  still_active: "#111827",
+                                  price_changed: "#ffffff",
+                                  deal_ended: "#111827",
+                                  wrong_item: "#ffffff",
+                                  wrong_store: "#ffffff",
+                                  flag_photo: "#111827",
                                 };
                                 const actionTone = toneByAction[action.actionType] || "#ffffff";
+                                const actionTextColor = textByAction[action.actionType] || "#111827";
                                 const isDisabled =
                                   isDealConfirmationInFlight ||
                                   (action.disableWhenOwnDeal && isOwnStillActiveBlocked) ||
@@ -17017,16 +17203,18 @@ export default function App() {
                                     style={{
                                       ...styles.secondaryButton,
                                       width: "100%",
-                                      minHeight: 38,
+                                      minHeight: 42,
                                       marginBottom: 0,
                                       padding: "0 10px",
                                       fontSize: 12,
                                       fontWeight: 900,
+                                      textTransform: "uppercase",
+                                      letterSpacing: 0.2,
                                       opacity: isDisabled ? 0.55 : 1,
                                       cursor: isDisabled ? "not-allowed" : "pointer",
-                                      border: "2px solid #111827",
-                                      boxShadow: "3px 3px 0 #111827",
-                                      color: "#111827",
+                                      border: "3px solid #111827",
+                                      boxShadow: "4px 4px 0 #111827",
+                                      color: isDisabled ? "#111827" : actionTextColor,
                                       background: isDisabled ? "#e5e7eb" : actionTone,
                                     }}
                                     disabled={isDisabled}
