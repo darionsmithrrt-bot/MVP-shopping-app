@@ -30,12 +30,6 @@ const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
 const DEAL_FLAG_REVIEW_POINTS = 1;
-const MVP_TEST_PERSONAS = [
-  { label: "Test Shopper 1", email: "darionsmithmtrt+shopper1@gmail.com" },
-  { label: "Test Shopper 2", email: "darionsmithmtrt+shopper2@gmail.com" },
-  { label: "Test Shopper 3", email: "darionsmithmtrt+shopper3@gmail.com" },
-  { label: "Test Shopper 4", email: "darionsmithmtrt+shopper4@gmail.com" },
-];
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -1245,8 +1239,8 @@ export default function App() {
   const [locationConfirmationCount, setLocationConfirmationCount] = useState(0);
   const [locationConfidenceScore, setLocationConfidenceScore] = useState(0);
   const [selectedPhysicalStoreIdCandidates, setSelectedPhysicalStoreIdCandidates] = useState([]);
-  const [lastSelectedStoreLookupFound, setLastSelectedStoreLookupFound] = useState(null);
-  const [lastSelectedStoreLookupMatchedStoreId, setLastSelectedStoreLookupMatchedStoreId] = useState(null);
+  const [, setLastSelectedStoreLookupFound] = useState(null);
+  const [, setLastSelectedStoreLookupMatchedStoreId] = useState(null);
   const [secondGateRpcDebug, setSecondGateRpcDebug] = useState({
     marker: null,
     selectedStoreId: null,
@@ -1376,11 +1370,11 @@ export default function App() {
   const [dealAnalysisResult, setDealAnalysisResult] = useState(null);
   const [isAnalyzingDeal, setIsAnalyzingDeal] = useState(false);
   const [isPostingDeal, setIsPostingDeal] = useState(false);
-  const [isSubmittingDealConfirmation, setIsSubmittingDealConfirmation] = useState(false);
-  const [dealConfirmationMessage, setDealConfirmationMessage] = useState("");
+  const [, setIsSubmittingDealConfirmation] = useState(false);
+  const [, setDealConfirmationMessage] = useState("");
   const [dealConfirmationInFlightById, setDealConfirmationInFlightById] = useState({});
-  const [dealConfirmationNote, setDealConfirmationNote] = useState("");
-  const [activeDealConfirmationDealId, setActiveDealConfirmationDealId] = useState(null);
+  const [dealConfirmationNote] = useState("");
+  const [, setActiveDealConfirmationDealId] = useState(null);
   const [dealPostPhotoFile, setDealPostPhotoFile] = useState(null);
   const [dealPostPhotoPreview, setDealPostPhotoPreview] = useState("");
   const [dealPostError, setDealPostError] = useState("");
@@ -1423,8 +1417,6 @@ export default function App() {
     password: "",
   });
   const [showItemRequestModal, setShowItemRequestModal] = useState(false);
-  const [devTestUserPassword, setDevTestUserPassword] = useState("");
-  const [isSigningInDevTestUser, setIsSigningInDevTestUser] = useState(false);
   const [itemRequestForm, setItemRequestForm] = useState({
     product_name: "",
     brand: "",
@@ -1443,7 +1435,6 @@ export default function App() {
 
   const isVerifiedUser = Boolean(authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest);
   const canPostDeals = isVerifiedUser;
-  const canSubscribeToStores = isVerifiedUser;
 
   const isOwnDealPost = (dealPost) => {
     const postedBy = String(dealPost?.posted_by || "").trim();
@@ -2480,7 +2471,7 @@ export default function App() {
     return dedupedRows;
   };
 
-  const buildStoreComparisonResults = (cartItems, priceIndex) => {
+  const _buildStoreComparisonResults = (cartItems, priceIndex) => {
     const storeGroups = {};
     const totalItems = Array.isArray(cartItems) ? cartItems.length : 0;
     let _matchedItemCount = 0;
@@ -2822,90 +2813,6 @@ export default function App() {
     setAppScreen("store");
     setError("");
     setStatus("Ready");
-  };
-
-  const handleDevSignInAsTestPersona = async (email, password) => {
-    const normalizedEmail = String(email || "").trim().toLowerCase();
-    const rawPassword = String(password || "");
-
-    if (!normalizedEmail) {
-      setToast({ message: "Test persona email is required.", type: "error" });
-      return;
-    }
-
-    if (!rawPassword) {
-      setToast({ message: "Enter the test user password before signing in.", type: "error" });
-      return;
-    }
-
-    setIsSigningInDevTestUser(true);
-
-    try {
-      await supabase.auth.signOut();
-    } catch (signOutErr) {
-      console.warn("DEV_TEST_SIGNOUT_WARNING", signOutErr?.message || signOutErr);
-    }
-
-    localStorage.removeItem("currentUserProfile");
-    setCurrentUserProfile(null);
-    setAuthUser(null);
-
-    // Prevent guest/local list carryover when switching real test users.
-    localStorage.removeItem("shoppingListItems");
-    setShoppingListItems([]);
-
-    try {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: rawPassword,
-      });
-
-      if (signInError) throw signInError;
-
-      const signedInUser = data?.user || null;
-      if (!signedInUser?.id) {
-        throw new Error("Unable to sign in test persona right now.");
-      }
-
-      setAuthUser(signedInUser);
-      const profile = await loadOrCreateSupabaseProfile(signedInUser);
-      if (!profile) {
-        throw new Error("Signed in, but profile failed to load.");
-      }
-
-      const personaLabel =
-        MVP_TEST_PERSONAS.find((persona) => String(persona.email || "").toLowerCase() === normalizedEmail)
-          ?.label || "Test Shopper";
-
-      setAppScreen("profile");
-      setShowLoginModal(false);
-      setAuthError("");
-      setDevTestUserPassword("");
-      setToast({ message: `Signed in as ${personaLabel}.`, type: "success" });
-    } catch (err) {
-      console.error("DEV_TEST_SIGNIN_ERROR", err);
-      const message = err?.message || "Could not sign in test user right now.";
-      setToast({ message, type: "error" });
-      setError(message);
-    } finally {
-      setIsSigningInDevTestUser(false);
-    }
-  };
-
-  const handleDevSignOutTestUser = async () => {
-    try {
-      await supabase.auth.signOut();
-    } catch (err) {
-      console.warn("DEV_TEST_SIGNOUT_ERROR", err?.message || err);
-    }
-
-    localStorage.removeItem("currentUserProfile");
-    setCurrentUserProfile(null);
-    setAuthUser(null);
-    setDevTestUserPassword("");
-    setShowLoginModal(true);
-    setAppScreen("profile");
-    setToast({ message: "Signed out test user.", type: "success" });
   };
 
   const ensureCamerasLoaded = async () => {
@@ -3982,10 +3889,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Load selected store for current verified profile or guest
-    // This replaces the old global "selectedStore" key that was shared across users
-    loadSelectedStoreForCurrentProfile();
-  }, []);
+    // Keep selected-store scoped to the active profile identity (verified user or guest).
+    const profileOrUser = currentUserProfile || authUser;
+    const profileId = String(profileOrUser?.id || "").trim();
+    const key = profileId
+      ? (profileOrUser?.is_guest ? `selectedStore:guest:${profileId}` : `selectedStore:${profileId}`)
+      : "selectedStore:anonymous";
+
+    try {
+      const savedStore = localStorage.getItem(key);
+      if (!savedStore) {
+        setSelectedStore(null);
+        return;
+      }
+
+      const parsedStore = JSON.parse(savedStore);
+      if (parsedStore && typeof parsedStore === "object") {
+        setSelectedStore(parsedStore);
+      } else {
+        localStorage.removeItem(key);
+        setSelectedStore(null);
+      }
+    } catch {
+      localStorage.removeItem(key);
+      setSelectedStore(null);
+    }
+  }, [authUser?.id, currentUserProfile?.id, currentUserProfile?.is_guest]);
 
   useEffect(() => {
     activeScreenRef.current = activeScreen;
@@ -5514,7 +5443,7 @@ export default function App() {
     }
   };
 
-  const loadConfirmedSelectedStoreLocationFallback = async (confirmedBarcode, finalProduct) => {
+  const _loadConfirmedSelectedStoreLocationFallback = async (confirmedBarcode, finalProduct) => {
     if (!confirmedBarcode || !selectedStore?.id) return null;
 
     const barcodeCandidates = buildBarcodeLookupCandidates(confirmedBarcode);
@@ -6188,7 +6117,7 @@ export default function App() {
               " error=" + (error?.message || "none")
             );
             if (error && !rpcError) rpcError = error;
-            if (Boolean(candidateRow?.found)) {
+            if (candidateRow?.found) {
               rpcRow = candidateRow;
               matchedStoreId = candidateStoreId;
               matchedBarcode = candidateBarcode;
@@ -6778,11 +6707,7 @@ export default function App() {
     scannedBarcode,
     {
       statusMessage = "Barcode detected. Checking product and best known location...",
-      unknownStatusMessage = "Barcode detected. Checking product and best known location...",
-      previewDelayMs = 0,
-      autoOpenLivePreview = true,
       onKnownProduct = null,
-      onUnknownBarcode = null,
     } = {}
   ) => {
     const rawScannedBarcode = String(scannedBarcode || "").trim();
@@ -8652,7 +8577,7 @@ export default function App() {
   // CORRECTION LOGIC - Handle Product Corrections & Updates
   // ============================================================================
 
-  const handleSaveCorrection = async () => {
+  const _handleSaveCorrection = async () => {
     if (!product?.barcode) {
       setError("No product available to correct");
       return;
@@ -10839,7 +10764,7 @@ export default function App() {
   // PROFILE LOGIC - Create & Save User Profile
   // ============================================================================
 
-  const handleStartShoppingSmarter = async () => {
+  const _handleStartShoppingSmarter = async () => {
     const isGuestMode = Boolean(currentUserProfile?.is_guest);
     if (authUser) {
       localStorage.removeItem("currentUserProfile");
@@ -10912,7 +10837,7 @@ export default function App() {
     setShowOnboarding(false);
   };
 
-  const handleCreateProfile = () => {
+  const _handleCreateProfile = () => {
     if (!profileForm.display_name.trim()) return;
 
     const newProfile = {
@@ -13036,7 +12961,7 @@ export default function App() {
     loadMyDealActivity();
   }, [activeScreen, isVerifiedUser, currentUserProfile?.id]);
 
-  const handleUpdateProfilePoints = async (earnedPoints) => {
+  const _handleUpdateProfilePoints = async (earnedPoints) => {
     if (!currentUserProfile || earnedPoints <= 0) return;
 
     try {
@@ -13590,12 +13515,13 @@ export default function App() {
     setToast({ message: "Item removed", type: "success" });
   };
 
-  const handleNavigateCartItem = (item) => {
+  // TODO: Reconnect these cart actions to visible Smart Cart controls before enabling them in production UI.
+  const _handleNavigateCartItem = (item) => {
     const name = item?.product_name || "item";
     setToast({ message: `Navigation for ${name} coming soon`, type: "success" });
   };
 
-  const handleMarkCartItemFound = (indexToMark) => {
+  const _handleMarkCartItemFound = (indexToMark) => {
     setShoppingListItems((prev) =>
       prev.map((item, index) =>
         index === indexToMark
@@ -13610,7 +13536,7 @@ export default function App() {
     setToast({ message: "Marked as found", type: "success" });
   };
 
-  const handleUpdateCartItemLocation = (item) => {
+  const _handleUpdateCartItemLocation = (item) => {
     if (!item) return;
 
     const parsedPrice = Number(item?.last_seen_location?.avg_price ?? item?.last_seen_location?.price ?? item?.avg_price ?? item?.price);
@@ -13620,7 +13546,7 @@ export default function App() {
 
     setError("");
     const didOpenLocationWizard = openLocationWizard({
-      source: "handleUpdateCartItemLocation",
+      source: "_handleUpdateCartItemLocation",
     });
     if (!didOpenLocationWizard) return;
     setShowAiSummaryCard(false);
@@ -13659,7 +13585,7 @@ export default function App() {
     setToast({ message: `Update location for ${item?.product_name || "item"}`, type: "success" });
   };
 
-  const handleSmartCartUpdateLocation = (smartItem) => {
+  const _handleSmartCartUpdateLocation = (smartItem) => {
     const item = smartItem.item;
     // Use the selected-store's route location fields for route entry (aisle/section/shelf/price).
     const routeLoc = smartItem.routeLocation || null;
@@ -13677,7 +13603,7 @@ export default function App() {
     setBarcode(item.barcode || "");
     setError("");
     const didOpenLocationWizard = openLocationWizard({
-      source: "handleSmartCartUpdateLocation",
+      source: "_handleSmartCartUpdateLocation",
     });
     if (!didOpenLocationWizard) return;
     setShowAiSummaryCard(false);
@@ -13703,7 +13629,7 @@ export default function App() {
     setToast({ message: `Update location for ${item?.product_name || "item"}`, type: "success" });
   };
 
-  const startEditingCartItem = (item, indexToEdit) => {
+  const _startEditingCartItem = (item, indexToEdit) => {
     const parsedPrice = Number(item?.last_seen_location?.avg_price ?? item?.last_seen_location?.price ?? item?.avg_price ?? item?.price);
     setEditingCartItemIndex(indexToEdit);
     setCartEditError("");
@@ -14018,7 +13944,7 @@ export default function App() {
     return "🌱";
   };
 
-  const getNextLevelProgress = () => {
+  const _getNextLevelProgress = () => {
     const points = Number(userPoints || currentUserProfile?.total_points || 0);
     const thresholds = [25, 100, 250, 500];
     const next = thresholds.find((t) => points < t) || 500;
@@ -14112,7 +14038,7 @@ export default function App() {
     return (Number(digits) / 100).toFixed(2);
   };
 
-  const normalizeUnitPrice = (row, cartItem) => {
+  const _normalizeUnitPrice = (row, cartItem) => {
     const price = Number(row.avg_price || row.price);
     if (Number.isNaN(price) || price <= 0) return null;
 
@@ -14143,7 +14069,7 @@ export default function App() {
     const totalItems = cartItems.length;
     const priceIndex = buildPriceObservationIndex(product_locations || []);
     const storeGroups = {};
-    let matchedItemCount = 0;
+    let _matchedItemCount = 0;
 
     cartItems.forEach((cartItem) => {
       const itemKeys = buildComparableProductKeyCandidates(cartItem);
@@ -14161,7 +14087,7 @@ export default function App() {
 
       if (!priceBucket) return;
 
-      matchedItemCount += 1;
+      _matchedItemCount += 1;
 
       Object.entries(priceBucket.rowsByStore || {}).forEach(([storeId, row]) => {
         if (!storeId) return;
