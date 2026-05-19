@@ -84,16 +84,85 @@ const CONTRIBUTOR_IDENTITY_OPTIONS = [
     accent: "#fed7aa",
   },
 ];
-const SHELFPROOF_AVATAR_OPTIONS = [
-  { key: "music_vibe", name: "Music Vibe", glyph: "headphones", accent: "#bfdbfe" },
-  { key: "rnb_smooth", name: "R&B Smooth", glyph: "microphone", accent: "#ddd6fe" },
-  { key: "pop_energy", name: "Pop Energy", glyph: "sunglasses", accent: "#fbcfe8" },
-  { key: "sports_mode", name: "Sports Mode", glyph: "jersey", accent: "#fecaca" },
-  { key: "streetwear_shopper", name: "Streetwear Shopper", glyph: "sneaker", accent: "#fde68a" },
-  { key: "deal_hunter", name: "Deal Hunter", glyph: "camera_check", accent: "#a7f3d0" },
-  { key: "receipt_royalty", name: "Receipt Royalty", glyph: "receipt_crown", accent: "#f5d0fe" },
-  { key: "cart_commander", name: "Cart Commander", glyph: "cart", accent: "#bae6fd" },
+const SHELFPROOF_AVATAR_LIBRARY = [
+  { key: "avatar-01", src: new URL("./assets/avatars/avatar-01.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-02", src: new URL("./assets/avatars/avatar-02.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-03", src: new URL("./assets/avatars/avatar-03.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-04", src: new URL("./assets/avatars/avatar-04.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-05", src: new URL("./assets/avatars/avatar-05.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-06", src: new URL("./assets/avatars/avatar-06.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-07", src: new URL("./assets/avatars/avatar-07.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-08", src: new URL("./assets/avatars/avatar-08.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-09", src: new URL("./assets/avatars/avatar-09.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-10", src: new URL("./assets/avatars/avatar-10.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-11", src: new URL("./assets/avatars/avatar-11.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-12", src: new URL("./assets/avatars/avatar-12.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-13", src: new URL("./assets/avatars/avatar-13.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-14", src: new URL("./assets/avatars/avatar-14.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-15", src: new URL("./assets/avatars/avatar-15.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-16", src: new URL("./assets/avatars/avatar-16.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-17", src: new URL("./assets/avatars/avatar-17.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-18", src: new URL("./assets/avatars/avatar-18.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-19", src: new URL("./assets/avatars/avatar-19.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-20", src: new URL("./assets/avatars/avatar-20.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-21", src: new URL("./assets/avatars/avatar-21.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-22", src: new URL("./assets/avatars/avatar-22.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-23", src: new URL("./assets/avatars/avatar-23.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-24", src: new URL("./assets/avatars/avatar-24.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-25", src: new URL("./assets/avatars/avatar-25.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-26", src: new URL("./assets/avatars/avatar-26.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-27", src: new URL("./assets/avatars/avatar-27.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-28", src: new URL("./assets/avatars/avatar-28.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-29", src: new URL("./assets/avatars/avatar-29.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-30", src: new URL("./assets/avatars/avatar-30.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-31", src: new URL("./assets/avatars/avatar-31.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-32", src: new URL("./assets/avatars/avatar-32.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-33", src: new URL("./assets/avatars/avatar-33.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-34", src: new URL("./assets/avatars/avatar-34.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-35", src: new URL("./assets/avatars/avatar-35.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-36", src: new URL("./assets/avatars/avatar-36.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-37", src: new URL("./assets/avatars/avatar-37.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-38", src: new URL("./assets/avatars/avatar-38.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-39", src: new URL("./assets/avatars/avatar-39.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-40", src: new URL("./assets/avatars/avatar-40.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-41", src: new URL("./assets/avatars/avatar-41.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-42", src: new URL("./assets/avatars/avatar-42.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-43", src: new URL("./assets/avatars/avatar-43.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-44", src: new URL("./assets/avatars/avatar-44.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-45", src: new URL("./assets/avatars/avatar-45.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-46", src: new URL("./assets/avatars/avatar-46.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-47", src: new URL("./assets/avatars/avatar-47.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-48", src: new URL("./assets/avatars/avatar-48.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-49", src: new URL("./assets/avatars/avatar-49.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-50", src: new URL("./assets/avatars/avatar-50.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-51", src: new URL("./assets/avatars/avatar-51.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-52", src: new URL("./assets/avatars/avatar-52.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-53", src: new URL("./assets/avatars/avatar-53.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-54", src: new URL("./assets/avatars/avatar-54.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-55", src: new URL("./assets/avatars/avatar-55.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-56", src: new URL("./assets/avatars/avatar-56.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-57", src: new URL("./assets/avatars/avatar-57.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-58", src: new URL("./assets/avatars/avatar-58.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-59", src: new URL("./assets/avatars/avatar-59.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-60", src: new URL("./assets/avatars/avatar-60.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-61", src: new URL("./assets/avatars/avatar-61.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-62", src: new URL("./assets/avatars/avatar-62.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-63", src: new URL("./assets/avatars/avatar-63.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-64", src: new URL("./assets/avatars/avatar-64.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-65", src: new URL("./assets/avatars/avatar-65.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-66", src: new URL("./assets/avatars/avatar-66.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-67", src: new URL("./assets/avatars/avatar-67.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-68", src: new URL("./assets/avatars/avatar-68.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-69", src: new URL("./assets/avatars/avatar-69.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-70", src: new URL("./assets/avatars/avatar-70.png", import.meta.url).href, vibe: "Creative" },
+  { key: "avatar-71", src: new URL("./assets/avatars/avatar-71.png", import.meta.url).href, vibe: "Classic" },
+  { key: "avatar-72", src: new URL("./assets/avatars/avatar-72.png", import.meta.url).href, vibe: "Futuristic" },
+  { key: "avatar-73", src: new URL("./assets/avatars/avatar-73.png", import.meta.url).href, vibe: "Chill" },
+  { key: "avatar-74", src: new URL("./assets/avatars/avatar-74.png", import.meta.url).href, vibe: "Bold" },
+  { key: "avatar-75", src: new URL("./assets/avatars/avatar-75.png", import.meta.url).href, vibe: "Sporty" },
+  { key: "avatar-76", src: new URL("./assets/avatars/avatar-76.png", import.meta.url).href, vibe: "Creative" },
 ];
+const AVATAR_VIBE_FILTERS = ["All", "Chill", "Bold", "Sporty", "Creative", "Classic", "Futuristic"];
 
 const AUTH_REDIRECT_URL =
   window.location.origin;
@@ -1505,6 +1574,7 @@ export default function App() {
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
+  const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
   const [avatarUploadMessage, setAvatarUploadMessage] = useState("");
   const [profileForm, _setProfileForm] = useState({
     display_name: "",
@@ -13114,8 +13184,11 @@ export default function App() {
 
   const getAvatarStorageKey = useCallback(() => {
     const profileId = String(currentUserProfile?.id || authUser?.id || "").trim();
-    return profileId ? `${SHELFPROOF_AVATAR_STORAGE_PREFIX}${profileId}` : "";
-  }, [currentUserProfile?.id, authUser?.id]);
+    if (profileId) return `${SHELFPROOF_AVATAR_STORAGE_PREFIX}${profileId}`;
+    // Guest fallback — persists vibe choice for non-authenticated users
+    if (currentUserProfile?.is_guest) return `${SHELFPROOF_AVATAR_STORAGE_PREFIX}guest`;
+    return "";
+  }, [currentUserProfile?.id, currentUserProfile?.is_guest, authUser?.id]);
 
   useEffect(() => {
     const key = getAvatarStorageKey();
@@ -13125,14 +13198,14 @@ export default function App() {
     }
 
     const savedAvatarKey = String(localStorage.getItem(key) || "").trim();
-    const isKnownAvatar = SHELFPROOF_AVATAR_OPTIONS.some((option) => option.key === savedAvatarKey);
+    const isKnownAvatar = SHELFPROOF_AVATAR_LIBRARY.some((option) => option.key === savedAvatarKey);
     setSelectedAvatarKey(isKnownAvatar ? savedAvatarKey : "");
     setAvatarUploadMessage("");
   }, [getAvatarStorageKey]);
 
   const handleSelectAvatar = useCallback((avatarKey) => {
     const nextAvatarKey = String(avatarKey || "").trim();
-    const isKnownAvatar = SHELFPROOF_AVATAR_OPTIONS.some((option) => option.key === nextAvatarKey);
+    const isKnownAvatar = SHELFPROOF_AVATAR_LIBRARY.some((option) => option.key === nextAvatarKey);
     const storageKey = getAvatarStorageKey();
 
     if (!isKnownAvatar || !storageKey) {
@@ -15788,208 +15861,166 @@ export default function App() {
     );
   };
 
-  const ShelfProofAvatarBadge = ({ avatar, size = "medium", selected = false }) => {
-    const sizeMap = {
-      small: 34,
-      medium: 44,
-      large: 56,
-    };
-    const avatarSize = sizeMap[size] || sizeMap.medium;
-
-    const renderAvatarGlyph = () => {
-      switch (avatar?.glyph) {
-        case "headphones":
-          return (
-            <>
-              <path d="M8 19v-3a8 8 0 0 1 16 0v3" fill="none" />
-              <rect x="7" y="18" width="4" height="7" rx="1.6" fill="#ffffff" />
-              <rect x="21" y="18" width="4" height="7" rx="1.6" fill="#ffffff" />
-            </>
-          );
-        case "microphone":
-          return (
-            <>
-              <rect x="12" y="7" width="8" height="12" rx="4" fill="#ffffff" />
-              <path d="M9 15a7 7 0 0 0 14 0" fill="none" />
-              <line x1="16" y1="22" x2="16" y2="26" />
-              <line x1="12" y1="26" x2="20" y2="26" />
-            </>
-          );
-        case "sunglasses":
-          return (
-            <>
-              <rect x="7" y="12" width="7" height="5" rx="2" fill="#ffffff" />
-              <rect x="18" y="12" width="7" height="5" rx="2" fill="#ffffff" />
-              <line x1="14" y1="14" x2="18" y2="14" />
-              <line x1="7" y1="14" x2="5" y2="13" />
-              <line x1="25" y1="14" x2="27" y2="13" />
-            </>
-          );
-        case "jersey":
-          return (
-            <>
-              <path d="M9 10l4-3h6l4 3-2 4v11H11V14z" fill="#ffffff" />
-              <path d="M14 13h4" />
-              <path d="M14 17h4" />
-            </>
-          );
-        case "sneaker":
-          return (
-            <>
-              <path d="M7 20h18v4H7z" fill="#ffffff" />
-              <path d="M7 20c3-1 5-4 7-7l4 3 7 4" fill="none" />
-              <line x1="12" y1="18" x2="15" y2="18" />
-              <line x1="16" y1="19" x2="19" y2="19" />
-            </>
-          );
-        case "camera_check":
-          return (
-            <>
-              <rect x="7" y="10" width="18" height="12" rx="2" fill="#ffffff" />
-              <circle cx="16" cy="16" r="3" fill="none" />
-              <path d="M20 24l2 2 4-4" fill="none" />
-            </>
-          );
-        case "receipt_crown":
-          return (
-            <>
-              <path d="M9 10h14v12l-2-1-2 1-2-1-2 1-2-1-2 1-2-1z" fill="#ffffff" />
-              <path d="M11 8l2 2 3-3 3 3 2-2" fill="none" />
-            </>
-          );
-        case "cart":
-          return (
-            <>
-              <polyline points="7,11 10,11 12,19 23,19 25,13 13,13" fill="none" />
-              <circle cx="14" cy="23" r="2" fill="#ffffff" />
-              <circle cx="22" cy="23" r="2" fill="#ffffff" />
-            </>
-          );
-        default:
-          return <circle cx="16" cy="16" r="7" fill="#ffffff" />;
-      }
-    };
-
-    return (
-      <div
-        style={{
-          width: avatarSize,
-          height: avatarSize,
-          borderRadius: 12,
-          border: "3px solid #111827",
-          background: avatar?.accent || "#e2e8f0",
-          boxShadow: selected ? "6px 6px 0 #111827" : "4px 4px 0 #111827",
-          display: "grid",
-          placeItems: "center",
-          flexShrink: 0,
-        }}
-      >
-        <svg viewBox="0 0 32 32" width={Math.round(avatarSize * 0.68)} height={Math.round(avatarSize * 0.68)} aria-hidden="true">
-          <g stroke="#111827" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            {renderAvatarGlyph()}
-          </g>
-        </svg>
-      </div>
-    );
-  };
-
-  const ProfileAvatarCard = ({ avatar, isSelected, onSelect }) => (
-    <button
-      type="button"
-      onClick={() => onSelect(avatar.key)}
-      aria-pressed={isSelected}
+  // Renders a circular avatar image (or fallback placeholder) in a neo-brutalist frame
+  const AvatarImage = ({ avatarSrc, size = 56, selected = false, alt = "Avatar" }) => (
+    <div
       style={{
-        width: "100%",
-        textAlign: "left",
-        border: "3px solid #111827",
-        borderRadius: 12,
-        background: isSelected ? "#dcfce7" : "#ffffff",
-        boxShadow: isSelected ? "8px 8px 0 #111827" : "6px 6px 0 #111827",
-        padding: "10px",
-        cursor: "pointer",
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        border: selected ? "4px solid #111827" : "3px solid #111827",
+        boxShadow: selected ? `0 0 0 3px #22FF55, 6px 6px 0 #111827` : "4px 4px 0 #111827",
+        overflow: "hidden",
+        background: "#e2e8f0",
+        flexShrink: 0,
+        display: "grid",
+        placeItems: "center",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <ShelfProofAvatarBadge avatar={avatar} size="medium" selected={isSelected} />
-      </div>
-      <div style={{ fontSize: 13, fontWeight: 900, color: "#0f172a", lineHeight: 1.2 }}>
-        {avatar.name}
-      </div>
-      {isSelected ? (
-        <div
-          style={{
-            marginTop: 8,
-            display: "inline-block",
-            border: "2px solid #111827",
-            borderRadius: 999,
-            padding: "2px 8px",
-            fontSize: 11,
-            fontWeight: 900,
-            textTransform: "uppercase",
-            background: "#ffffff",
-            color: "#166534",
-          }}
-        >
-          Selected
-        </div>
-      ) : null}
-    </button>
+      {avatarSrc ? (
+        <img
+          src={avatarSrc}
+          alt={alt}
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+        />
+      ) : (
+        <svg viewBox="0 0 32 32" width={Math.round(size * 0.6)} height={Math.round(size * 0.6)} aria-hidden="true">
+          <circle cx="16" cy="13" r="6" fill="#94a3b8" />
+          <path d="M4 28c0-6.627 5.373-12 12-12s12 5.373 12 12" fill="#94a3b8" />
+        </svg>
+      )}
+    </div>
   );
 
   const ProfileStyleSelector = () => {
-    const activeAvatar = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === selectedAvatarKey) || null;
+    const activeAvatar = SHELFPROOF_AVATAR_LIBRARY.find((a) => a.key === selectedAvatarKey) || null;
+    const filteredAvatars = avatarVibeFilter === "All"
+      ? SHELFPROOF_AVATAR_LIBRARY
+      : SHELFPROOF_AVATAR_LIBRARY.filter((a) => a.vibe === avatarVibeFilter);
 
     return (
-      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
-          Profile Style
+      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "14px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+        {/* Section header */}
+        <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.4 }}>
+          Choose Your Avatar
         </div>
-        <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 10 }}>
-          Pick an avatar that matches your shopping energy.
+        <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginBottom: 12 }}>
+          Pick the vibe that feels most like you.
         </div>
 
+        {/* Selected avatar preview */}
         {activeAvatar ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-            <ShelfProofAvatarBadge avatar={activeAvatar} size="small" selected />
-            <span style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>{activeAvatar.name}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 12px", background: "#f0fdf4", border: "2px solid #bbf7d0", borderRadius: 10 }}>
+            <AvatarImage avatarSrc={activeAvatar.src} size={52} selected alt="Your selected avatar" />
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: 2 }}>Your Avatar</div>
+              <div style={{ fontSize: 12, fontWeight: 900, color: "#0f172a" }}>{activeAvatar.key.replace("avatar-", "#")}</div>
+              <div
+                style={{
+                  display: "inline-block",
+                  marginTop: 4,
+                  border: "2px solid #111827",
+                  borderRadius: 999,
+                  padding: "1px 8px",
+                  fontSize: 10,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  background: "#22FF55",
+                  color: "#111827",
+                }}
+              >
+                {activeAvatar.vibe}
+              </div>
+            </div>
           </div>
-        ) : null}
+        ) : (
+          <div style={{ marginBottom: 14, padding: "10px 12px", background: "#f8fafc", border: "2px dashed #cbd5e1", borderRadius: 10, fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>
+            No avatar selected yet — pick one below.
+          </div>
+        )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginBottom: 10 }}>
-          {SHELFPROOF_AVATAR_OPTIONS.map((avatar) => (
-            <ProfileAvatarCard
-              key={avatar.key}
-              avatar={avatar}
-              isSelected={selectedAvatarKey === avatar.key}
-              onSelect={handleSelectAvatar}
-            />
-          ))}
+        {/* Vibe filter tabs */}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+          {AVATAR_VIBE_FILTERS.map((vibe) => {
+            const isActive = avatarVibeFilter === vibe;
+            return (
+              <button
+                key={vibe}
+                type="button"
+                onClick={() => setAvatarVibeFilter(vibe)}
+                style={{
+                  border: "2.5px solid #111827",
+                  borderRadius: 999,
+                  padding: "4px 12px",
+                  fontSize: 11,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  background: isActive ? "#FFE600" : "#ffffff",
+                  color: "#111827",
+                  boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
+                  transition: "none",
+                }}
+              >
+                {vibe}
+              </button>
+            );
+          })}
         </div>
 
-        <button
-          type="button"
+        {/* Avatar grid */}
+        <div
           style={{
-            width: "100%",
-            minHeight: 38,
-            borderRadius: 8,
-            border: "3px solid #111827",
-            background: "#ffffff",
-            color: "#111827",
-            fontSize: 13,
-            fontWeight: 900,
-            cursor: "pointer",
-            boxShadow: "4px 4px 0 #111827",
+            display: "grid",
+            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+            gap: 10,
           }}
-          onClick={() => setAvatarUploadMessage("Profile photo uploads coming soon.")}
         >
-          Upload Profile Photo
-        </button>
+          {filteredAvatars.map((avatar) => {
+            const isSelected = selectedAvatarKey === avatar.key;
+            return (
+              <button
+                key={avatar.key}
+                type="button"
+                onClick={() => handleSelectAvatar(avatar.key)}
+                aria-pressed={isSelected}
+                aria-label={`Select avatar ${avatar.key.replace("avatar-", "")} — ${avatar.vibe} vibe`}
+                style={{
+                  border: isSelected ? "3px solid #111827" : "2.5px solid #111827",
+                  borderRadius: 14,
+                  background: isSelected ? "#dcfce7" : "#ffffff",
+                  boxShadow: isSelected ? "0 0 0 3px #22FF55, 5px 5px 0 #111827" : "4px 4px 0 #111827",
+                  padding: "8px 6px 6px",
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <AvatarImage avatarSrc={avatar.src} size={58} selected={isSelected} alt={`Avatar ${avatar.key}`} />
+                {isSelected ? (
+                  <span
+                    style={{
+                      fontSize: 9,
+                      fontWeight: 900,
+                      textTransform: "uppercase",
+                      color: "#166534",
+                      letterSpacing: 0.4,
+                    }}
+                  >
+                    ✓ Picked
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
 
-        {avatarUploadMessage ? (
-          <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginTop: 8 }}>
-            {avatarUploadMessage}
-          </div>
-        ) : null}
+        {/* Photo upload - disabled notice */}
+        <div style={{ marginTop: 14, fontSize: 11, color: "#94a3b8", fontWeight: 700, textAlign: "center" }}>
+          Photo uploads not available.
+        </div>
       </div>
     );
   };
@@ -16003,7 +16034,7 @@ export default function App() {
     const points = Number(userPoints || currentUserProfile?.total_points || 0);
     const trustScore = Number(currentUserProfile?.trust_score || 0);
     const followedStoresCount = Number(followedStoreIds?.length || 0);
-    const activeAvatar = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === selectedAvatarKey) || null;
+    const activeAvatar = SHELFPROOF_AVATAR_LIBRARY.find((option) => option.key === selectedAvatarKey) || null;
     const activeContributorIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
     const availableRewardsCount = Array.isArray(rewards) ? rewards.length : 0;
     const listCount = shoppingListItems.length;
@@ -16061,11 +16092,7 @@ export default function App() {
                   Shopper Identity
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                  {activeAvatar ? (
-                    <ShelfProofAvatarBadge avatar={activeAvatar} size="large" selected />
-                  ) : (
-                    <div style={{ width: 56, height: 56, borderRadius: 12, border: "3px solid #111827", background: "#e2e8f0", boxShadow: "4px 4px 0 #111827" }} />
-                  )}
+                  <AvatarImage avatarSrc={activeAvatar?.src || null} size={64} selected={Boolean(activeAvatar)} alt="Your avatar" />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", lineHeight: 1.1 }}>{displayName}</div>
                     {profileEmail ? (
@@ -16074,8 +16101,21 @@ export default function App() {
                       </div>
                     ) : null}
                     {activeAvatar ? (
-                      <div style={{ fontSize: 12, color: "#334155", fontWeight: 800, marginTop: 4 }}>
-                        Avatar: {activeAvatar.name}
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 900,
+                            textTransform: "uppercase",
+                            border: "2px solid #111827",
+                            borderRadius: 999,
+                            padding: "1px 8px",
+                            background: "#FFE600",
+                            color: "#111827",
+                          }}
+                        >
+                          {activeAvatar.vibe}
+                        </span>
                       </div>
                     ) : null}
                   </div>
@@ -17787,7 +17827,7 @@ export default function App() {
                       deal?.profiles?.avatar_key ||
                       (isOwnDealCard ? selectedAvatarKey : "")
                     ).trim();
-                    const posterAvatarOption = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === posterAvatarKeyCandidate) || null;
+                    const posterAvatarOption = SHELFPROOF_AVATAR_LIBRARY.find((option) => option.key === posterAvatarKeyCandidate) || null;
                     const posterIdentityCandidate = String(
                       deal?.poster_contributor_identity ||
                       deal?.contributor_identity ||
@@ -17889,27 +17929,7 @@ export default function App() {
 
                           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                              {posterAvatarOption ? (
-                                <ShelfProofAvatarBadge avatar={posterAvatarOption} size="small" selected={false} />
-                              ) : (
-                                <div
-                                  style={{
-                                    width: 32,
-                                    height: 32,
-                                    borderRadius: 999,
-                                    border: "2px solid #111827",
-                                    background: "#e2e8f0",
-                                    display: "grid",
-                                    placeItems: "center",
-                                    fontSize: 14,
-                                    fontWeight: 900,
-                                    color: "#334155",
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  S
-                                </div>
-                              )}
+                              <AvatarImage avatarSrc={posterAvatarOption?.src || null} size={32} selected={false} alt="Poster avatar" />
                               <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
                                 <div style={{ fontSize: 11, color: "#334155", fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 180 }}>
                                   {posterDisplayName}
