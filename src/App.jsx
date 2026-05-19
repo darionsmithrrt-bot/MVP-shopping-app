@@ -1411,6 +1411,7 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [activeOnboardingStep, setActiveOnboardingStep] = useState(0);
   const [onboardingCardVisible, setOnboardingCardVisible] = useState(false);
+  const [howItWorksAudioMessage, setHowItWorksAudioMessage] = useState("");
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [activeScreen, setActiveScreen] = useState("landing");
   const [landingCardsVisible, setLandingCardsVisible] = useState(false);
@@ -3516,6 +3517,7 @@ export default function App() {
   useEffect(() => {
     if (!showOnboarding) {
       setOnboardingCardVisible(false);
+      setHowItWorksAudioMessage("");
       return;
     }
 
@@ -3528,6 +3530,14 @@ export default function App() {
       window.clearTimeout(timerId);
     };
   }, [showOnboarding, activeOnboardingStep]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasHydratedLocalShoppingList) return;
@@ -10914,6 +10924,36 @@ export default function App() {
     }
   };
 
+  const handlePlayHowItWorksAudio = useCallback((step) => {
+    setHowItWorksAudioMessage("");
+
+    const narration = String(step?.audioText || "").trim();
+    if (!narration) return;
+
+    if (
+      typeof window === "undefined"
+      || !("speechSynthesis" in window)
+      || typeof window.SpeechSynthesisUtterance === "undefined"
+    ) {
+      setHowItWorksAudioMessage("Audio guide is not available on this device.");
+      return;
+    }
+
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new window.SpeechSynthesisUtterance(narration);
+      utterance.rate = 1;
+      utterance.pitch = 1;
+      utterance.onerror = () => {
+        setHowItWorksAudioMessage("Audio guide is not available on this device.");
+      };
+      window.speechSynthesis.speak(utterance);
+    } catch (error) {
+      console.warn("HOW_IT_WORKS_AUDIO_UNAVAILABLE", error);
+      setHowItWorksAudioMessage("Audio guide is not available on this device.");
+    }
+  }, []);
+
   function setAppScreen(screen) {
     setActiveScreen(screen);
     setActivePanel(null);
@@ -15689,21 +15729,33 @@ export default function App() {
       {
         title: "FOLLOW STORES",
         description: "Choose the stores you actually shop at.",
+        visualIcons: "🏬 📍 ✅",
+        visualLabel: "Storefront, location pin, and follow confirmation",
+        audioText: "Follow the stores you actually shop at so ShelfProof can show you local deals from those shelves.",
         color: "#22FF55",
       },
       {
-        title: "SNAP THE DEAL",
+        title: "POST PHOTO-PROOF DEALS",
         description: "Post a photo of a sale sign, shelf tag, clearance label, or promotion.",
+        visualIcons: "📸 🏷️ 🔥",
+        visualLabel: "Camera, shelf tag, and deal alert",
+        audioText: "Post a photo of a sale sign, shelf tag, clearance label, or promotion. The photo is the proof.",
         color: "#FFE600",
       },
       {
-        title: "AI READS IT",
+        title: "AI READS THE DEAL",
         description: "ShelfProof extracts the item, price, terms, and expiration for you to review.",
+        visualIcons: "🤖 🔍 💵",
+        visualLabel: "AI scanning extracted price details",
+        audioText: "ShelfProof helps read the deal details, including the item, price, terms, and expiration when available.",
         color: "#2563EB",
       },
       {
         title: "SHOPPERS CONFIRM",
         description: "Verified shoppers mark deals still active, changed, ended, or wrong.",
+        visualIcons: "👥 ✅ 🛒",
+        visualLabel: "Community confirmation and live status",
+        audioText: "Verified shoppers help keep deals honest by marking them still active, changed, ended, or wrong.",
         color: "#FF5A1F",
       },
     ];
@@ -15715,9 +15767,23 @@ export default function App() {
         <div style={styles.introHeroCard}>
           {renderAuthDebugBanner()}
           <img
-            src={mvpLogo}
+            src={shelfProofSplash}
             alt="ShelfProof logo"
-            style={styles.introLogo}
+            className="how-it-works-brand-logo"
+            style={{
+              ...styles.introLogo,
+              width: "100%",
+              maxWidth: 220,
+              height: "auto",
+              maxHeight: 108,
+              objectFit: "contain",
+              border: "3px solid #111827",
+              borderRadius: 8,
+              boxShadow: "4px 4px 0 #111827",
+              background: "#ffffff",
+              padding: "6px 10px",
+              marginBottom: 10,
+            }}
           />
 
           <div style={{ ...styles.introSubtitle, marginBottom: 12 }}>How ShelfProof Works</div>
@@ -15764,9 +15830,58 @@ export default function App() {
               {activeStepCard.title}
             </div>
 
+            <div
+              className="how-it-works-step-visual"
+              aria-label={activeStepCard.visualLabel}
+              style={{
+                border: "3px solid #111827",
+                borderRadius: 8,
+                background: "#f9fafb",
+                boxShadow: "4px 4px 0 #111827",
+                minHeight: 72,
+                display: "grid",
+                placeItems: "center",
+                marginBottom: 10,
+                padding: "10px 8px",
+              }}
+            >
+              <div className="how-it-works-step-icons" style={{ fontSize: 34, lineHeight: 1, letterSpacing: "2px" }}>
+                {activeStepCard.visualIcons}
+              </div>
+            </div>
+
             <div style={{ fontSize: 15, lineHeight: 1.5, color: "#1f2937", fontWeight: 700, marginBottom: 14 }}>
               {activeStepCard.description}
             </div>
+
+            <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}>
+              <button
+                type="button"
+                className="how-it-works-listen-button"
+                onClick={() => handlePlayHowItWorksAudio(activeStepCard)}
+                style={{
+                  minHeight: 36,
+                  borderRadius: 6,
+                  border: "3px solid #111827",
+                  background: "#ffffff",
+                  color: "#111827",
+                  fontSize: 12,
+                  fontWeight: 900,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  boxShadow: "3px 3px 0 #111827",
+                  padding: "0 12px",
+                }}
+              >
+                Listen
+              </button>
+            </div>
+
+            {howItWorksAudioMessage ? (
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#b91c1c", marginBottom: 10 }}>
+                {howItWorksAudioMessage}
+              </div>
+            ) : null}
 
             <div style={{ display: "flex", justifyContent: "center", gap: 8, marginBottom: 14 }}>
               {onboardingSteps.map((step, index) => (
@@ -15931,11 +16046,8 @@ export default function App() {
             </button>
           </div>
 
-          <h1 style={{ ...styles.introTitle, fontSize: 46, lineHeight: 0.95, letterSpacing: "-1.8px", marginBottom: 10 }}>
-            REAL DEALS. REAL SHOPPERS.
-          </h1>
           <p style={styles.shelfproofHeroSlogan4d}>
-            Real deals. Real shelves. Real shoppers.
+            Real deals.<br />Real shelves.<br />Real shoppers.
           </p>
 
           <div style={{
@@ -20859,19 +20971,18 @@ const styles = {
     maxWidth: 320,
   },
   shelfproofHeroSlogan4d: {
-    margin: "0 0 16px",
-    padding: "0 6px",
-    maxWidth: 360,
-    fontSize: 24,
-    lineHeight: 1.08,
+    margin: "0 0 18px",
+    padding: "0 4px",
+    maxWidth: 340,
+    fontSize: 42,
+    lineHeight: 0.95,
     fontWeight: 900,
-    color: "#111111",
-    letterSpacing: "-0.6px",
+    color: "#111827",
+    letterSpacing: "-0.04em",
     textTransform: "none",
     textAlign: "center",
-    transform: "perspective(560px) rotateX(7deg) skewX(-2deg)",
     textShadow:
-      "1px 1px 0 #22c55e, 2px 2px 0 #16a34a, 4px 4px 0 #111827, 6px 6px 0 rgba(17, 24, 39, 0.25)",
+      "1px 1px 0 #22c55e, 2px 2px 0 #16a34a, 4px 4px 0 #052e16, 6px 6px 0 rgba(17, 24, 39, 0.25)",
   },
   introInput: {
     width: "100%",

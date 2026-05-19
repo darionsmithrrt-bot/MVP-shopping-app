@@ -111,3 +111,29 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+.how-it-works-brand-logo {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.how-it-works-step-visual {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.how-it-works-step-icons {
+  user-select: none;
+}
+
+.how-it-works-listen-button {
+  transition: transform 120ms ease;
+}
+
+.how-it-works-listen-button:active {
+  transform: translate(2px, 2px);
+}
