@@ -25,7 +25,7 @@ import mvpLogo from "./assets/mvp-logo.png";
 const AUTH_REDIRECT_URL =
   window.location.origin;
 
-const FORCE_PHASE_1_SMOKE_TEST = true;
+const FORCE_PHASE_1_SMOKE_TEST = false;
 const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
@@ -1505,6 +1505,60 @@ export default function App() {
   const [searchResults, setSearchResults] = useState([]);
   const [isFindingNearbyStores, setIsFindingNearbyStores] = useState(false);
 
+  const getSelectedStoreStorageKey = (profileOrUser) => {
+    const profileId = String(profileOrUser?.id || "").trim();
+
+    if (profileId) {
+      if (profileOrUser?.is_guest) {
+        return `selectedStore:guest:${profileId}`;
+      }
+      return `selectedStore:${profileId}`;
+    }
+
+    return "selectedStore:anonymous";
+  };
+
+  const getCurrentSelectedStoreStorageKey = () =>
+    getSelectedStoreStorageKey(currentUserProfile || authUser);
+
+  const saveSelectedStoreForCurrentProfile = (store) => {
+    const key = getCurrentSelectedStoreStorageKey();
+    if (!store || typeof store !== "object") {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(store));
+  };
+
+  const loadSelectedStoreForCurrentProfile = () => {
+    const key = getCurrentSelectedStoreStorageKey();
+
+    try {
+      const savedStore = localStorage.getItem(key);
+      if (!savedStore) {
+        setSelectedStore(null);
+        return;
+      }
+
+      const parsedStore = JSON.parse(savedStore);
+      if (parsedStore && typeof parsedStore === "object") {
+        setSelectedStore(parsedStore);
+      } else {
+        localStorage.removeItem(key);
+        setSelectedStore(null);
+      }
+    } catch {
+      localStorage.removeItem(key);
+      setSelectedStore(null);
+    }
+  };
+
+  const clearSelectedStoreForCurrentProfile = () => {
+    const key = getCurrentSelectedStoreStorageKey();
+    localStorage.removeItem(key);
+    setSelectedStore(null);
+  };
+
   const normalizeStoreIdentityText = (value) => {
     return String(value || "")
       .toLowerCase()
@@ -1647,7 +1701,7 @@ export default function App() {
         ...canonicalSelectedStore,
       };
       setSelectedStore(mergedCanonicalStore);
-      localStorage.setItem("selectedStore", JSON.stringify(mergedCanonicalStore));
+      saveSelectedStoreForCurrentProfile(mergedCanonicalStore);
       console.info("SELECTED_STORE_CANONICAL_RESOLUTION", {
         previous_store_id: selectedStore?.id || null,
         canonical_store_id: canonicalSelectedStore?.id || null,
@@ -2754,6 +2808,11 @@ export default function App() {
     setAuthUser(null);
     setCurrentUserProfile(null);
     setSelectedStore(null);
+    setDealPosts([]);
+    setFollowedStoreIds([]);
+    setDealPostDraft(createInitialDealPostDraft());
+    setDealAnalysisResult(null);
+    setDealFeedMessage("");
     setIsAuthLoading(false);
     setIsCheckingProfile(false);
     setShowLoginModal(false);
@@ -3328,10 +3387,18 @@ export default function App() {
           localStorage.removeItem("currentUserProfile");
           setCurrentUserProfile(null);
           await loadAuthProfileWithRecovery(user);
+          // Load the verified user's selected store after profile is loaded
+          if (isMounted) {
+            loadSelectedStoreForCurrentProfile();
+          }
         } else {
           console.info("AUTH BOOTSTRAP NO SESSION");
           setAuthUser(null);
           loadProfileFromLocalStorage({ guestOnly: true });
+          // Load guest profile's selected store
+          if (isMounted) {
+            loadSelectedStoreForCurrentProfile();
+          }
         }
       } catch (err) {
         console.error("AUTH SESSION BOOTSTRAP ERROR:", err);
@@ -3343,6 +3410,10 @@ export default function App() {
 
         if (didSessionTimeout) {
           loadProfileFromLocalStorage({ guestOnly: true });
+          // Load guest profile's selected store
+          if (isMounted) {
+            loadSelectedStoreForCurrentProfile();
+          }
           setToast({
             message: "Session took too long to load. Try signing in again.",
             type: "error",
@@ -3350,6 +3421,10 @@ export default function App() {
         } else {
           setError(err?.message || "Unable to initialize authentication.");
           loadProfileFromLocalStorage({ guestOnly: true });
+          // Load guest profile's selected store
+          if (isMounted) {
+            loadSelectedStoreForCurrentProfile();
+          }
         }
       } finally {
         if (isMounted) {
@@ -3375,13 +3450,41 @@ export default function App() {
       setAuthUser(user);
 
       if (user) {
+        // Clear profile-specific state immediately when switching verified users
+        const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
+        if (isDebugMode) {
+          console.info("AUTH_PROFILE_SWITCH_CLEANUP");
+        }
+        clearSelectedStoreForCurrentProfile();
+        setDealPosts([]);
+        setFollowedStoreIds([]);
+        setDealPostDraft(createInitialDealPostDraft());
+        setDealAnalysisResult(null);
+        setDealFeedMessage("");
         localStorage.removeItem("currentUserProfile");
         setCurrentUserProfile(null);
-        loadAuthProfileWithRecovery(user).catch((err) => {
-          console.error("AUTH STATE PROFILE LOAD ERROR:", err);
-        });
+        await loadAuthProfileWithRecovery(user);
+        // Load the new verified user's selected store after profile is loaded
+        if (isMounted) {
+          loadSelectedStoreForCurrentProfile();
+        }
       } else {
+        // Switching to guest - clear verified user's state, then load guest's
+        const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
+        if (isDebugMode) {
+          console.info("AUTH_PROFILE_SWITCH_CLEANUP");
+        }
+        clearSelectedStoreForCurrentProfile();
+        setDealPosts([]);
+        setFollowedStoreIds([]);
+        setDealPostDraft(createInitialDealPostDraft());
+        setDealAnalysisResult(null);
+        setDealFeedMessage("");
         loadProfileFromLocalStorage({ guestOnly: true });
+        // Load guest profile's selected store
+        if (isMounted) {
+          loadSelectedStoreForCurrentProfile();
+        }
       }
     });
 
@@ -3845,22 +3948,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      const savedStore = localStorage.getItem("selectedStore");
-      if (!savedStore) return;
-      const parsedStore = JSON.parse(savedStore);
-      if (parsedStore && typeof parsedStore === "object") {
-        setSelectedStore(parsedStore);
-      } else {
-        localStorage.removeItem("selectedStore");
-        setSelectedStore(null);
-      }
-    } catch {
-      localStorage.removeItem("selectedStore");
-      setSelectedStore(null);
-      setIsAuthLoading(false);
-      setIsCheckingProfile(false);
-    }
+    // Load selected store for current verified profile or guest
+    // This replaces the old global "selectedStore" key that was shared across users
+    loadSelectedStoreForCurrentProfile();
   }, []);
 
   useEffect(() => {
@@ -4325,9 +4415,10 @@ export default function App() {
       shouldRenderIdentifyMediaArea ||
       (availableCameras.length > 0 && identifyMode === "photo")
     );
-  const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
-  const shouldShowPhase1SmokeTest =
+  const shouldShowDevOnlyUi =
     FORCE_PHASE_1_SMOKE_TEST || window.localStorage.getItem("mvpDebug") === "true";
+  const isDebugMode = shouldShowDevOnlyUi;
+  const shouldShowPhase1SmokeTest = shouldShowDevOnlyUi;
   const shouldShowSecondGateCard = Boolean(storeVerificationReview);
 
   useEffect(() => {
@@ -4439,7 +4530,7 @@ export default function App() {
       };
 
       setSelectedStore(storeWithAddressDetails);
-      localStorage.setItem("selectedStore", JSON.stringify(storeWithAddressDetails));
+      saveSelectedStoreForCurrentProfile(storeWithAddressDetails);
       setManualStoreName("");
       setSearchResults([]);
       setError("");
@@ -4469,7 +4560,7 @@ export default function App() {
       console.info("STORE INSERT SUCCESS:", data);
       setStores((prev) => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
       setSelectedStore(data);
-      localStorage.setItem("selectedStore", JSON.stringify(data));
+      saveSelectedStoreForCurrentProfile(data);
       setManualStoreName("");
       setError("");
     } catch (err) {
@@ -9890,9 +9981,7 @@ export default function App() {
     );
   };
 
-  const isAuthDebugBannerEnabled = Boolean(
-    import.meta.env.DEV || window.localStorage.getItem("mvpDebug") === "true"
-  );
+  const isAuthDebugBannerEnabled = Boolean(shouldShowDevOnlyUi);
 
   const renderAuthDebugBanner = () => {
     if (!isAuthDebugBannerEnabled) return null;
@@ -11346,7 +11435,7 @@ export default function App() {
   const loadDealPosts = async () => {
     if (!isVerifiedUser) {
       setDealPosts([]);
-      setDealFeedMessage("Sign in to follow stores and receive updates.");
+      setDealFeedMessage("Sign in to follow stores, post deals, and receive deal updates.");
       setIsLoadingDealPosts(false);
       return;
     }
@@ -11358,7 +11447,7 @@ export default function App() {
 
     if (!followedIds.length && !selectedStoreId) {
       setDealPosts([]);
-      setDealFeedMessage("Follow stores to see local deal posts.");
+      setDealFeedMessage("Choose a store or follow stores to see local deals.");
       setIsLoadingDealPosts(false);
       return;
     }
@@ -11389,9 +11478,13 @@ export default function App() {
       setDealPosts(rows);
 
       if (!rows.length) {
-        setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
+        if (!followedIds.length && selectedStoreId) {
+          setDealFeedMessage("Follow this store to see deal updates from it.");
+        } else {
+          setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
+        }
       } else if (!followedIds.length && selectedStoreId) {
-        setDealFeedMessage("Previewing selected store deals. Follow this store to receive updates.");
+        setDealFeedMessage("Previewing selected store. Follow this store to receive deal updates.");
       } else {
         setDealFeedMessage("");
       }
@@ -15440,91 +15533,6 @@ export default function App() {
             )}
           </div>
 
-          {shouldShowPhase1SmokeTest ? (
-            <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", marginBottom: 6, textTransform: "uppercase" }}>
-                Multi-Profile Test Mode
-              </div>
-              <div style={{ fontSize: 12, color: "#991b1b", fontWeight: 700, marginBottom: 10 }}>
-                Development only. Uses real Supabase Auth users. Do not enable for public testing.
-              </div>
-
-              <div style={{ display: "grid", gap: 2, fontSize: 12, color: "#334155", marginBottom: 10 }}>
-                <div>Current auth email: {authUser?.email || "Not signed in"}</div>
-                <div>Current profile id: {currentUserProfile?.id || "Not loaded"}</div>
-                <div>Current profile display name: {currentUserProfile?.display_name || "Not loaded"}</div>
-                <div>Profile type: {currentUserProfile?.is_guest ? "Guest" : currentUserProfile?.id ? "Verified" : "Unknown"}</div>
-                <div>Selected store: {selectedStore?.name || "None"}</div>
-                <div>Followed store count: {Number(followedStoreIds?.length || 0)}</div>
-              </div>
-
-              <label style={{ ...styles.label, marginBottom: 6 }}>Test user password</label>
-              <input
-                type="password"
-                value={devTestUserPassword}
-                onChange={(e) => setDevTestUserPassword(e.target.value)}
-                placeholder="Enter password for test persona"
-                style={{ ...styles.input, marginBottom: 8 }}
-              />
-
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-                {MVP_TEST_PERSONAS.map((persona) => (
-                  <button
-                    key={persona.email}
-                    type="button"
-                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, marginBottom: 0, padding: "0 10px" }}
-                    disabled={isSigningInDevTestUser}
-                    onClick={() => handleDevSignInAsTestPersona(persona.email, devTestUserPassword)}
-                  >
-                    {isSigningInDevTestUser ? "Signing in..." : persona.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, marginBottom: 10, padding: "0 10px" }}
-                onClick={handleDevSignOutTestUser}
-              >
-                Sign out test user
-              </button>
-
-              <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
-                Multi-user deal test
-              </div>
-              <div style={{ display: "grid", gap: 5, fontSize: 12, color: "#334155" }}>
-                {[
-                  "Shopper 1 posts a deal.",
-                  "Shopper 2 confirms Still Active.",
-                  "Shopper 3 marks Deal Ended.",
-                  "Shopper 4 flags Wrong Item or Wrong Store.",
-                  "Shopper 1 cannot confirm own deal as Still Active.",
-                  "My Deal Activity is different for each profile.",
-                  "Store Feed counts update after each action.",
-                  "product_locations remains unchanged.",
-                ].map((item, index) => (
-                  <div
-                    key={`multi-user-check-${index}`}
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 8,
-                      padding: "5px 8px",
-                      borderRadius: 8,
-                      border: "1px solid #e2e8f0",
-                      background: "#ffffff",
-                    }}
-                  >
-                    <span style={{ fontWeight: 800, color: "#64748b", minWidth: 18 }}>
-                      {index + 1}.
-                    </span>
-                    <span>{item}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           {/* ── Store context ── */}
           <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 14, padding: "12px 16px", marginBottom: 12 }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>Current Store</div>
@@ -16418,32 +16426,82 @@ export default function App() {
 
             {!isVerifiedUser ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
-                Sign in to follow stores and receive updates.
+                Sign in to follow stores, post deals, and receive deal updates.
               </div>
-            ) : followedStoreIds.length === 0 ? (
+            ) : followedStoreIds.length === 0 && !selectedStore ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
-                Follow stores to see local deal posts.
+                <div style={{ marginBottom: 10 }}>
+                  Choose a store or follow stores to see local deals.
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    onClick={() => navigateToScreen("store")}
+                  >
+                    Choose Store
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                    onClick={() => navigateToScreen("store")}
+                  >
+                    Browse Stores
+                  </button>
+                </div>
               </div>
             ) : null}
 
-            {selectedStore ? (
+            {selectedStore && followedStoreIds.length > 0 && !isFollowingSelectedStore() ? (
               <div style={{ ...styles.infoBox, marginBottom: 10 }}>
                 <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
-                  Selected store: {selectedStore.name}
+                  {selectedStore.name}
+                </div>
+                <div style={{ fontSize: 13, color: "#475569", marginBottom: 8 }}>
+                  Follow this store to see deal updates from it.
                 </div>
                 <button
                   type="button"
                   style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
-                  onClick={isFollowingSelectedStore() ? handleUnfollowSelectedStore : handleFollowSelectedStore}
+                  onClick={handleFollowSelectedStore}
                   disabled={isSavingStoreSubscription}
                 >
-                  {isFollowingSelectedStore() ? "Unfollow" : "Follow this store"}
+                  Follow this store
                 </button>
-                {isFollowingSelectedStore() ? (
-                  <div style={{ fontSize: 12, color: "#166534", fontWeight: 700, marginTop: 6 }}>
-                    Following
-                  </div>
-                ) : null}
+              </div>
+            ) : selectedStore && !isFollowingSelectedStore() ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  {selectedStore.name}
+                </div>
+                <div style={{ fontSize: 13, color: "#475569", marginBottom: 8 }}>
+                  Follow this store to see deal updates from it.
+                </div>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                  onClick={handleFollowSelectedStore}
+                  disabled={isSavingStoreSubscription}
+                >
+                  Follow this store
+                </button>
+              </div>
+            ) : selectedStore && isFollowingSelectedStore() ? (
+              <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  {selectedStore.name}
+                </div>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 36, padding: "0 12px", marginBottom: 0 }}
+                  onClick={handleUnfollowSelectedStore}
+                  disabled={isSavingStoreSubscription}
+                >
+                  Unfollow
+                </button>
+                <div style={{ fontSize: 12, color: "#166534", fontWeight: 700, marginTop: 6 }}>
+                  Following
+                </div>
               </div>
             ) : null}
 
@@ -17657,7 +17715,7 @@ export default function App() {
               cloudShoppingListExplicitClearRef.current = true;
               localStorage.removeItem("shoppingListItems");
               setShoppingListItems([]);
-              setToast({ message: "Test cart cleared", type: "success" });
+              setToast({ message: "Cart cleared", type: "success" });
             }}
             style={{
               ...styles.secondaryButton,
@@ -17668,9 +17726,9 @@ export default function App() {
               marginBottom: 10,
             }}
           >
-            Clear Test Cart
+            Clear Cart
           </button>
-          {window.localStorage.getItem("mvpDebug") === "true" ? (
+          {shouldShowDevOnlyUi ? (
             <button
               type="button"
               onClick={handleManualCloudListTest}
@@ -18495,7 +18553,7 @@ export default function App() {
                 <div style={{ ...styles.rewardEmptyState, marginTop: 12 }}>
                   No comparable price records found yet for these cart items.
                 </div>
-                {(import.meta.env.DEV || window.localStorage.getItem("mvpDebug") === "true") ? (
+                {shouldShowDevOnlyUi ? (
                   <div style={{ ...styles.infoBox, marginTop: 8 }}>
                     <div style={styles.rewardTitle}>Debug diagnostics</div>
                     <div style={styles.rewardDescription}>
@@ -18835,7 +18893,7 @@ export default function App() {
                   <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
                     Barcode: {barcodeReview.barcode}
                   </div>
-                  {localStorage.getItem("mvpDebug") === "true" ? (
+                  {shouldShowDevOnlyUi ? (
                     <div style={{ fontSize: 11, color: "#334155", marginTop: 6, lineHeight: 1.35 }}>
                       <div>Image source: {barcodeReview.product?.image_source_path || "unknown"}</div>
                       <div>Resolver source: {barcodeReview.product?.resolver_source || "none"}</div>
@@ -19208,7 +19266,7 @@ export default function App() {
               {status}
             </div>
           ) : null}
-          {localStorage.getItem("mvpDebug") === "true" && (
+          {shouldShowDevOnlyUi && (
             <div style={{ background: "#0f172a", color: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 12 }}>
               <div style={{ fontWeight: 900, marginBottom: 6 }}>Barcode Debug</div>
               <div>Build: {APP_BUILD_MARKER}</div>
@@ -19582,22 +19640,22 @@ export default function App() {
             >
               {status}
             </div>
-            {localStorage.getItem("mvpDebug") === "true" && aiDebug?.data?.debug_version && (
+            {shouldShowDevOnlyUi && aiDebug?.data?.debug_version && (
               <div style={styles.methodChip}>
                 AI Debug: {aiDebug.data.debug_version}
               </div>
             )}
-            {localStorage.getItem("mvpDebug") === "true" && aiDebug?.data?.product_name && (
+            {shouldShowDevOnlyUi && aiDebug?.data?.product_name && (
               <div style={styles.confirmChip}>
                 AI Product: {aiDebug.data.product_name}
               </div>
             )}
-            {localStorage.getItem("mvpDebug") === "true" && barcode && (
+            {shouldShowDevOnlyUi && barcode && (
               <div style={styles.barcodeChip}>
                 Image ID: {barcode}
               </div>
             )}
-            {localStorage.getItem("mvpDebug") === "true" && submissionMethod && (
+            {shouldShowDevOnlyUi && submissionMethod && (
               <div style={styles.methodChip}>
                 Source: {submissionMethod}
               </div>
