@@ -24,6 +24,76 @@ import mvpLogo from "./assets/mvp-logo.png";
 import shelfProofSplash from "./assets/shelfproof-splash.png";
 
 const SHELFPROOF_HELP_VIDEO_URL = "";
+const CONTRIBUTOR_IDENTITY_STORAGE_KEY = "shelfproofContributorIdentity";
+const SHELFPROOF_AVATAR_STORAGE_PREFIX = "shelfproofAvatar:";
+const CONTRIBUTOR_IDENTITY_OPTIONS = [
+  {
+    title: "Receipt Rookie",
+    tier: "Beginner Tier",
+    icon: "🧾",
+    description: "Fresh to the ShelfProof streets.",
+    accent: "#fde047",
+  },
+  {
+    title: "Cart Crawler",
+    tier: "Beginner Tier",
+    icon: "🛒",
+    description: "Always roaming for the next find.",
+    accent: "#a7f3d0",
+  },
+  {
+    title: "Deal Runner",
+    tier: "Mid Tier",
+    icon: "🏃",
+    description: "Fast hands. Faster deals.",
+    accent: "#bfdbfe",
+  },
+  {
+    title: "Shelf Sniper",
+    tier: "Mid Tier",
+    icon: "🎯",
+    description: "Precision shopper energy.",
+    accent: "#ddd6fe",
+  },
+  {
+    title: "Deal Diva",
+    tier: "Higher Tier",
+    icon: "💅",
+    description: "Finds deals with style.",
+    accent: "#fbcfe8",
+  },
+  {
+    title: "Price Prophet",
+    tier: "Higher Tier",
+    icon: "🔮",
+    description: "Sees price drops before the crowd.",
+    accent: "#fecaca",
+  },
+  {
+    title: "Platinum Selling Purchaser",
+    tier: "Elite / Prestige Tier",
+    icon: "🏆",
+    description: "Legendary shopping status.",
+    accent: "#e5e7eb",
+  },
+  {
+    title: "Certified Deal Dealer",
+    tier: "Elite / Prestige Tier",
+    icon: "✅",
+    description: "Community-certified deal authority.",
+    accent: "#fed7aa",
+  },
+];
+const SHELFPROOF_AVATAR_OPTIONS = [
+  { key: "music_vibe", name: "Music Vibe", glyph: "headphones", accent: "#bfdbfe" },
+  { key: "rnb_smooth", name: "R&B Smooth", glyph: "microphone", accent: "#ddd6fe" },
+  { key: "pop_energy", name: "Pop Energy", glyph: "sunglasses", accent: "#fbcfe8" },
+  { key: "sports_mode", name: "Sports Mode", glyph: "jersey", accent: "#fecaca" },
+  { key: "streetwear_shopper", name: "Streetwear Shopper", glyph: "sneaker", accent: "#fde68a" },
+  { key: "deal_hunter", name: "Deal Hunter", glyph: "camera_check", accent: "#a7f3d0" },
+  { key: "receipt_royalty", name: "Receipt Royalty", glyph: "receipt_crown", accent: "#f5d0fe" },
+  { key: "cart_commander", name: "Cart Commander", glyph: "cart", accent: "#bae6fd" },
+];
 
 const AUTH_REDIRECT_URL =
   window.location.origin;
@@ -1433,6 +1503,9 @@ export default function App() {
   const [hasCompletedInitialBootstrap, setHasCompletedInitialBootstrap] = useState(false);
   const [hasHydratedLocalShoppingList, setHasHydratedLocalShoppingList] = useState(false);
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
+  const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
+  const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
+  const [avatarUploadMessage, setAvatarUploadMessage] = useState("");
   const [profileForm, _setProfileForm] = useState({
     display_name: "",
     email: "",
@@ -13015,6 +13088,64 @@ export default function App() {
     loadMyDealActivity();
   }, [activeScreen, isVerifiedUser, currentUserProfile?.id]);
 
+  useEffect(() => {
+    const savedIdentity = String(localStorage.getItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY) || "").trim();
+    if (!savedIdentity) {
+      setSelectedContributorIdentity("");
+      return;
+    }
+
+    const isKnownIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.some((identity) => identity.title === savedIdentity);
+    setSelectedContributorIdentity(isKnownIdentity ? savedIdentity : "");
+  }, [currentUserProfile?.id, currentUserProfile?.is_guest]);
+
+  const handleSelectContributorIdentity = useCallback((identityTitle) => {
+    const nextIdentity = String(identityTitle || "").trim();
+    const isKnownIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.some((identity) => identity.title === nextIdentity);
+    if (!isKnownIdentity) {
+      setSelectedContributorIdentity("");
+      localStorage.removeItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY);
+      return;
+    }
+
+    setSelectedContributorIdentity(nextIdentity);
+    localStorage.setItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY, nextIdentity);
+  }, []);
+
+  const getAvatarStorageKey = useCallback(() => {
+    const profileId = String(currentUserProfile?.id || authUser?.id || "").trim();
+    return profileId ? `${SHELFPROOF_AVATAR_STORAGE_PREFIX}${profileId}` : "";
+  }, [currentUserProfile?.id, authUser?.id]);
+
+  useEffect(() => {
+    const key = getAvatarStorageKey();
+    if (!key) {
+      setSelectedAvatarKey("");
+      return;
+    }
+
+    const savedAvatarKey = String(localStorage.getItem(key) || "").trim();
+    const isKnownAvatar = SHELFPROOF_AVATAR_OPTIONS.some((option) => option.key === savedAvatarKey);
+    setSelectedAvatarKey(isKnownAvatar ? savedAvatarKey : "");
+    setAvatarUploadMessage("");
+  }, [getAvatarStorageKey]);
+
+  const handleSelectAvatar = useCallback((avatarKey) => {
+    const nextAvatarKey = String(avatarKey || "").trim();
+    const isKnownAvatar = SHELFPROOF_AVATAR_OPTIONS.some((option) => option.key === nextAvatarKey);
+    const storageKey = getAvatarStorageKey();
+
+    if (!isKnownAvatar || !storageKey) {
+      setSelectedAvatarKey("");
+      if (storageKey) localStorage.removeItem(storageKey);
+      return;
+    }
+
+    setSelectedAvatarKey(nextAvatarKey);
+    setAvatarUploadMessage("");
+    localStorage.setItem(storageKey, nextAvatarKey);
+  }, [getAvatarStorageKey]);
+
   const _handleUpdateProfilePoints = async (earnedPoints) => {
     if (!currentUserProfile || earnedPoints <= 0) return;
 
@@ -15432,13 +15563,449 @@ export default function App() {
   // ============================================================
   // PROFILE SCREEN
   // ============================================================
+  const ContributorBadge = ({ identity, size = "medium", selected = false }) => {
+    const sizeMap = {
+      small: 30,
+      medium: 38,
+      large: 50,
+    };
+
+    const badgeSize = sizeMap[size] || sizeMap.medium;
+    const iconStroke = badgeSize <= 30 ? 2.4 : 2.6;
+
+    const badgeConfig = {
+      "Receipt Rookie": { bg: "#e5e7eb", glow: "none", fg: "#475569" },
+      "Cart Crawler": { bg: "#a7f3d0", glow: "0 0 10px rgba(16, 185, 129, 0.35)", fg: "#065f46" },
+      "Deal Runner": { bg: "#bfdbfe", glow: "none", fg: "#1d4ed8" },
+      "Shelf Sniper": { bg: "#bbf7d0", glow: "0 0 10px rgba(34, 197, 94, 0.35)", fg: "#166534" },
+      "Deal Diva": { bg: "#fbcfe8", glow: "0 0 10px rgba(244, 114, 182, 0.35)", fg: "#9d174d" },
+      "Price Prophet": { bg: "#6ee7b7", glow: "0 0 12px rgba(16, 185, 129, 0.45)", fg: "#065f46" },
+      "Platinum Selling Purchaser": { bg: "#d1d5db", glow: "0 0 10px rgba(148, 163, 184, 0.4)", fg: "#374151" },
+      "Certified Deal Dealer": { bg: "#e5e7eb", glow: "0 0 12px rgba(148, 163, 184, 0.45)", fg: "#0f172a" },
+    }[identity] || { bg: "#e2e8f0", glow: "none", fg: "#334155" };
+
+    const renderBadgeGlyph = () => {
+      switch (identity) {
+        case "Receipt Rookie":
+          return (
+            <>
+              <path d="M7 7h18v16l-2-1-2 1-2-1-2 1-2-1-2 1-2-1-2 1V7z" fill="#ffffff" />
+              <line x1="11" y1="12" x2="21" y2="12" />
+              <line x1="11" y1="16" x2="21" y2="16" />
+              <line x1="11" y1="20" x2="18" y2="20" />
+            </>
+          );
+        case "Cart Crawler":
+          return (
+            <>
+              <polyline points="7,10 10,10 12,18 23,18 25,12 13,12" fill="none" />
+              <circle cx="14" cy="22" r="2.4" fill="#ffffff" />
+              <circle cx="22" cy="22" r="2.4" fill="#ffffff" />
+            </>
+          );
+        case "Deal Runner":
+          return (
+            <>
+              <line x1="7" y1="11" x2="13" y2="11" />
+              <line x1="5" y1="15" x2="11" y2="15" />
+              <path d="M14 8h8l4 4-8 10-10-10 6-4z" fill="#ffffff" />
+              <circle cx="19" cy="13" r="1.6" fill="none" />
+            </>
+          );
+        case "Shelf Sniper":
+          return (
+            <>
+              <circle cx="16" cy="16" r="8" fill="none" />
+              <circle cx="16" cy="16" r="3" fill="none" />
+              <line x1="16" y1="6" x2="16" y2="10" />
+              <line x1="16" y1="22" x2="16" y2="26" />
+              <line x1="6" y1="16" x2="10" y2="16" />
+              <line x1="22" y1="16" x2="26" y2="16" />
+            </>
+          );
+        case "Deal Diva":
+          return (
+            <>
+              <polygon points="16,6 19,12 26,13 21,18 22,25 16,21 10,25 11,18 6,13 13,12" fill="#fff7ed" />
+              <path d="M14 20v-8h2.8c1.9 0 3.2 1.1 3.2 2.9 0 1.8-1.3 2.9-3.2 2.9H16" fill="none" />
+            </>
+          );
+        case "Price Prophet":
+          return (
+            <>
+              <polygon points="16,6 24,12 21,24 11,24 8,12" fill="#ecfdf5" />
+              <path d="M12 18h8M14 14h4" />
+            </>
+          );
+        case "Platinum Selling Purchaser":
+          return (
+            <>
+              <path d="M16 6l8 4v6c0 5-3.8 8-8 10-4.2-2-8-5-8-10v-6l8-4z" fill="#f8fafc" />
+              <path d="M12 16h8M13 19h6" />
+            </>
+          );
+        case "Certified Deal Dealer":
+          return (
+            <>
+              <path d="M8 10h16l-2 16H10L8 10z" fill="#ffffff" />
+              <path d="M11 10a5 5 0 0 1 10 0" fill="none" />
+              <path d="M12 18l3 3 5-6" fill="none" />
+            </>
+          );
+        default:
+          return <circle cx="16" cy="16" r="8" fill="#ffffff" />;
+      }
+    };
+
+    return (
+      <div
+        style={{
+          width: badgeSize,
+          height: badgeSize,
+          borderRadius: 10,
+          border: "3px solid #111827",
+          background: badgeConfig.bg,
+          boxShadow: selected
+            ? `5px 5px 0 #111827, ${badgeConfig.glow}`
+            : `3px 3px 0 #111827, ${badgeConfig.glow}`,
+          display: "grid",
+          placeItems: "center",
+          flexShrink: 0,
+          transform: selected ? "translateY(-1px)" : "none",
+        }}
+      >
+        <svg viewBox="0 0 32 32" width={Math.round(badgeSize * 0.74)} height={Math.round(badgeSize * 0.74)} aria-hidden="true">
+          <g
+            stroke={badgeConfig.fg}
+            strokeWidth={iconStroke}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            {identity === "Certified Deal Dealer" ? (
+              <>
+                <line x1="8" y1="12" x2="24" y2="12" stroke="#f0abfc" strokeWidth="1.6" />
+                <line x1="9" y1="16" x2="23" y2="16" stroke="#93c5fd" strokeWidth="1.6" />
+                <line x1="10" y1="20" x2="22" y2="20" stroke="#6ee7b7" strokeWidth="1.6" />
+                {renderBadgeGlyph()}
+              </>
+            ) : (
+              renderBadgeGlyph()
+            )}
+          </g>
+        </svg>
+      </div>
+    );
+  };
+
+  const ContributorIdentityCard = ({ option, isSelected, onSelect }) => (
+    <button
+      type="button"
+      onClick={() => onSelect(option.title)}
+      aria-pressed={isSelected}
+      style={{
+        width: "100%",
+        textAlign: "left",
+        border: "3px solid #111827",
+        borderRadius: 12,
+        background: isSelected ? "#dcfce7" : "#ffffff",
+        boxShadow: isSelected ? "8px 8px 0 #111827" : "6px 6px 0 #111827",
+        padding: "10px 10px 12px",
+        cursor: "pointer",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <ContributorBadge identity={option.title} size="medium" selected={isSelected} />
+        <div style={{ fontSize: 11, fontWeight: 900, color: "#334155", textTransform: "uppercase", letterSpacing: 0.2 }}>
+          {option.tier}
+        </div>
+      </div>
+      <div style={{ fontSize: 15, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginBottom: 6 }}>
+        {option.title}
+      </div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", lineHeight: 1.35 }}>
+        {option.description}
+      </div>
+      {isSelected ? (
+        <div
+          style={{
+            marginTop: 8,
+            display: "inline-block",
+            border: "2px solid #111827",
+            borderRadius: 999,
+            padding: "2px 8px",
+            fontSize: 11,
+            fontWeight: 900,
+            textTransform: "uppercase",
+            background: "#ffffff",
+            color: "#166534",
+          }}
+        >
+          Active
+        </div>
+      ) : null}
+    </button>
+  );
+
+  const ContributorIdentitySelector = () => {
+    const activeIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
+
+    return (
+      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
+          Contributor Identity
+        </div>
+        <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 10 }}>
+          Choose the vibe that fits your shopping style.
+        </div>
+
+        {activeIdentity ? (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 900, marginBottom: 6 }}>
+              Current Identity:
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <ContributorBadge identity={activeIdentity.title} size="small" selected />
+              <span style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>{activeIdentity.title}</span>
+            </div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700, marginBottom: 10 }}>
+            Current Identity: None selected
+          </div>
+        )}
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+          {CONTRIBUTOR_IDENTITY_OPTIONS.map((option) => (
+            <ContributorIdentityCard
+              key={option.title}
+              option={option}
+              isSelected={selectedContributorIdentity === option.title}
+              onSelect={handleSelectContributorIdentity}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const ShelfProofAvatarBadge = ({ avatar, size = "medium", selected = false }) => {
+    const sizeMap = {
+      small: 34,
+      medium: 44,
+      large: 56,
+    };
+    const avatarSize = sizeMap[size] || sizeMap.medium;
+
+    const renderAvatarGlyph = () => {
+      switch (avatar?.glyph) {
+        case "headphones":
+          return (
+            <>
+              <path d="M8 19v-3a8 8 0 0 1 16 0v3" fill="none" />
+              <rect x="7" y="18" width="4" height="7" rx="1.6" fill="#ffffff" />
+              <rect x="21" y="18" width="4" height="7" rx="1.6" fill="#ffffff" />
+            </>
+          );
+        case "microphone":
+          return (
+            <>
+              <rect x="12" y="7" width="8" height="12" rx="4" fill="#ffffff" />
+              <path d="M9 15a7 7 0 0 0 14 0" fill="none" />
+              <line x1="16" y1="22" x2="16" y2="26" />
+              <line x1="12" y1="26" x2="20" y2="26" />
+            </>
+          );
+        case "sunglasses":
+          return (
+            <>
+              <rect x="7" y="12" width="7" height="5" rx="2" fill="#ffffff" />
+              <rect x="18" y="12" width="7" height="5" rx="2" fill="#ffffff" />
+              <line x1="14" y1="14" x2="18" y2="14" />
+              <line x1="7" y1="14" x2="5" y2="13" />
+              <line x1="25" y1="14" x2="27" y2="13" />
+            </>
+          );
+        case "jersey":
+          return (
+            <>
+              <path d="M9 10l4-3h6l4 3-2 4v11H11V14z" fill="#ffffff" />
+              <path d="M14 13h4" />
+              <path d="M14 17h4" />
+            </>
+          );
+        case "sneaker":
+          return (
+            <>
+              <path d="M7 20h18v4H7z" fill="#ffffff" />
+              <path d="M7 20c3-1 5-4 7-7l4 3 7 4" fill="none" />
+              <line x1="12" y1="18" x2="15" y2="18" />
+              <line x1="16" y1="19" x2="19" y2="19" />
+            </>
+          );
+        case "camera_check":
+          return (
+            <>
+              <rect x="7" y="10" width="18" height="12" rx="2" fill="#ffffff" />
+              <circle cx="16" cy="16" r="3" fill="none" />
+              <path d="M20 24l2 2 4-4" fill="none" />
+            </>
+          );
+        case "receipt_crown":
+          return (
+            <>
+              <path d="M9 10h14v12l-2-1-2 1-2-1-2 1-2-1-2 1-2-1z" fill="#ffffff" />
+              <path d="M11 8l2 2 3-3 3 3 2-2" fill="none" />
+            </>
+          );
+        case "cart":
+          return (
+            <>
+              <polyline points="7,11 10,11 12,19 23,19 25,13 13,13" fill="none" />
+              <circle cx="14" cy="23" r="2" fill="#ffffff" />
+              <circle cx="22" cy="23" r="2" fill="#ffffff" />
+            </>
+          );
+        default:
+          return <circle cx="16" cy="16" r="7" fill="#ffffff" />;
+      }
+    };
+
+    return (
+      <div
+        style={{
+          width: avatarSize,
+          height: avatarSize,
+          borderRadius: 12,
+          border: "3px solid #111827",
+          background: avatar?.accent || "#e2e8f0",
+          boxShadow: selected ? "6px 6px 0 #111827" : "4px 4px 0 #111827",
+          display: "grid",
+          placeItems: "center",
+          flexShrink: 0,
+        }}
+      >
+        <svg viewBox="0 0 32 32" width={Math.round(avatarSize * 0.68)} height={Math.round(avatarSize * 0.68)} aria-hidden="true">
+          <g stroke="#111827" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            {renderAvatarGlyph()}
+          </g>
+        </svg>
+      </div>
+    );
+  };
+
+  const ProfileAvatarCard = ({ avatar, isSelected, onSelect }) => (
+    <button
+      type="button"
+      onClick={() => onSelect(avatar.key)}
+      aria-pressed={isSelected}
+      style={{
+        width: "100%",
+        textAlign: "left",
+        border: "3px solid #111827",
+        borderRadius: 12,
+        background: isSelected ? "#dcfce7" : "#ffffff",
+        boxShadow: isSelected ? "8px 8px 0 #111827" : "6px 6px 0 #111827",
+        padding: "10px",
+        cursor: "pointer",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <ShelfProofAvatarBadge avatar={avatar} size="medium" selected={isSelected} />
+      </div>
+      <div style={{ fontSize: 13, fontWeight: 900, color: "#0f172a", lineHeight: 1.2 }}>
+        {avatar.name}
+      </div>
+      {isSelected ? (
+        <div
+          style={{
+            marginTop: 8,
+            display: "inline-block",
+            border: "2px solid #111827",
+            borderRadius: 999,
+            padding: "2px 8px",
+            fontSize: 11,
+            fontWeight: 900,
+            textTransform: "uppercase",
+            background: "#ffffff",
+            color: "#166534",
+          }}
+        >
+          Selected
+        </div>
+      ) : null}
+    </button>
+  );
+
+  const ProfileStyleSelector = () => {
+    const activeAvatar = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === selectedAvatarKey) || null;
+
+    return (
+      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
+          Profile Style
+        </div>
+        <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 10 }}>
+          Pick an avatar that matches your shopping energy.
+        </div>
+
+        {activeAvatar ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+            <ShelfProofAvatarBadge avatar={activeAvatar} size="small" selected />
+            <span style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>{activeAvatar.name}</span>
+          </div>
+        ) : null}
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginBottom: 10 }}>
+          {SHELFPROOF_AVATAR_OPTIONS.map((avatar) => (
+            <ProfileAvatarCard
+              key={avatar.key}
+              avatar={avatar}
+              isSelected={selectedAvatarKey === avatar.key}
+              onSelect={handleSelectAvatar}
+            />
+          ))}
+        </div>
+
+        <button
+          type="button"
+          style={{
+            width: "100%",
+            minHeight: 38,
+            borderRadius: 8,
+            border: "3px solid #111827",
+            background: "#ffffff",
+            color: "#111827",
+            fontSize: 13,
+            fontWeight: 900,
+            cursor: "pointer",
+            boxShadow: "4px 4px 0 #111827",
+          }}
+          onClick={() => setAvatarUploadMessage("Profile photo uploads coming soon.")}
+        >
+          Upload Profile Photo
+        </button>
+
+        {avatarUploadMessage ? (
+          <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginTop: 8 }}>
+            {avatarUploadMessage}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderProfileScreen = () => {
     const displayName = currentUserProfile
       ? (currentUserProfile.display_name || currentUserProfile.email || "Guest")
       : null;
     const isGuest = currentUserProfile?.is_guest ?? true;
+    const profileEmail = String(currentUserProfile?.email || "").trim();
     const points = Number(userPoints || currentUserProfile?.total_points || 0);
     const trustScore = Number(currentUserProfile?.trust_score || 0);
+    const followedStoresCount = Number(followedStoreIds?.length || 0);
+    const activeAvatar = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === selectedAvatarKey) || null;
+    const activeContributorIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
+    const availableRewardsCount = Array.isArray(rewards) ? rewards.length : 0;
     const listCount = shoppingListItems.length;
     const knownCount = smartShoppingKnownItemCount;
     const missingCount = smartShoppingNeedsLocationCount;
@@ -15490,13 +16057,52 @@ export default function App() {
           <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 14, padding: "14px 16px", marginBottom: 12 }}>
             {currentUserProfile ? (
               <>
-                <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginBottom: 4 }}>{displayName}</div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: "#166534", marginBottom: 8, textTransform: "uppercase" }}>
+                  Shopper Identity
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                  {activeAvatar ? (
+                    <ShelfProofAvatarBadge avatar={activeAvatar} size="large" selected />
+                  ) : (
+                    <div style={{ width: 56, height: 56, borderRadius: 12, border: "3px solid #111827", background: "#e2e8f0", boxShadow: "4px 4px 0 #111827" }} />
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", lineHeight: 1.1 }}>{displayName}</div>
+                    {profileEmail ? (
+                      <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginTop: 2, wordBreak: "break-all" }}>
+                        {profileEmail}
+                      </div>
+                    ) : null}
+                    {activeAvatar ? (
+                      <div style={{ fontSize: 12, color: "#334155", fontWeight: 800, marginTop: 4 }}>
+                        Avatar: {activeAvatar.name}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
                 <div style={{ display: "inline-block", background: isGuest ? "#fef9c3" : "#dbeafe", color: isGuest ? "#92400e" : "#1e3a8a", borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
                   {isGuest ? "Guest" : "Signed In"}
+                </div>
+                <div style={{ marginBottom: 8 }}>
+                  {activeContributorIdentity ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <ContributorBadge identity={activeContributorIdentity.title} size="small" selected />
+                      <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 800 }}>
+                        Contributor: {activeContributorIdentity.title}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
+                      Contributor: none selected yet.
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
                   <div style={{ fontSize: 13, color: "#334155" }}><strong>{points}</strong> pts</div>
                   <div style={{ fontSize: 13, color: "#334155" }}>Trust: <strong>{trustScore}</strong></div>
+                  <div style={{ fontSize: 13, color: "#334155" }}>Followed stores: <strong>{followedStoresCount}</strong></div>
+                  <div style={{ fontSize: 13, color: "#334155" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
+                  <div style={{ fontSize: 13, color: "#334155" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
                   <div style={{ fontSize: 13, color: "#334155" }}>{getUserLevelEmoji()} {getUserLevelTitle()}</div>
                 </div>
               </>
@@ -15526,6 +16132,13 @@ export default function App() {
               </>
             )}
           </div>
+
+          <ProfileStyleSelector />
+
+          <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.2 }}>
+            Contributor Identity
+          </div>
+          <ContributorIdentitySelector />
 
           {/* -- My Deal Activity -- */}
           <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
@@ -15620,7 +16233,10 @@ export default function App() {
 
           {/* ── Store context ── */}
           <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>Current Store</div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>My Stores</div>
+            <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginBottom: 8 }}>
+              Followed stores: {followedStoresCount}
+            </div>
             {selectedStore ? (
               <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
                 {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
@@ -15634,6 +16250,31 @@ export default function App() {
               onClick={() => setAppScreen("store")}
             >
               {selectedStore ? "Change Store" : "Select Store"}
+            </button>
+          </div>
+
+          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Reviews</div>
+            <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 8 }}>
+              Product, store, and location reviews are coming soon.
+            </div>
+            <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
+              Keep it real, but keep it polite.
+            </div>
+          </div>
+
+          <div style={{ background: "#fef3c7", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 6, textTransform: "uppercase" }}>Rewards / Points</div>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+              <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Points: <strong>{points}</strong></div>
+              <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Available rewards: <strong>{availableRewardsCount}</strong></div>
+            </div>
+            <button
+              type="button"
+              style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
+              onClick={() => setAppScreen("cart")}
+            >
+              View Rewards
             </button>
           </div>
 
@@ -17137,6 +17778,31 @@ export default function App() {
                     const isOwnStillActiveBlocked = isOwnDealPost(deal);
                     const activeInFlightAction = dealConfirmationInFlightById?.[deal?.id] || "";
                     const isDealConfirmationInFlight = Boolean(activeInFlightAction);
+                    const posterProfileId = String(deal?.posted_by || "").trim();
+                    const currentProfileId = String(currentUserProfile?.id || "").trim();
+                    const isOwnDealCard = Boolean(posterProfileId && currentProfileId && posterProfileId === currentProfileId);
+                    const posterAvatarKeyCandidate = String(
+                      deal?.poster_avatar_key ||
+                      deal?.avatar_key ||
+                      deal?.profiles?.avatar_key ||
+                      (isOwnDealCard ? selectedAvatarKey : "")
+                    ).trim();
+                    const posterAvatarOption = SHELFPROOF_AVATAR_OPTIONS.find((option) => option.key === posterAvatarKeyCandidate) || null;
+                    const posterIdentityCandidate = String(
+                      deal?.poster_contributor_identity ||
+                      deal?.contributor_identity ||
+                      deal?.profiles?.contributor_identity ||
+                      (isOwnDealCard ? selectedContributorIdentity : "")
+                    ).trim();
+                    const posterIdentityOption = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === posterIdentityCandidate) || null;
+                    const posterIdentityLabel = posterIdentityOption?.title || "Verified Shopper";
+                    const posterDisplayName = String(
+                      deal?.profiles?.display_name ||
+                      deal?.poster_display_name ||
+                      deal?.posted_by_name ||
+                      (isOwnDealCard ? currentUserProfile?.display_name : "") ||
+                      "Shopper"
+                    ).trim();
 
                     const communityActions = [
                       { actionType: "still_active", label: "Still Active", disableWhenOwnDeal: true },
@@ -17219,6 +17885,45 @@ export default function App() {
                                 {trustLabel}
                               </span>
                             ) : null}
+                          </div>
+
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                              {posterAvatarOption ? (
+                                <ShelfProofAvatarBadge avatar={posterAvatarOption} size="small" selected={false} />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    borderRadius: 999,
+                                    border: "2px solid #111827",
+                                    background: "#e2e8f0",
+                                    display: "grid",
+                                    placeItems: "center",
+                                    fontSize: 14,
+                                    fontWeight: 900,
+                                    color: "#334155",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  S
+                                </div>
+                              )}
+                              <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                                <div style={{ fontSize: 11, color: "#334155", fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 180 }}>
+                                  {posterDisplayName}
+                                </div>
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                                  {posterIdentityOption ? (
+                                    <ContributorBadge identity={posterIdentityOption.title} size="small" selected={false} />
+                                  ) : null}
+                                  <span style={{ fontSize: 10, color: "#111827", border: "2px solid #111827", borderRadius: 999, padding: "1px 8px", fontWeight: 900, textTransform: "uppercase", background: "#ffffff" }}>
+                                    {posterIdentityLabel}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
                           </div>
 
                           <div style={{ fontSize: 26, fontWeight: 900, color: "#111827", lineHeight: 1.05, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.3 }}>
