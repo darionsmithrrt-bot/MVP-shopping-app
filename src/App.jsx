@@ -15746,12 +15746,30 @@ export default function App() {
   if (showOnboarding) {
     const onboardingSteps = [
       {
-        title: "FOLLOW STORES",
-        description: "Pick the stores you actually shop at. ShelfProof turns those stores into your personal deal radar.",
+        title: "PICK YOUR STORE",
+        description: "Choose the store you are shopping in so ShelfProof can show the right deals, prices, and shelf locations for that specific store.",
         funText: "No more roaming the aisles like your shopping list ghosted you.",
         visualIcons: "🏬 📍 ✅",
-        visualLabel: "Storefront, location pin, and follow confirmation",
-        audioText: "Pick the stores you actually shop at. ShelfProof turns those stores into your personal deal radar. No more roaming the aisles like your shopping list ghosted you.",
+        visualLabel: "Storefront, location pin, and store selection",
+        audioText: "Choose the store you are shopping in so ShelfProof can show the right deals, prices, and shelf locations for that specific store. No more roaming the aisles like your shopping list ghosted you.",
+        color: "#22FF55",
+      },
+      {
+        title: "SCAN WHILE YOU SHOP",
+        description: "Scan the items you are actually buying. ShelfProof can help identify products, save them to your cart, and improve store-specific price and location intelligence.",
+        funText: "Scan it, save it, keep it moving. Main-character cart behavior.",
+        visualIcons: "📱 🛒 🔍",
+        visualLabel: "Phone, shopping cart, and scanning",
+        audioText: "Scan the items you are actually buying. ShelfProof can help identify products, save them to your cart, and improve store-specific price and location intelligence. Scan it, save it, keep it moving. Main-character cart behavior.",
+        color: "#2563EB",
+      },
+      {
+        title: "SAVE IT FOR LATER",
+        description: "Add items to your cart or shopping list so you can remember what you bought, compare prices later, and get better store-specific information over time.",
+        funText: "Future you deserves receipts, not memory games.",
+        visualIcons: "🛒 📝 💾",
+        visualLabel: "Shopping cart, shopping list, and save",
+        audioText: "Add items to your cart or shopping list so you can remember what you bought, compare prices later, and get better store-specific information over time. Future you deserves receipts, not memory games.",
         color: "#22FF55",
       },
       {
@@ -15764,21 +15782,12 @@ export default function App() {
         color: "#FFE600",
       },
       {
-        title: "AI READS THE DEAL",
-        description: "ShelfProof helps pull out the item, price, discount, terms, and expiration so you do not have to type everything.",
-        funText: "Let ShelfProof do the reading. Your thumbs have suffered enough.",
-        visualIcons: "🤖 🔍 💵",
-        visualLabel: "AI scan, price tag, and checklist",
-        audioText: "ShelfProof helps pull out the item, price, discount, terms, and expiration so you do not have to type everything. Let ShelfProof do the reading. Your thumbs have suffered enough.",
-        color: "#2563EB",
-      },
-      {
         title: "SHOPPERS KEEP IT HONEST",
-        description: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot.",
+        description: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot. When prices change, the community helps keep everyone updated.",
         funText: "The crowd checks the vibe, the price, and the facts. Everybody eats — metaphorically and sometimes literally.",
         visualIcons: "👥 ✅ 🛒",
         visualLabel: "Community, checkmark, and deal status",
-        audioText: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot. The crowd checks the vibe, the price, and the facts. Everybody eats, metaphorically and sometimes literally.",
+        audioText: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot. When prices change, the community helps keep everyone updated. The crowd checks the vibe, the price, and the facts. Everybody eats, metaphorically and sometimes literally.",
         color: "#FF5A1F",
       },
     ];
