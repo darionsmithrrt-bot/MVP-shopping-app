@@ -15748,37 +15748,37 @@ export default function App() {
       {
         title: "FOLLOW STORES",
         description: "Pick the stores you actually shop at. ShelfProof turns those stores into your personal deal radar.",
-        funText: "No more wandering the aisles hoping the deal gods bless you.",
+        funText: "No more roaming the aisles like your shopping list ghosted you.",
         visualIcons: "🏬 📍 ✅",
         visualLabel: "Storefront, location pin, and follow confirmation",
-        audioText: "Follow the stores you actually shop at so ShelfProof can turn those stores into your personal deal radar.",
+        audioText: "Pick the stores you actually shop at. ShelfProof turns those stores into your personal deal radar. No more roaming the aisles like your shopping list ghosted you.",
         color: "#22FF55",
       },
       {
         title: "POST PHOTO-PROOF DEALS",
         description: "See a sale sign, shelf tag, clearance label, or promotion? Snap it and post it so other shoppers can see what is really happening in-store.",
-        funText: "If the shelf says it, prove it.",
+        funText: "If the shelf says it, snap it. We believe in receipts, not rumors.",
         visualIcons: "📸 🏷️ 🔥",
         visualLabel: "Camera, sale tag, and shelf",
-        audioText: "See a sale sign, shelf tag, clearance label, or promotion? Snap it and post it so other shoppers can see what is really happening in-store.",
+        audioText: "See a sale sign, shelf tag, clearance label, or promotion? Snap it and post it so other shoppers can see what is really happening in-store. If the shelf says it, snap it. We believe in receipts, not rumors.",
         color: "#FFE600",
       },
       {
         title: "AI READS THE DEAL",
         description: "ShelfProof helps pull out the item, price, discount, terms, and expiration so you do not have to type everything.",
-        funText: "Let the robot do the receipt-reading energy.",
+        funText: "Let ShelfProof do the reading. Your thumbs have suffered enough.",
         visualIcons: "🤖 🔍 💵",
         visualLabel: "AI scan, price tag, and checklist",
-        audioText: "ShelfProof helps pull out the item, price, discount, terms, and expiration so you do not have to type everything.",
+        audioText: "ShelfProof helps pull out the item, price, discount, terms, and expiration so you do not have to type everything. Let ShelfProof do the reading. Your thumbs have suffered enough.",
         color: "#2563EB",
       },
       {
         title: "SHOPPERS KEEP IT HONEST",
         description: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot.",
-        funText: "Because one shopper finds it, but the crowd keeps it real.",
+        funText: "The crowd checks the vibe, the price, and the facts. Everybody eats — metaphorically and sometimes literally.",
         visualIcons: "👥 ✅ 🛒",
         visualLabel: "Community, checkmark, and deal status",
-        audioText: "Verified shoppers help keep deals honest by marking them still active, changed, ended, or wrong.",
+        audioText: "Other verified shoppers can confirm if a deal is still active, changed, ended, or posted in the wrong spot. The crowd checks the vibe, the price, and the facts. Everybody eats, metaphorically and sometimes literally.",
         color: "#FF5A1F",
       },
     ];
@@ -15907,8 +15907,23 @@ export default function App() {
             </div>
 
             {activeStepCard.funText ? (
-              <div style={{ fontSize: 13, lineHeight: 1.45, color: "#0f172a", fontWeight: 800, marginBottom: 12 }}>
-                {activeStepCard.funText}
+              <div
+                className="how-step-funny-quote"
+                style={{
+                  fontWeight: 800,
+                  fontStyle: "italic",
+                  color: "#7c3aed",
+                  background: "#fef3c7",
+                  border: "2px solid #111827",
+                  boxShadow: "4px 4px 0 #111827",
+                  borderRadius: 14,
+                  padding: "10px 12px",
+                  lineHeight: 1.25,
+                  fontSize: 14,
+                  marginBottom: 12,
+                }}
+              >
+                &ldquo;{activeStepCard.funText}&rdquo;
               </div>
             ) : null}
 
