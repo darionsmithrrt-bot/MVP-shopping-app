@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">ShelfProof</string>
-    <string name="title_activity_main">MVPMap</string>
+    <string name="title_activity_main">ShelfProof</string>
     <string name="package_name">com.mvpmap.app</string>
     <string name="custom_url_scheme">com.mvpmap.app</string>
 </resources>
