@@ -25,11 +25,79 @@ const INCLUDED_TYPES = [
   "home_goods_store",
 ];
 
+const TEXT_SEARCH_FIELD_MASK =
+  "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType";
+
+const STATE_ABBREVIATIONS = new Set([
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+  "DC",
+]);
+
+const STATE_NAMES = [
+  "alabama", "alaska", "arizona", "arkansas", "california", "colorado",
+  "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
+  "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana",
+  "maine", "maryland", "massachusetts", "michigan", "minnesota",
+  "mississippi", "missouri", "montana", "nebraska", "nevada",
+  "new hampshire", "new jersey", "new mexico", "new york",
+  "north carolina", "north dakota", "ohio", "oklahoma", "oregon",
+  "pennsylvania", "rhode island", "south carolina", "south dakota",
+  "tennessee", "texas", "utah", "vermont", "virginia", "washington",
+  "west virginia", "wisconsin", "wyoming", "district of columbia",
+  "ontario", "quebec", "british columbia", "alberta", "nova scotia",
+  "new brunswick", "manitoba", "saskatchewan",
+];
+
 /** Coerce a value to a finite number, or return null. Accepts numeric strings. */
 function toFiniteOrNull(val: unknown): number | null {
   if (val === null || val === undefined || val === "") return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+function hasValidCoordinates(latitude: number | null, longitude: number | null): boolean {
+  return (
+    latitude !== null &&
+    longitude !== null &&
+    Math.abs(latitude) <= 90 &&
+    Math.abs(longitude) <= 180
+  );
+}
+
+function queryHasLocationClue(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+
+  const lower = trimmed.toLowerCase();
+  if (trimmed.includes(",")) return true;
+  if (/\b\d{5}(?:-\d{4})?\b/.test(trimmed)) return true;
+  if (/\b(?:in|near)\s+[a-z0-9]/i.test(trimmed)) return true;
+  if (/\b\d+\s+[a-z0-9]/i.test(trimmed)) return true;
+
+  const tokens = trimmed.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+  if (tokens.some((token) => STATE_ABBREVIATIONS.has(token))) {
+    return true;
+  }
+
+  return STATE_NAMES.some((name) => lower.includes(name));
+}
+
+function mapPlaceToStore(place: any, source: "google_places_text" | "google_places_nearby") {
+  return {
+    id: place.id ?? null,
+    google_place_id: place.id ?? null,
+    name: place.displayName?.text ?? "Unknown Store",
+    address: place.formattedAddress ?? null,
+    latitude: place.location?.latitude ?? null,
+    longitude: place.location?.longitude ?? null,
+    primary_type: place.primaryType ?? null,
+    types: Array.isArray(place.types) ? place.types : [],
+    source,
+  };
 }
 
 serve(async (req: Request) => {
@@ -43,34 +111,28 @@ serve(async (req: Request) => {
   // Typed debug bag — every early-return path leaves a fully-populated object.
   const debug: {
     ok: boolean;
-    error: string | null;
-    endpointKind: "places_new" | "places_legacy" | null;
-    checkedSecretNames: string[];
-    hasGoogleApiKey: boolean;
+    mode: "text_search" | "nearby_search";
+    query: string | null;
+    usedLocationBias: boolean;
     inputLatitude: number | null;
     inputLongitude: number | null;
-    rawBodyKeys: string[];
     googleHttpStatus: number | null;
-    googleStatus: string | null;
-    googleErrorMessage: string | null;
     rawPlaceCount: number;
     mappedStoreCount: number;
     sampleStore: object | null;
+    error: string | null;
   } = {
     ok: false,
-    error: null,
-    endpointKind: null,
-    checkedSecretNames: SECRET_NAMES,
-    hasGoogleApiKey: false,
+    mode: "nearby_search",
+    query: null,
+    usedLocationBias: false,
     inputLatitude: null,
     inputLongitude: null,
-    rawBodyKeys: [],
     googleHttpStatus: null,
-    googleStatus: null,
-    googleErrorMessage: null,
     rawPlaceCount: 0,
     mappedStoreCount: 0,
     sampleStore: null,
+    error: null,
   };
 
   try {
@@ -79,19 +141,12 @@ serve(async (req: Request) => {
     //         { coords: { latitude, longitude } } | { location: { latitude, longitude } }
     let inputLatitude: number | null = null;
     let inputLongitude: number | null = null;
-    let rawBodyKeys: string[] = [];
+    let query = "";
 
     if (req.method === "POST") {
       try {
         const body = await req.json();
-        rawBodyKeys = body && typeof body === "object" ? Object.keys(body) : [];
-        debug.rawBodyKeys = rawBodyKeys;
-
-        console.info("NEARBY_STORES: raw body keys =", rawBodyKeys);
-        console.info("NEARBY_STORES: typeof body.latitude =", typeof body.latitude);
-        console.info("NEARBY_STORES: typeof body.longitude =", typeof body.longitude);
-        console.info("NEARBY_STORES: typeof body.lat =", typeof body.lat);
-        console.info("NEARBY_STORES: typeof body.lng =", typeof body.lng);
+        query = typeof body?.query === "string" ? body.query.trim() : "";
 
         // Priority: top-level latitude/longitude → lat/lng → coords → location
         if (body.latitude !== undefined || body.longitude !== undefined) {
@@ -114,21 +169,21 @@ serve(async (req: Request) => {
 
     debug.inputLatitude = inputLatitude;
     debug.inputLongitude = inputLongitude;
+    debug.query = query || null;
+    debug.mode = query ? "text_search" : "nearby_search";
 
-    const validCoords =
-      inputLatitude !== null &&
-      inputLongitude !== null &&
-      Math.abs(inputLatitude) <= 90 &&
-      Math.abs(inputLongitude) <= 180;
+    const validCoords = hasValidCoordinates(inputLatitude, inputLongitude);
 
     console.info("NEARBY_STORES: parsed coordinates", {
       latitude: inputLatitude,
       longitude: inputLongitude,
       validNumbers: validCoords,
+      mode: debug.mode,
+      hasQuery: Boolean(query),
     });
 
-    // ── Reject missing / invalid coordinates — do NOT fall back ──────────────
-    if (!validCoords) {
+    // ── Reject missing / invalid coordinates for nearby mode only ────────────
+    if (!query && !validCoords) {
       debug.error = "invalid_coordinates";
       console.info("NEARBY_STORES: aborting — invalid coordinates, not calling Google");
       return new Response(
@@ -144,14 +199,11 @@ serve(async (req: Request) => {
       const val = Deno.env.get(name);
       if (val) {
         apiKey = val;
-        console.info(`NEARBY_STORES: found key under secret name "${name}" (exists: true)`);
+        console.info(`NEARBY_STORES: found key under secret name "${name}"`);
         break;
       }
       console.info(`NEARBY_STORES: secret "${name}" not found`);
     }
-
-    debug.hasGoogleApiKey = !!apiKey;
-    console.info("NEARBY_STORES: hasGoogleApiKey =", debug.hasGoogleApiKey);
 
     if (!apiKey) {
       debug.error = "missing_google_api_key";
@@ -162,29 +214,52 @@ serve(async (req: Request) => {
     }
 
     // ── Build Places API (New) request ────────────────────────────────────────
-    const ENDPOINT = "https://places.googleapis.com/v1/places:searchNearby";
-    debug.endpointKind = "places_new";
-    console.info("NEARBY_STORES: using endpoint", ENDPOINT, "(kind: places_new)");
+    const isTextSearch = Boolean(query);
+    const endpoint = isTextSearch
+      ? "https://places.googleapis.com/v1/places:searchText"
+      : "https://places.googleapis.com/v1/places:searchNearby";
 
-    const requestBody = {
-      includedTypes: INCLUDED_TYPES,
-      maxResultCount: 20,
-      locationRestriction: {
-        circle: {
-          center: { latitude: inputLatitude, longitude: inputLongitude },
-          radius: 15000,
-        },
-      },
-    };
+    const shouldUseLocationBias = isTextSearch && validCoords && !queryHasLocationClue(query);
+    debug.usedLocationBias = shouldUseLocationBias;
+
+    const requestBody = isTextSearch
+      ? {
+          textQuery: query,
+          languageCode: "en",
+          ...(shouldUseLocationBias
+            ? {
+                locationBias: {
+                  circle: {
+                    center: { latitude: inputLatitude, longitude: inputLongitude },
+                    radius: 25000,
+                  },
+                },
+              }
+            : {}),
+        }
+      : {
+          includedTypes: INCLUDED_TYPES,
+          maxResultCount: 20,
+          locationRestriction: {
+            circle: {
+              center: { latitude: inputLatitude, longitude: inputLongitude },
+              radius: 15000,
+            },
+          },
+        };
+
+    console.info("NEARBY_STORES: using endpoint", endpoint, {
+      mode: debug.mode,
+      usedLocationBias: debug.usedLocationBias,
+    });
 
     // ── Call Google Places API ────────────────────────────────────────────────
-    const googleResponse = await fetch(ENDPOINT, {
+    const googleResponse = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask":
-          "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType",
+        "X-Goog-FieldMask": TEXT_SEARCH_FIELD_MASK,
       },
       body: JSON.stringify(requestBody),
     });
@@ -199,17 +274,11 @@ serve(async (req: Request) => {
       googleData = {};
     }
 
-    const topLevelKeys = Object.keys(googleData);
-    console.info("NEARBY_STORES: Google response top-level keys =", topLevelKeys);
-
     // ── Handle Google error ───────────────────────────────────────────────────
     if (!googleResponse.ok || googleData?.error) {
-      const errStatus = googleData?.error?.status ?? null;
       const errMessage = googleData?.error?.message ?? null;
-      console.info("NEARBY_STORES: Google error", { status: errStatus, message: errMessage });
-      debug.googleStatus = errStatus;
-      debug.googleErrorMessage = errMessage;
-      debug.error = "google_api_error";
+      console.info("NEARBY_STORES: Google error", { message: errMessage });
+      debug.error = errMessage || "google_api_error";
       return new Response(
         JSON.stringify({ stores: [], debug }),
         { status: 200, headers: JSON_HEADERS }
@@ -221,16 +290,12 @@ serve(async (req: Request) => {
     debug.rawPlaceCount = places.length;
     console.info("NEARBY_STORES: raw place count =", places.length);
 
-    const stores = places.map((place: any) => ({
-      google_place_id: place.id ?? null,
-      name: place.displayName?.text ?? "Unknown Store",
-      address: place.formattedAddress ?? null,
-      latitude: place.location?.latitude ?? null,
-      longitude: place.location?.longitude ?? null,
-      source: "google_places",
-      primary_type: place.primaryType ?? null,
-      types: place.types ?? [],
-    }));
+    const stores = places.map((place: any) =>
+      mapPlaceToStore(
+        place,
+        isTextSearch ? "google_places_text" : "google_places_nearby"
+      )
+    );
 
     debug.mappedStoreCount = stores.length;
     debug.ok = true;

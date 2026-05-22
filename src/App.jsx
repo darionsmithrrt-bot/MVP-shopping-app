@@ -4116,8 +4116,7 @@ export default function App() {
   const storeSearchQuery = manualStoreName.trim().toLowerCase();
   const setStoreSearchQuery = setManualStoreName;
 
-  const combinedStoreOptions = [
-    ...searchResults,
+  const localStoreOptions = [
     ...nearbyStores,
     ...stores,
   ].filter((store, index, self) => {
@@ -4128,12 +4127,25 @@ export default function App() {
     });
   });
 
-  const filteredStores = storeSearchQuery
-    ? combinedStoreOptions.filter((s) =>
+  const localFilteredStores = storeSearchQuery
+    ? localStoreOptions.filter((s) =>
         `${s.name || ""} ${s.address || ""} ${s.city || ""} ${s.state || ""} ${s.zip || ""} ${s.postal_code || ""}`
           .toLowerCase()
           .includes(storeSearchQuery)
       )
+    : nearbyStores;
+
+  const filteredStores = storeSearchQuery
+    ? [
+        ...searchResults,
+        ...localFilteredStores,
+      ].filter((store, index, self) => {
+        const key = store.google_place_id || store.id || `${store.name}-${store.address || ""}`;
+        return index === self.findIndex((s) => {
+          const sKey = s.google_place_id || s.id || `${s.name}-${s.address || ""}`;
+          return sKey === key;
+        });
+      })
     : nearbyStores;
 
   const getSafeResumeScreen = () => {
@@ -4818,7 +4830,7 @@ export default function App() {
     let watchId = null;
 
     try {
-      const watchedSnapshot = await new Promise(async (resolve) => {
+      const watchedSnapshot = await new Promise((resolve) => {
         let isSettled = false;
         let timeoutId = null;
 
@@ -4831,36 +4843,36 @@ export default function App() {
           resolve(value);
         };
 
-        try {
-          watchId = await Geolocation.watchPosition(
-            {
-              enableHighAccuracy: true,
-              timeout: 12000,
-              maximumAge: 0,
-            },
-            (position, err) => {
-              if (err) {
-                console.warn("STORE NEARBY: watchPosition error", err);
-                return;
-              }
-
-              const snapshot = getPositionSnapshot(position);
-              collectedPositions.push(snapshot);
-
-              if (isGoodStoreDetectionPosition(snapshot)) {
-                settle(snapshot);
-              }
+        Geolocation.watchPosition(
+          {
+            enableHighAccuracy: true,
+            timeout: 12000,
+            maximumAge: 0,
+          },
+          (position, err) => {
+            if (err) {
+              console.warn("STORE NEARBY: watchPosition error", err);
+              return;
             }
-          );
-        } catch (err) {
-          console.warn("STORE NEARBY: failed to start watchPosition", err);
-          settle(null);
-          return;
-        }
 
-        timeoutId = window.setTimeout(() => {
-          settle(null);
-        }, 12000);
+            const snapshot = getPositionSnapshot(position);
+            collectedPositions.push(snapshot);
+
+            if (isGoodStoreDetectionPosition(snapshot)) {
+              settle(snapshot);
+            }
+          }
+        )
+          .then((id) => {
+            watchId = id;
+            timeoutId = window.setTimeout(() => {
+              settle(null);
+            }, 12000);
+          })
+          .catch((err) => {
+            console.warn("STORE NEARBY: failed to start watchPosition", err);
+            settle(null);
+          });
       });
 
       const bestSnapshot = watchedSnapshot || getBestPositionSnapshot(collectedPositions);
@@ -9890,32 +9902,39 @@ export default function App() {
   };
 
   const handleStoreSearch = async (query) => {
-    if (!query || query.length < 3) {
+    const trimmedQuery = String(query || "").trim();
+
+    if (trimmedQuery.length < 3) {
       setSearchResults([]);
       return;
     }
 
     try {
-      console.info("STORE SEARCH: querying Google Places", query);
+      console.info("STORE SEARCH: querying Google Places", trimmedQuery);
 
       const { data, error } = await supabase.functions.invoke("nearby-stores", {
         body: {
-          query,
-          latitude: userLocation?.latitude,
-          longitude: userLocation?.longitude,
+          query: trimmedQuery,
+          latitude: userLocation?.latitude ?? null,
+          longitude: userLocation?.longitude ?? null,
+          searchMode: "text",
         },
       });
 
       if (error) {
         console.error("STORE SEARCH ERROR:", error);
+        setSearchResults([]);
         return;
       }
 
-      if (data?.stores) {
+      if (Array.isArray(data?.stores)) {
         setSearchResults(data.stores);
+      } else {
+        setSearchResults([]);
       }
     } catch (err) {
       console.error("STORE SEARCH EXCEPTION:", err);
+      setSearchResults([]);
     }
   };
 
@@ -20042,8 +20061,8 @@ export default function App() {
                           id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
                           name: s.name,
                           address: s.address ?? null,
-                          city: s.city ?? "Honolulu",
-                          state: s.state ?? "HI",
+                          city: s.city ?? null,
+                          state: s.state ?? null,
                           zip: s.zip ?? null,
                           postal_code: s.postal_code ?? null,
                           latitude: s.latitude ?? null,
@@ -20105,6 +20124,7 @@ export default function App() {
               onChange={(e) => {
                 const value = e.target.value;
                 setStoreSearchQuery(value);
+                setSearchResults([]);
                 if (storeSearchTimeoutRef.current) {
                   clearTimeout(storeSearchTimeoutRef.current);
                 }
@@ -20113,7 +20133,7 @@ export default function App() {
                   handleStoreSearch(value);
                 }, 500);
               }}
-              placeholder="e.g. Target, Walmart, Safeway"
+              placeholder="Search store, city, state, or address — e.g. BJ’s Massachusetts"
               style={{ ...styles.input, marginBottom: 12 }}
             />
 
@@ -20129,8 +20149,8 @@ export default function App() {
                         id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
                         name: s.name,
                         address: s.address ?? null,
-                        city: s.city ?? "Honolulu",
-                        state: s.state ?? "HI",
+                        city: s.city ?? null,
+                        state: s.state ?? null,
                         zip: s.zip ?? null,
                         postal_code: s.postal_code ?? null,
                         latitude: s.latitude ?? null,
@@ -20168,7 +20188,7 @@ export default function App() {
 
                 {storeSearchQuery && filteredStores.length === 0 && (
                   <div style={{ fontSize: 14, color: '#94a3b8', marginTop: 4 }}>
-                    No matching stores found. Tap "Find Nearby Stores" or use the option above to add it manually.
+                    No matching stores found. Try adding a city/state, such as “BJ’s Massachusetts,” or use the option above to add it manually.
                   </div>
                 )}
               </div>
