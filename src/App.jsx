@@ -4753,14 +4753,23 @@ export default function App() {
   const isLikelyGoogleDefaultTestLocation = (snapshot) => {
     if (!isValidCoordinateSnapshot(snapshot)) return false;
 
+    const googleTestLat = 37.4220009;
+    const googleTestLon = -122.0840607;
+
     const distanceFromGoogleplex = calculateCoordinateDistanceMiles(
       snapshot.latitude,
       snapshot.longitude,
-      37.4220009,
-      -122.0840607
+      googleTestLat,
+      googleTestLon
     );
 
-    return distanceFromGoogleplex <= 1.5;
+    const roundedLat = Number(snapshot.latitude.toFixed(6));
+    const roundedLon = Number(snapshot.longitude.toFixed(6));
+    const exactRoundedDefault =
+      roundedLat === 37.422001 &&
+      roundedLon === -122.084061;
+
+    return distanceFromGoogleplex <= 0.15 || exactRoundedDefault;
   };
 
   const isGoodStoreDetectionPosition = (snapshot) => {
@@ -4809,40 +4818,49 @@ export default function App() {
     let watchId = null;
 
     try {
-      const watchedSnapshot = await new Promise((resolve) => {
-        const timeoutId = window.setTimeout(() => {
-          resolve(null);
-        }, 12000);
+      const watchedSnapshot = await new Promise(async (resolve) => {
+        let isSettled = false;
+        let timeoutId = null;
 
-        Geolocation.watchPosition(
-          {
-            enableHighAccuracy: true,
-            timeout: 12000,
-            maximumAge: 0,
-          },
-          (position, err) => {
-            if (err) {
-              console.warn("STORE NEARBY: watchPosition error", err);
-              return;
-            }
-
-            const snapshot = getPositionSnapshot(position);
-            collectedPositions.push(snapshot);
-
-            if (isGoodStoreDetectionPosition(snapshot)) {
-              window.clearTimeout(timeoutId);
-              resolve(snapshot);
-            }
-          }
-        )
-          .then((id) => {
-            watchId = id;
-          })
-          .catch((err) => {
-            console.warn("STORE NEARBY: failed to start watchPosition", err);
+        const settle = (value) => {
+          if (isSettled) return;
+          isSettled = true;
+          if (timeoutId != null) {
             window.clearTimeout(timeoutId);
-            resolve(null);
-          });
+          }
+          resolve(value);
+        };
+
+        try {
+          watchId = await Geolocation.watchPosition(
+            {
+              enableHighAccuracy: true,
+              timeout: 12000,
+              maximumAge: 0,
+            },
+            (position, err) => {
+              if (err) {
+                console.warn("STORE NEARBY: watchPosition error", err);
+                return;
+              }
+
+              const snapshot = getPositionSnapshot(position);
+              collectedPositions.push(snapshot);
+
+              if (isGoodStoreDetectionPosition(snapshot)) {
+                settle(snapshot);
+              }
+            }
+          );
+        } catch (err) {
+          console.warn("STORE NEARBY: failed to start watchPosition", err);
+          settle(null);
+          return;
+        }
+
+        timeoutId = window.setTimeout(() => {
+          settle(null);
+        }, 12000);
       });
 
       const bestSnapshot = watchedSnapshot || getBestPositionSnapshot(collectedPositions);
