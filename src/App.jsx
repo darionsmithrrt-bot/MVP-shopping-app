@@ -4701,26 +4701,182 @@ export default function App() {
     );
   };
 
-  const getCurrentStoreDetectionPosition = async () => {
-    const positionOptions = {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 60000,
-    };
+  const normalizePositionNumber = (value) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
 
+  const getPositionSnapshot = (position) => {
+    const latitude = normalizePositionNumber(position?.coords?.latitude);
+    const longitude = normalizePositionNumber(position?.coords?.longitude);
+    const accuracy = normalizePositionNumber(position?.coords?.accuracy);
+    const timestamp = Number(position?.timestamp || Date.now());
+
+    return {
+      raw: position,
+      latitude,
+      longitude,
+      accuracy,
+      timestamp,
+    };
+  };
+
+  const calculateCoordinateDistanceMiles = (lat1, lon1, lat2, lon2) => {
+    const R = 3958.8;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  const isValidCoordinateSnapshot = (snapshot) => {
+    const latitude = snapshot?.latitude;
+    const longitude = snapshot?.longitude;
+
+    return (
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180 &&
+      !(latitude === 0 && longitude === 0)
+    );
+  };
+
+  const isLikelyGoogleDefaultTestLocation = (snapshot) => {
+    if (!isValidCoordinateSnapshot(snapshot)) return false;
+
+    const distanceFromGoogleplex = calculateCoordinateDistanceMiles(
+      snapshot.latitude,
+      snapshot.longitude,
+      37.4220009,
+      -122.0840607
+    );
+
+    return distanceFromGoogleplex <= 1.5;
+  };
+
+  const isGoodStoreDetectionPosition = (snapshot) => {
+    if (!isValidCoordinateSnapshot(snapshot)) return false;
+    if (isLikelyGoogleDefaultTestLocation(snapshot)) return false;
+
+    const accuracy = Number(snapshot?.accuracy);
+    if (!Number.isFinite(accuracy)) return true;
+
+    return accuracy <= 5000;
+  };
+
+  const getBestPositionSnapshot = (positions = []) => {
+    const validPositions = positions.filter(isValidCoordinateSnapshot);
+    if (validPositions.length === 0) return null;
+
+    return validPositions.sort((a, b) => {
+      const aSuspicious = isLikelyGoogleDefaultTestLocation(a) ? 1 : 0;
+      const bSuspicious = isLikelyGoogleDefaultTestLocation(b) ? 1 : 0;
+      if (aSuspicious !== bSuspicious) return aSuspicious - bSuspicious;
+
+      const aAccuracy = Number.isFinite(Number(a.accuracy)) ? Number(a.accuracy) : Number.POSITIVE_INFINITY;
+      const bAccuracy = Number.isFinite(Number(b.accuracy)) ? Number(b.accuracy) : Number.POSITIVE_INFINITY;
+      if (aAccuracy !== bAccuracy) return aAccuracy - bAccuracy;
+
+      return Number(b.timestamp || 0) - Number(a.timestamp || 0);
+    })[0];
+  };
+
+  const getFreshNativePositionWithWatch = async () => {
+    const collectedPositions = [];
+
+    const firstPosition = await Geolocation.getCurrentPosition({
+      enableHighAccuracy: true,
+      timeout: 20000,
+      maximumAge: 0,
+    });
+
+    const firstSnapshot = getPositionSnapshot(firstPosition);
+    collectedPositions.push(firstSnapshot);
+
+    if (isGoodStoreDetectionPosition(firstSnapshot)) {
+      return firstPosition;
+    }
+
+    let watchId = null;
+
+    try {
+      const watchedSnapshot = await new Promise((resolve) => {
+        const timeoutId = window.setTimeout(() => {
+          resolve(null);
+        }, 12000);
+
+        Geolocation.watchPosition(
+          {
+            enableHighAccuracy: true,
+            timeout: 12000,
+            maximumAge: 0,
+          },
+          (position, err) => {
+            if (err) {
+              console.warn("STORE NEARBY: watchPosition error", err);
+              return;
+            }
+
+            const snapshot = getPositionSnapshot(position);
+            collectedPositions.push(snapshot);
+
+            if (isGoodStoreDetectionPosition(snapshot)) {
+              window.clearTimeout(timeoutId);
+              resolve(snapshot);
+            }
+          }
+        )
+          .then((id) => {
+            watchId = id;
+          })
+          .catch((err) => {
+            console.warn("STORE NEARBY: failed to start watchPosition", err);
+            window.clearTimeout(timeoutId);
+            resolve(null);
+          });
+      });
+
+      const bestSnapshot = watchedSnapshot || getBestPositionSnapshot(collectedPositions);
+      if (bestSnapshot?.raw) return bestSnapshot.raw;
+
+      return firstPosition;
+    } finally {
+      if (watchId != null) {
+        try {
+          await Geolocation.clearWatch({ id: watchId });
+        } catch (err) {
+          console.warn("STORE NEARBY: failed to clear watchPosition", err);
+        }
+      }
+    }
+  };
+
+  const getCurrentStoreDetectionPosition = async () => {
     if (Capacitor.isNativePlatform()) {
       let permissions = await Geolocation.checkPermissions();
+
       if (!isLocationPermissionGranted(permissions)) {
         permissions = await Geolocation.requestPermissions({
           permissions: ["location", "coarseLocation"],
         });
       }
+
       if (!isLocationPermissionGranted(permissions)) {
         const deniedError = new Error("Location permission denied.");
         deniedError.code = "PERMISSION_DENIED";
         throw deniedError;
       }
-      return Geolocation.getCurrentPosition(positionOptions);
+
+      return getFreshNativePositionWithWatch();
     }
 
     if (!navigator.geolocation) {
@@ -4730,7 +4886,11 @@ export default function App() {
     }
 
     return new Promise((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(resolve, reject, positionOptions);
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        timeout: 20000,
+        maximumAge: 0,
+      });
     });
   };
 
@@ -4744,20 +4904,53 @@ export default function App() {
 
     try {
       const position = await getCurrentStoreDetectionPosition();
-      const { latitude, longitude } = position.coords;
-      console.info("STORE NEARBY: location obtained", { latitude, longitude });
-      setUserLocation({ latitude, longitude });
+      const snapshot = getPositionSnapshot(position);
+
+      console.info("STORE NEARBY: location obtained", {
+        latitude: snapshot.latitude,
+        longitude: snapshot.longitude,
+        accuracy: snapshot.accuracy,
+        timestamp: snapshot.timestamp,
+        isNative: Capacitor.isNativePlatform(),
+        isLikelyGoogleDefaultTestLocation: isLikelyGoogleDefaultTestLocation(snapshot),
+      });
+
+      if (!isValidCoordinateSnapshot(snapshot)) {
+        throw Object.assign(new Error("Invalid location returned by device."), {
+          code: "INVALID_LOCATION",
+        });
+      }
+
+      if (isLikelyGoogleDefaultTestLocation(snapshot)) {
+        throw Object.assign(
+          new Error("Your phone appears to be returning a default Android test location. Turn off mock location or test from a real device with precise location enabled."),
+          { code: "DEFAULT_TEST_LOCATION" }
+        );
+      }
+
+      const latitude = snapshot.latitude;
+      const longitude = snapshot.longitude;
+      const accuracy = snapshot.accuracy;
+      const timestamp = snapshot.timestamp;
+
+      setUserLocation({ latitude, longitude, accuracy, timestamp });
 
       const { data: fnData, error: fnError } = await supabase.functions.invoke(
         "nearby-stores",
-        { body: { latitude, longitude } }
+        {
+          body: {
+            latitude,
+            longitude,
+            accuracy,
+            timestamp,
+          },
+        }
       );
       console.log("NEARBY STORES RESPONSE:", fnData);
       console.log("NEARBY STORES ERROR:", fnError);
-      console.info("NEARBY STORES FN DATA:", fnData);
-      console.info("NEARBY STORES FN ERROR:", fnError);
       console.info("STORE NEARBY DEBUG:", fnData?.debug);
       console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
+
       if (fnError) {
         console.error("STORE NEARBY: edge function error", fnError);
         throw new Error(fnError.message || "nearby-stores function failed");
@@ -4768,45 +4961,54 @@ export default function App() {
         : Array.isArray(fnData?.stores)
         ? fnData.stores
         : [];
+
       console.info("STORE NEARBY: results", rawStores);
+
       const withDistance = rawStores
         .filter((s) => s.latitude != null && s.longitude != null)
         .map((s) => ({
           ...s,
-          distance_miles: calculateDistanceMiles(latitude, longitude, s.latitude, s.longitude),
+          distance_miles: calculateDistanceMiles(
+            latitude,
+            longitude,
+            s.latitude,
+            s.longitude
+          ),
         }))
         .sort((a, b) => a.distance_miles - b.distance_miles);
-      setNearbyStores(withDistance.length > 0 ? withDistance : rawStores);
+
+      const resolvedStores = withDistance.length > 0 ? withDistance : rawStores;
+      setNearbyStores(resolvedStores);
 
       const debugError = fnData?.debug?.error;
-      const debugCount = fnData?.debug?.count;
       const rawPlacesCount =
         fnData?.debug?.rawPlaceCount ??
         fnData?.debug?.rawGoogleResponse?.places?.length ??
         0;
-      const googleStatus = fnData?.debug?.googleStatus;
-      const googleStatusText = fnData?.debug?.googleStatusText;
-      const googleBody = fnData?.debug?.googleBody;
-      const googleBodyText =
-        typeof googleBody === "string"
-          ? googleBody
-          : googleBody?.error?.message || googleBody?.message || "";
+      const mappedStoreCount =
+        fnData?.debug?.mappedStoreCount ??
+        resolvedStores.length;
+
       setStoreDetectionMessage(
-        rawStores.length > 0
-          ? "Showing nearby stores."
+        resolvedStores.length > 0
+          ? `Showing ${resolvedStores.length} nearby stores.`
           : debugError
-          ? `Google Places error${googleStatus ? ` ${googleStatus}` : ""}${googleStatusText ? ` ${googleStatusText}` : ""}: ${googleBodyText || debugError}`
-          : `No nearby stores returned. Count: ${debugCount ?? 0}. Raw places: ${rawPlacesCount}.`
+          ? `Nearby store lookup issue: ${debugError}`
+          : `No nearby stores returned. Raw places: ${rawPlacesCount}. Mapped stores: ${mappedStoreCount}.`
       );
     } catch (err) {
-      console.warn("STORE NEARBY: geolocation error", err);
+      console.warn("STORE NEARBY: location/store lookup error", err);
+
       const code = err?.code;
       const message = String(err?.message || "").toLowerCase();
+
       const isPermissionDenied =
         code === "PERMISSION_DENIED" ||
         code === 1 ||
-        message.includes("permission") && message.includes("denied");
+        (message.includes("permission") && message.includes("denied"));
+
       const isTimeout = code === 3 || message.includes("timeout");
+
       const isServicesOff =
         code === "LOCATION_SERVICES_DISABLED" ||
         message.includes("location services") ||
@@ -4826,10 +5028,17 @@ export default function App() {
         setStoreDetectionMessage(
           "Location timed out. Move near a window or store entrance, then try again."
         );
+      } else if (code === "DEFAULT_TEST_LOCATION") {
+        setStoreDetectionMessage(
+          "Your phone appears to be using a default Android test location. Turn off mock location, enable precise location, or test from a real device."
+        );
+      } else if (code === "INVALID_LOCATION") {
+        setStoreDetectionMessage(
+          "The phone returned an invalid location. Turn Location/GPS on and try again."
+        );
       } else if (code === "GEOLOCATION_UNSUPPORTED") {
         setStoreDetectionMessage("Geolocation is not supported by this browser.");
       } else {
-        console.error("EDGE FUNCTION INVOKE ERROR FULL:", err);
         setError(err?.message || "Failed to call nearby-stores");
         setStoreDetectionMessage(
           `Nearby store lookup failed: ${err?.message || "unknown error"}`
