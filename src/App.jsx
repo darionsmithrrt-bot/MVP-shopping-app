@@ -1,4 +1,6 @@
 ﻿import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { Geolocation } from "@capacitor/geolocation";
 import { BrowserMultiFormatReader } from "@zxing/browser";
 import { supabase, supabaseAnonKey, supabaseUrl } from "./supabaseClient";
 import {
@@ -4692,95 +4694,151 @@ export default function App() {
     }
   };
 
-  const handleDetectStore = () => {
-    if (!navigator.geolocation) {
-      setStoreDetectionMessage("Geolocation is not supported by this browser.");
-      return;
+  const isLocationPermissionGranted = (permissions) => {
+    return (
+      permissions?.location === "granted" ||
+      permissions?.coarseLocation === "granted"
+    );
+  };
+
+  const getCurrentStoreDetectionPosition = async () => {
+    const positionOptions = {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 60000,
+    };
+
+    if (Capacitor.isNativePlatform()) {
+      let permissions = await Geolocation.checkPermissions();
+      if (!isLocationPermissionGranted(permissions)) {
+        permissions = await Geolocation.requestPermissions({
+          permissions: ["location", "coarseLocation"],
+        });
+      }
+      if (!isLocationPermissionGranted(permissions)) {
+        const deniedError = new Error("Location permission denied.");
+        deniedError.code = "PERMISSION_DENIED";
+        throw deniedError;
+      }
+      return Geolocation.getCurrentPosition(positionOptions);
     }
+
+    if (!navigator.geolocation) {
+      const unsupportedError = new Error("Geolocation is not supported by this browser.");
+      unsupportedError.code = "GEOLOCATION_UNSUPPORTED";
+      throw unsupportedError;
+    }
+
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, positionOptions);
+    });
+  };
+
+  const handleDetectStore = async () => {
     setIsFindingNearbyStores(true);
     setIsDetectingStore(true);
     setStoreDetectionMessage("");
     setSuggestedStore(null);
     setNearbyStores([]);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        console.info("STORE NEARBY: location obtained", { latitude, longitude });
-        setUserLocation({ latitude, longitude });
-        try {
-          const { data: fnData, error: fnError } = await supabase.functions.invoke(
-            "nearby-stores",
-            { body: { latitude, longitude } }
-          );
-          console.log("NEARBY STORES RESPONSE:", fnData);
-          console.log("NEARBY STORES ERROR:", fnError);
-          console.info("NEARBY STORES FN DATA:", fnData);
-          console.info("NEARBY STORES FN ERROR:", fnError);
-          console.info("STORE NEARBY DEBUG:", fnData?.debug);
-          console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
-          if (fnError) {
-            console.error("STORE NEARBY: edge function error", fnError);
-            throw new Error(fnError.message || "nearby-stores function failed");
-          }
-          const rawStores = Array.isArray(fnData)
-            ? fnData
-            : Array.isArray(fnData?.stores)
-            ? fnData.stores
-            : [];
-          console.info("STORE NEARBY: results", rawStores);
-          const withDistance = rawStores
-            .filter((s) => s.latitude != null && s.longitude != null)
-            .map((s) => ({
-              ...s,
-              distance_miles: calculateDistanceMiles(latitude, longitude, s.latitude, s.longitude),
-            }))
-            .sort((a, b) => a.distance_miles - b.distance_miles);
-          setNearbyStores(withDistance.length > 0 ? withDistance : rawStores);
-          const debugError = fnData?.debug?.error;
-          const debugCount = fnData?.debug?.count;
-          const rawPlacesCount =
-            fnData?.debug?.rawPlaceCount ??
-            fnData?.debug?.rawGoogleResponse?.places?.length ??
-            0;
-          const googleStatus = fnData?.debug?.googleStatus;
-          const googleStatusText = fnData?.debug?.googleStatusText;
-          const googleBody = fnData?.debug?.googleBody;
-          const googleBodyText =
-            typeof googleBody === "string"
-              ? googleBody
-              : googleBody?.error?.message || googleBody?.message || "";
-          setStoreDetectionMessage(
-            rawStores.length > 0
-              ? "Showing nearby stores."
-              : debugError
-              ? `Google Places error${googleStatus ? ` ${googleStatus}` : ""}${googleStatusText ? ` ${googleStatusText}` : ""}: ${googleBodyText || debugError}`
-              : `No nearby stores returned. Count: ${debugCount ?? 0}. Raw places: ${rawPlacesCount}.`
-          );
-        } catch (err) {
-          console.error("EDGE FUNCTION INVOKE ERROR FULL:", err);
-          setError(err?.message || "Failed to call nearby-stores");
-          setStoreDetectionMessage(
-            `Nearby store lookup failed: ${err?.message || "unknown error"}`
-          );
-        } finally {
-          setIsDetectingStore(false);
-          setIsFindingNearbyStores(false);
-        }
-      },
-      (err) => {
-        console.warn("STORE NEARBY: geolocation error", err);
-        setIsDetectingStore(false);
-        setIsFindingNearbyStores(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setStoreDetectionMessage(
-            "Location permission denied. Search or select your store manually."
-          );
-        } else {
-          setStoreDetectionMessage("Unable to find nearby stores. Please select your store manually.");
-        }
-      },
-      { timeout: 10000 }
-    );
+    setError("");
+
+    try {
+      const position = await getCurrentStoreDetectionPosition();
+      const { latitude, longitude } = position.coords;
+      console.info("STORE NEARBY: location obtained", { latitude, longitude });
+      setUserLocation({ latitude, longitude });
+
+      const { data: fnData, error: fnError } = await supabase.functions.invoke(
+        "nearby-stores",
+        { body: { latitude, longitude } }
+      );
+      console.log("NEARBY STORES RESPONSE:", fnData);
+      console.log("NEARBY STORES ERROR:", fnError);
+      console.info("NEARBY STORES FN DATA:", fnData);
+      console.info("NEARBY STORES FN ERROR:", fnError);
+      console.info("STORE NEARBY DEBUG:", fnData?.debug);
+      console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
+      if (fnError) {
+        console.error("STORE NEARBY: edge function error", fnError);
+        throw new Error(fnError.message || "nearby-stores function failed");
+      }
+
+      const rawStores = Array.isArray(fnData)
+        ? fnData
+        : Array.isArray(fnData?.stores)
+        ? fnData.stores
+        : [];
+      console.info("STORE NEARBY: results", rawStores);
+      const withDistance = rawStores
+        .filter((s) => s.latitude != null && s.longitude != null)
+        .map((s) => ({
+          ...s,
+          distance_miles: calculateDistanceMiles(latitude, longitude, s.latitude, s.longitude),
+        }))
+        .sort((a, b) => a.distance_miles - b.distance_miles);
+      setNearbyStores(withDistance.length > 0 ? withDistance : rawStores);
+
+      const debugError = fnData?.debug?.error;
+      const debugCount = fnData?.debug?.count;
+      const rawPlacesCount =
+        fnData?.debug?.rawPlaceCount ??
+        fnData?.debug?.rawGoogleResponse?.places?.length ??
+        0;
+      const googleStatus = fnData?.debug?.googleStatus;
+      const googleStatusText = fnData?.debug?.googleStatusText;
+      const googleBody = fnData?.debug?.googleBody;
+      const googleBodyText =
+        typeof googleBody === "string"
+          ? googleBody
+          : googleBody?.error?.message || googleBody?.message || "";
+      setStoreDetectionMessage(
+        rawStores.length > 0
+          ? "Showing nearby stores."
+          : debugError
+          ? `Google Places error${googleStatus ? ` ${googleStatus}` : ""}${googleStatusText ? ` ${googleStatusText}` : ""}: ${googleBodyText || debugError}`
+          : `No nearby stores returned. Count: ${debugCount ?? 0}. Raw places: ${rawPlacesCount}.`
+      );
+    } catch (err) {
+      console.warn("STORE NEARBY: geolocation error", err);
+      const code = err?.code;
+      const message = String(err?.message || "").toLowerCase();
+      const isPermissionDenied =
+        code === "PERMISSION_DENIED" ||
+        code === 1 ||
+        message.includes("permission") && message.includes("denied");
+      const isTimeout = code === 3 || message.includes("timeout");
+      const isServicesOff =
+        code === "LOCATION_SERVICES_DISABLED" ||
+        message.includes("location services") ||
+        message.includes("location disabled") ||
+        message.includes("no location provider") ||
+        message.includes("provider");
+
+      if (isPermissionDenied) {
+        setStoreDetectionMessage(
+          "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
+        );
+      } else if (isServicesOff) {
+        setStoreDetectionMessage(
+          "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
+        );
+      } else if (isTimeout) {
+        setStoreDetectionMessage(
+          "Location timed out. Move near a window or store entrance, then try again."
+        );
+      } else if (code === "GEOLOCATION_UNSUPPORTED") {
+        setStoreDetectionMessage("Geolocation is not supported by this browser.");
+      } else {
+        console.error("EDGE FUNCTION INVOKE ERROR FULL:", err);
+        setError(err?.message || "Failed to call nearby-stores");
+        setStoreDetectionMessage(
+          `Nearby store lookup failed: ${err?.message || "unknown error"}`
+        );
+      }
+    } finally {
+      setIsDetectingStore(false);
+      setIsFindingNearbyStores(false);
+    }
   };
 
   const calculateDistanceMiles = (lat1, lon1, lat2, lon2) => {
