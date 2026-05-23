@@ -1,5 +1,6 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import { App as CapacitorApp } from "@capacitor/app";
 import { Geolocation } from "@capacitor/geolocation";
 import { BrowserMultiFormatReader } from "@zxing/browser";
 import { supabase, supabaseAnonKey, supabaseUrl } from "./supabaseClient";
@@ -3879,6 +3880,11 @@ export default function App() {
   // Fetch product_locations for the selected store keyed by barcode.
   // This allows the route to show correct aisle data even when a cart item was
   // originally added under a different store.
+  // Stable barcode signature: re-fetch only when the set of barcodes changes, not on every render.
+  const _storeRouteBarcodeSignature = useMemo(
+    () => shoppingListItems.map((i) => String(i?.barcode || "").trim()).filter(Boolean).sort().join(","),
+    [shoppingListItems]
+  );
   useEffect(() => {
     const storeId = selectedStore?.id;
     // Always clear the previous store's route map and loading flag immediately before fetching.
@@ -3935,7 +3941,7 @@ export default function App() {
     };
     fetchRouteLocations();
     return () => { cancelled = true; };
-  }, [selectedStore?.id, shoppingListItems]);
+  }, [selectedStore?.id, _storeRouteBarcodeSignature]);
 
   useEffect(() => {
     if (!showItemRequestModal) {
@@ -4085,6 +4091,7 @@ export default function App() {
   }, [activeScreen, activePanel]);
 
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
     const handleBack = () => {
       if (activePanel === "location") {
         setActivePanel(null);
@@ -4113,10 +4120,52 @@ export default function App() {
     return () => window.removeEventListener("popstate", handleBack);
   }, [activeScreen, activePanel, selectedStore]);
 
+  // Native Android back-button handler via Capacitor.
+  // Navigates within the app only — never clears user/profile/cart state.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removed = false;
+    let handle = null;
+    CapacitorApp.addListener("backButton", () => {
+      if (showOnboarding) {
+        setShowOnboarding(false);
+        if (typeof window !== "undefined" && window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+        }
+        return;
+      }
+      if (showLoginModal) { setShowLoginModal(false); return; }
+      if (showItemRequestModal) { setShowItemRequestModal(false); return; }
+      if (showNextItemPrompt) { setShowNextItemPrompt(false); return; }
+      if (activePanel === "location") {
+        setActivePanel(null);
+        setActiveScreen("identify");
+        return;
+      }
+      if (["identify", "cart", "deals", "postDeal", "profile"].includes(activeScreen)) {
+        setActiveScreen(selectedStore ? "store" : "landing");
+        return;
+      }
+      if (activeScreen === "store") {
+        setActiveScreen("landing");
+        return;
+      }
+      // On landing screen: minimize the app without clearing any state.
+      CapacitorApp.minimizeApp().catch(() => {});
+    }).then((h) => {
+      if (removed) { h.remove(); return; }
+      handle = h;
+    });
+    return () => {
+      removed = true;
+      handle?.remove();
+    };
+  }, [showOnboarding, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
+
   const storeSearchQuery = manualStoreName.trim().toLowerCase();
   const setStoreSearchQuery = setManualStoreName;
 
-  const localStoreOptions = [
+  const localStoreOptions = useMemo(() => [
     ...nearbyStores,
     ...stores,
   ].filter((store, index, self) => {
@@ -4125,17 +4174,17 @@ export default function App() {
       const sKey = s.google_place_id || s.id || `${s.name}-${s.address || ""}`;
       return sKey === key;
     });
-  });
+  }), [nearbyStores, stores]);
 
-  const localFilteredStores = storeSearchQuery
+  const localFilteredStores = useMemo(() => storeSearchQuery
     ? localStoreOptions.filter((s) =>
         `${s.name || ""} ${s.address || ""} ${s.city || ""} ${s.state || ""} ${s.zip || ""} ${s.postal_code || ""}`
           .toLowerCase()
           .includes(storeSearchQuery)
       )
-    : nearbyStores;
+    : nearbyStores, [storeSearchQuery, localStoreOptions, nearbyStores]);
 
-  const filteredStores = storeSearchQuery
+  const filteredStores = useMemo(() => storeSearchQuery
     ? [
         ...searchResults,
         ...localFilteredStores,
@@ -4146,7 +4195,7 @@ export default function App() {
           return sKey === key;
         });
       })
-    : nearbyStores;
+    : nearbyStores, [storeSearchQuery, searchResults, localFilteredStores, nearbyStores]);
 
   const getSafeResumeScreen = () => {
     if (shoppingListItems.length > 0) return "cart";
@@ -4196,7 +4245,10 @@ export default function App() {
     }, 0);
   };
 
-  const shoppingListEstimatedTotal = calculateCartTotal(shoppingListItems);
+  const shoppingListEstimatedTotal = useMemo(
+    () => calculateCartTotal(shoppingListItems),
+    [shoppingListItems, shoppingMode, selectedStore?.id, storeRouteLocations, cartPriceInsightsByKey] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const cartComparisonBestStore = Array.isArray(cartComparison) && cartComparison.length > 0 ? cartComparison[0] : null;
   const cartComparisonBestStoreTotalItems = Number(
@@ -4205,7 +4257,7 @@ export default function App() {
   const cartComparisonBestStoreCoverage = Number(
     cartComparisonBestStore?.coverage_pct ?? cartComparisonBestStore?.coverage ?? 0
   ) || 0;
-  const cartComparisonWinningRows = cartComparisonBestStore
+  const cartComparisonWinningRows = useMemo(() => cartComparisonBestStore
     ? Object.values(cartComparisonBestStore.itemsByKey || {}).map((entry) => ({
         product_name: entry?.cartItem?.product_name || entry?.cartItem?.name || entry?.row?.product_name || "Unknown product",
         price: Number(entry?.row?.avg_price ?? entry?.row?.price ?? 0) || null,
@@ -4217,7 +4269,7 @@ export default function App() {
         confidence_score: Number(entry?.row?.confidence_score || 0),
         match_method: entry?.row?.match_method || "strict_identity",
       })).sort((a, b) => String(a.product_name).localeCompare(String(b.product_name), undefined, { sensitivity: "base", numeric: true }))
-    : [];
+    : [], [cartComparisonBestStore]);
   const cartComparisonAlternativeStores = Array.isArray(cartComparison)
     ? cartComparison.slice(1, 4)
     : [];
@@ -4259,7 +4311,7 @@ export default function App() {
 
   // storeScopedSmartCartItems: used for the smart shopping ROUTE.
   // Location data (aisle/section/shelf) is only trusted when item.store_id matches selectedStore.id.
-  const storeScopedSmartCartItems = shoppingListItems
+  const storeScopedSmartCartItems = useMemo(() => shoppingListItems
     .map((item, originalIndex) => {
       const barcode = String(item?.barcode || "").trim();
       const selectedStoreId = String(selectedStore?.id || "").trim();
@@ -4321,16 +4373,16 @@ export default function App() {
       const confidenceDiff = Number(b.confidence_score || 0) - Number(a.confidence_score || 0);
       if (confidenceDiff !== 0) return confidenceDiff;
       return String(a.product_name || "").localeCompare(String(b.product_name || ""));
-    });
+    }), [shoppingListItems, selectedStore?.id, storeRouteLocations]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const smartCartByAisle = storeScopedSmartCartItems.reduce((acc, smartItem) => {
+  const smartCartByAisle = useMemo(() => storeScopedSmartCartItems.reduce((acc, smartItem) => {
     const aisleKey = smartItem.aisle || "Unknown location";
     if (!acc[aisleKey]) {
       acc[aisleKey] = [];
     }
     acc[aisleKey].push(smartItem);
     return acc;
-  }, {});
+  }, {}), [storeScopedSmartCartItems]);
 
   const getAisleSortCategory = (aisleLabel) => {
     const label = String(aisleLabel || "").trim().toLowerCase();
@@ -4345,7 +4397,7 @@ export default function App() {
     return match ? Number(match[0]) : Number.POSITIVE_INFINITY;
   };
 
-  const smartCartAisleGroups = Object.entries(smartCartByAisle).sort(([aisleA, itemsA], [aisleB, itemsB]) => {
+  const smartCartAisleGroups = useMemo(() => Object.entries(smartCartByAisle).sort(([aisleA, itemsA], [aisleB, itemsB]) => {
     const categoryA = getAisleSortCategory(aisleA);
     const categoryB = getAisleSortCategory(aisleB);
     if (categoryA !== categoryB) return categoryA - categoryB;
@@ -4361,9 +4413,9 @@ export default function App() {
     if (maxB !== maxA) return maxB - maxA;
 
     return String(aisleA).localeCompare(String(aisleB), undefined, { numeric: true, sensitivity: "base" });
-  });
+  }), [smartCartByAisle]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const smartShoppingKnownAisleGroups = smartCartAisleGroups
+  const smartShoppingKnownAisleGroups = useMemo(() => smartCartAisleGroups
     .filter(([aisleLabel]) => aisleLabel !== "Unknown location")
     .map(([aisleLabel, groupedItems]) => {
       const totalConfidence = groupedItems.reduce(
@@ -4379,7 +4431,7 @@ export default function App() {
         aisleConfidence,
         items: groupedItems,
       };
-    });
+    }), [smartCartAisleGroups]);
 
   const smartShoppingItemsToLocate = storeScopedSmartCartItems.filter((smartItem) => smartItem.needsContribution);
   const smartShoppingItemsMissingSelectedStoreLocation = storeScopedSmartCartItems.filter(
@@ -11419,7 +11471,10 @@ export default function App() {
     setError("");
 
     try {
-      window.history.pushState({ screen, protected: true }, "", `#${screen}`);
+      const targetHash = `#${screen}`;
+      if (activeScreenRef.current !== screen || window.location.hash !== targetHash) {
+        window.history.pushState({ screen, protected: true }, "", targetHash);
+      }
     } catch (err) {
       console.warn("NAVIGATION STATE WARNING:", err);
     }
