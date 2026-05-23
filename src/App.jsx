@@ -17271,10 +17271,12 @@ export default function App() {
               boxShadow: "4px 4px 0 #111111",
               fontWeight: 900,
               background: "#ffffff",
+              whiteSpace: "normal",
+              minHeight: 44,
             }}
             onClick={openHowItWorksHelp}
           >
-            Help
+            How ShelfProof Works
           </button>
 
           <p style={{ ...styles.introFooter, color: "#111827", fontWeight: 700 }}>
