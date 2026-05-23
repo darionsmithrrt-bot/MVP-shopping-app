@@ -1101,7 +1101,7 @@ const isWeakCatalogProduct = (productLike) => {
   ].includes(rawName);
 };
 
-const APP_BUILD_MARKER = "barcode-review-debug-2026-05-16-v1";
+const APP_BUILD_MARKER = "avatar15-help-check-2026-05-23-v1";
 const PHOTO_ANALYSIS_REMINDER = "Best for produce, meat, poultry & fish — store barcodes may vary.";
 const RESTAURANT_CHAIN_TERMS = [
   "cfa",
@@ -1589,6 +1589,18 @@ export default function App() {
   const [nearbyStores, setNearbyStores] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
   const [isFindingNearbyStores, setIsFindingNearbyStores] = useState(false);
+  const [storeLookupDebug, setStoreLookupDebug] = useState({
+    stage: "idle",
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+    timestamp: null,
+    nativePlatform: Capacitor.isNativePlatform(),
+    errorMessage: "",
+    nearbyFunctionCalled: false,
+    nearbyFunctionReturned: false,
+    rawStoreCount: 0,
+  });
 
   const getSelectedStoreStorageKey = (profileOrUser) => {
     const profileId = String(profileOrUser?.id || "").trim();
@@ -4924,9 +4936,26 @@ export default function App() {
     setNearbyStores([]);
     setError("");
 
+    let lookupSnapshot = null;
+    let nearbyFunctionCalled = false;
+
     try {
+      setStoreLookupDebug({
+        stage: "getting_location",
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+        timestamp: new Date().toISOString(),
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: "",
+        nearbyFunctionCalled: false,
+        nearbyFunctionReturned: false,
+        rawStoreCount: 0,
+      });
+
       const position = await getCurrentStoreDetectionPosition();
       const snapshot = getPositionSnapshot(position);
+      lookupSnapshot = snapshot;
 
       console.info("STORE NEARBY: location obtained", {
         latitude: snapshot.latitude,
@@ -4955,7 +4984,28 @@ export default function App() {
       const accuracy = snapshot.accuracy;
       const timestamp = snapshot.timestamp;
 
+      setStoreLookupDebug({
+        stage: "location_found",
+        latitude,
+        longitude,
+        accuracy,
+        timestamp,
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: "",
+        nearbyFunctionCalled: false,
+        nearbyFunctionReturned: false,
+        rawStoreCount: 0,
+      });
+
       setUserLocation({ latitude, longitude, accuracy, timestamp });
+
+      nearbyFunctionCalled = true;
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "calling_nearby_stores",
+        nearbyFunctionCalled: true,
+        timestamp: new Date().toISOString(),
+      }));
 
       const { data: fnData, error: fnError } = await supabase.functions.invoke(
         "nearby-stores",
@@ -4968,21 +5018,31 @@ export default function App() {
           },
         }
       );
-      console.log("NEARBY STORES RESPONSE:", fnData);
-      console.log("NEARBY STORES ERROR:", fnError);
-      console.info("STORE NEARBY DEBUG:", fnData?.debug);
-      console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
-
-      if (fnError) {
-        console.error("STORE NEARBY: edge function error", fnError);
-        throw new Error(fnError.message || "nearby-stores function failed");
-      }
-
       const rawStores = Array.isArray(fnData)
         ? fnData
         : Array.isArray(fnData?.stores)
         ? fnData.stores
         : [];
+      const rawStoreCount = rawStores.length;
+
+      console.log("NEARBY STORES RESPONSE:", fnData);
+      console.log("NEARBY STORES ERROR:", fnError);
+      console.info("STORE NEARBY DEBUG:", fnData?.debug);
+      console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
+      console.info("STORE NEARBY RAW STORE COUNT:", rawStoreCount);
+
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        nearbyFunctionReturned: true,
+        rawStoreCount,
+      }));
+
+      if (fnError) {
+        console.error("STORE NEARBY: edge function error", fnError);
+        throw Object.assign(new Error(fnError.message || "nearby-stores function failed"), {
+          code: "NEARBY_STORES_FUNCTION_FAILED",
+        });
+      }
 
       console.info("STORE NEARBY: results", rawStores);
 
@@ -5002,6 +5062,15 @@ export default function App() {
       const resolvedStores = withDistance.length > 0 ? withDistance : rawStores;
       setNearbyStores(resolvedStores);
 
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "stores_found",
+        nearbyFunctionReturned: true,
+        rawStoreCount,
+        errorMessage: "",
+        timestamp: new Date().toISOString(),
+      }));
+
       const debugError = fnData?.debug?.error;
       const rawPlacesCount =
         fnData?.debug?.rawPlaceCount ??
@@ -5014,15 +5083,30 @@ export default function App() {
       setStoreDetectionMessage(
         resolvedStores.length > 0
           ? `Showing ${resolvedStores.length} nearby stores.`
-          : debugError
-          ? `Nearby store lookup issue: ${debugError}`
-          : `No nearby stores returned. Raw places: ${rawPlacesCount}. Mapped stores: ${mappedStoreCount}.`
+          : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
       );
+      if (debugError) {
+        console.warn("STORE NEARBY DEBUG ERROR:", debugError, { rawPlacesCount, mappedStoreCount });
+      }
     } catch (err) {
       console.warn("STORE NEARBY: location/store lookup error", err);
 
       const code = err?.code;
       const message = String(err?.message || "").toLowerCase();
+      const hasLocation = Boolean(lookupSnapshot && isValidCoordinateSnapshot(lookupSnapshot));
+      const nearbyLookupFailed = hasLocation && nearbyFunctionCalled;
+
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "lookup_failed",
+        latitude: hasLocation ? lookupSnapshot.latitude : prev.latitude,
+        longitude: hasLocation ? lookupSnapshot.longitude : prev.longitude,
+        accuracy: hasLocation ? lookupSnapshot.accuracy : prev.accuracy,
+        timestamp: new Date().toISOString(),
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: err?.message || "Unknown lookup error",
+        nearbyFunctionCalled: prev.nearbyFunctionCalled || nearbyFunctionCalled,
+      }));
 
       const isPermissionDenied =
         code === "PERMISSION_DENIED" ||
@@ -5060,12 +5144,18 @@ export default function App() {
         );
       } else if (code === "GEOLOCATION_UNSUPPORTED") {
         setStoreDetectionMessage("Geolocation is not supported by this browser.");
-      } else {
-        setError(err?.message || "Failed to call nearby-stores");
+      } else if (nearbyLookupFailed) {
         setStoreDetectionMessage(
-          `Nearby store lookup failed: ${err?.message || "unknown error"}`
+          "Location found, but store lookup could not connect. Check signal, then try again, or use Search Stores."
+        );
+      } else {
+        setStoreDetectionMessage(
+          "Store lookup failed. Try again, or use Search Stores."
         );
       }
+
+      // Keep user-facing errors friendly; raw details stay in console and debug state.
+      setError("");
     } finally {
       setIsDetectingStore(false);
       setIsFindingNearbyStores(false);
@@ -16387,6 +16477,10 @@ export default function App() {
             </button>
           </div>
 
+          <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginTop: 6 }}>
+            Build: {APP_BUILD_MARKER}
+          </div>
+
           {/* ── Identity card ── */}
           <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 14, padding: "14px 16px", marginBottom: 12 }}>
             {currentUserProfile ? (
@@ -17275,12 +17369,16 @@ export default function App() {
             }}
             onClick={openHowItWorksHelp}
           >
-            How ShelfProof Works
+            How ShelfProof works
           </button>
 
           <p style={{ ...styles.introFooter, color: "#111827", fontWeight: 700 }}>
             Built by shoppers in real stores, one verified deal at a time.
           </p>
+
+          <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginTop: 6 }}>
+            Build: {APP_BUILD_MARKER}
+          </div>
 
           {showLoginModal && (
             <div style={styles.modalOverlay}>
@@ -20137,6 +20235,14 @@ export default function App() {
               placeholder="Search store, city, state, or address — e.g. BJ’s Massachusetts"
               style={{ ...styles.input, marginBottom: 12 }}
             />
+
+            {storeLookupDebug.stage !== "idle" ? (
+              <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginBottom: 10 }}>
+                {storeLookupDebug.stage === "lookup_failed" && storeLookupDebug.nearbyFunctionCalled && storeLookupDebug.latitude != null
+                  ? "Store lookup: lookup_failed | Location found, nearby-stores failed"
+                  : `Store lookup: ${storeLookupDebug.stage}${Number.isFinite(Number(storeLookupDebug.accuracy)) ? ` | Accuracy: ${Math.round(Number(storeLookupDebug.accuracy))}m` : ""}`}
+              </div>
+            ) : null}
 
             {isLoadingStores ? (
               <div style={styles.infoBox}>Loading stores...</div>
