@@ -103,68 +103,8 @@ const SHELFPROOF_AVATAR_LIBRARY = [
   { key: "avatar-13", src: new URL("./assets/avatars/avatar-13.png", import.meta.url).href, vibe: "Chill" },
   { key: "avatar-14", src: new URL("./assets/avatars/avatar-14.png", import.meta.url).href, vibe: "Bold" },
   { key: "avatar-15", src: new URL("./assets/avatars/avatar-15.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-16", src: new URL("./assets/avatars/avatar-16.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-17", src: new URL("./assets/avatars/avatar-17.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-18", src: new URL("./assets/avatars/avatar-18.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-19", src: new URL("./assets/avatars/avatar-19.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-20", src: new URL("./assets/avatars/avatar-20.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-21", src: new URL("./assets/avatars/avatar-21.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-22", src: new URL("./assets/avatars/avatar-22.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-23", src: new URL("./assets/avatars/avatar-23.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-24", src: new URL("./assets/avatars/avatar-24.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-25", src: new URL("./assets/avatars/avatar-25.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-26", src: new URL("./assets/avatars/avatar-26.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-27", src: new URL("./assets/avatars/avatar-27.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-28", src: new URL("./assets/avatars/avatar-28.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-29", src: new URL("./assets/avatars/avatar-29.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-30", src: new URL("./assets/avatars/avatar-30.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-31", src: new URL("./assets/avatars/avatar-31.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-32", src: new URL("./assets/avatars/avatar-32.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-33", src: new URL("./assets/avatars/avatar-33.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-34", src: new URL("./assets/avatars/avatar-34.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-35", src: new URL("./assets/avatars/avatar-35.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-36", src: new URL("./assets/avatars/avatar-36.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-37", src: new URL("./assets/avatars/avatar-37.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-38", src: new URL("./assets/avatars/avatar-38.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-39", src: new URL("./assets/avatars/avatar-39.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-40", src: new URL("./assets/avatars/avatar-40.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-41", src: new URL("./assets/avatars/avatar-41.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-42", src: new URL("./assets/avatars/avatar-42.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-43", src: new URL("./assets/avatars/avatar-43.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-44", src: new URL("./assets/avatars/avatar-44.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-45", src: new URL("./assets/avatars/avatar-45.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-46", src: new URL("./assets/avatars/avatar-46.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-47", src: new URL("./assets/avatars/avatar-47.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-48", src: new URL("./assets/avatars/avatar-48.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-49", src: new URL("./assets/avatars/avatar-49.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-50", src: new URL("./assets/avatars/avatar-50.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-51", src: new URL("./assets/avatars/avatar-51.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-52", src: new URL("./assets/avatars/avatar-52.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-53", src: new URL("./assets/avatars/avatar-53.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-54", src: new URL("./assets/avatars/avatar-54.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-55", src: new URL("./assets/avatars/avatar-55.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-56", src: new URL("./assets/avatars/avatar-56.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-57", src: new URL("./assets/avatars/avatar-57.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-58", src: new URL("./assets/avatars/avatar-58.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-59", src: new URL("./assets/avatars/avatar-59.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-60", src: new URL("./assets/avatars/avatar-60.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-61", src: new URL("./assets/avatars/avatar-61.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-62", src: new URL("./assets/avatars/avatar-62.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-63", src: new URL("./assets/avatars/avatar-63.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-64", src: new URL("./assets/avatars/avatar-64.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-65", src: new URL("./assets/avatars/avatar-65.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-66", src: new URL("./assets/avatars/avatar-66.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-67", src: new URL("./assets/avatars/avatar-67.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-68", src: new URL("./assets/avatars/avatar-68.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-69", src: new URL("./assets/avatars/avatar-69.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-70", src: new URL("./assets/avatars/avatar-70.png", import.meta.url).href, vibe: "Creative" },
-  { key: "avatar-71", src: new URL("./assets/avatars/avatar-71.png", import.meta.url).href, vibe: "Classic" },
-  { key: "avatar-72", src: new URL("./assets/avatars/avatar-72.png", import.meta.url).href, vibe: "Futuristic" },
-  { key: "avatar-73", src: new URL("./assets/avatars/avatar-73.png", import.meta.url).href, vibe: "Chill" },
-  { key: "avatar-74", src: new URL("./assets/avatars/avatar-74.png", import.meta.url).href, vibe: "Bold" },
-  { key: "avatar-75", src: new URL("./assets/avatars/avatar-75.png", import.meta.url).href, vibe: "Sporty" },
-  { key: "avatar-76", src: new URL("./assets/avatars/avatar-76.png", import.meta.url).href, vibe: "Creative" },
 ];
+const SHELFPROOF_DEFAULT_AVATAR_KEY = "avatar-01";
 const AVATAR_VIBE_FILTERS = ["All", "Chill", "Bold", "Sporty", "Creative", "Classic", "Futuristic"];
 
 const AUTH_REDIRECT_URL =
@@ -13558,7 +13498,11 @@ export default function App() {
 
     const savedAvatarKey = String(localStorage.getItem(key) || "").trim();
     const isKnownAvatar = SHELFPROOF_AVATAR_LIBRARY.some((option) => option.key === savedAvatarKey);
-    setSelectedAvatarKey(isKnownAvatar ? savedAvatarKey : "");
+    const resolvedAvatarKey = isKnownAvatar ? savedAvatarKey : SHELFPROOF_DEFAULT_AVATAR_KEY;
+    setSelectedAvatarKey(resolvedAvatarKey);
+    if (!isKnownAvatar) {
+      localStorage.setItem(key, resolvedAvatarKey);
+    }
     setAvatarUploadMessage("");
   }, [getAvatarStorageKey]);
 
@@ -13568,8 +13512,8 @@ export default function App() {
     const storageKey = getAvatarStorageKey();
 
     if (!isKnownAvatar || !storageKey) {
-      setSelectedAvatarKey("");
-      if (storageKey) localStorage.removeItem(storageKey);
+      setSelectedAvatarKey(SHELFPROOF_DEFAULT_AVATAR_KEY);
+      if (storageKey) localStorage.setItem(storageKey, SHELFPROOF_DEFAULT_AVATAR_KEY);
       return;
     }
 
