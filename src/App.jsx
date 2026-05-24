@@ -108,7 +108,7 @@ const SHELFPROOF_DEFAULT_AVATAR_KEY = "avatar-01";
 const AVATAR_VIBE_FILTERS = ["All", "Chill", "Bold", "Sporty", "Creative", "Classic", "Futuristic"];
 
 const AUTH_REDIRECT_URL =
-  window.location.origin;
+  `${window.location.origin}/auth/confirmed`;
 
 const FORCE_PHASE_1_SMOKE_TEST = false;
 const DEAL_POST_CREATED_POINTS = 5;
@@ -1527,6 +1527,7 @@ export default function App() {
 
   const isVerifiedUser = Boolean(authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest);
   const canPostDeals = isVerifiedUser;
+  const isAuthConfirmedPath = window.location.pathname === "/auth/confirmed";
 
   const isOwnDealPost = (dealPost) => {
     const postedBy = String(dealPost?.posted_by || "").trim();
@@ -16510,6 +16511,44 @@ export default function App() {
             onClick={resetAppSession}
           >
             Reset App Session
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAuthConfirmedPath) {
+    return (
+      <div style={styles.introPage}>
+        <div style={{ ...styles.introHeroCard, textAlign: "center", maxWidth: 520 }}>
+          <img
+            src={shelfProofSplash}
+            alt="ShelfProof"
+            style={{ width: "min(68vw, 260px)", height: "auto", marginBottom: 14 }}
+          />
+          <h2 style={{ margin: "0 0 10px", fontSize: 28, fontWeight: 900, color: "#0f172a" }}>
+            Your ShelfProof account is confirmed.
+          </h2>
+          <p style={{ margin: "0 0 18px", color: "#334155", fontSize: 16, lineHeight: 1.5 }}>
+            Return to the ShelfProof app and sign in.
+          </p>
+          <button
+            type="button"
+            style={{ ...styles.primaryButton, width: "100%", minHeight: 46, marginBottom: 0 }}
+            onClick={() => {
+              try {
+                window.history.replaceState({}, "", window.location.origin);
+              } catch {
+                // If history cannot be replaced, continue with sign-in modal state updates.
+              }
+              setActiveScreen("landing");
+              setShowOnboarding(false);
+              setLoginMode("signIn");
+              setAuthError("");
+              setShowLoginModal(true);
+            }}
+          >
+            Go to Sign In
           </button>
         </div>
       </div>
