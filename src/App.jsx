@@ -1590,6 +1590,7 @@ export default function App() {
   const [nearbyStores, setNearbyStores] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
   const [isFindingNearbyStores, setIsFindingNearbyStores] = useState(false);
+  const [storeLookupTestResult, setStoreLookupTestResult] = useState(null);
   const [storeLookupDebug, setStoreLookupDebug] = useState({
     stage: "idle",
     latitude: null,
@@ -1688,6 +1689,71 @@ export default function App() {
     }
   };
 
+  const isDevOrDebugMode = () => {
+    try {
+      return import.meta.env.DEV || window?.localStorage?.getItem("mvpDebug") === "true";
+    } catch {
+      return false;
+    }
+  };
+
+  const isLikelyTexasLocation = (location) => {
+    const latitude = Number(location?.latitude);
+    const longitude = Number(location?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return false;
+    return latitude >= 25.0 && latitude <= 37.0 && longitude <= -93.0 && longitude >= -107.0;
+  };
+
+  const buildStoreSearchTextQuery = (trimmedQuery) => {
+    const query = String(trimmedQuery || "").trim();
+    if (!query) return query;
+
+    if (hasLocationClue(query)) return query;
+
+    const tokens = query
+      .toLowerCase()
+      .split(/[^a-z0-9']+/)
+      .filter(Boolean);
+
+    const storeTerms = [
+      "costco",
+      "walmart",
+      "target",
+      "heb",
+      "h-e-b",
+      "trader",
+      "joe",
+      "bj",
+      "bjs",
+      "sam",
+      "whole",
+      "foods",
+      "sams",
+      "club",
+      "store",
+      "stores",
+      "grocery",
+      "market",
+      "supercenter",
+      "warehouse",
+      "mart",
+    ];
+
+    const hasStoreTerm = storeTerms.some((term) => query.includes(term)) || tokens.length > 1;
+    if (hasStoreTerm) return query;
+
+    const texasHint = isLikelyTexasLocation(userLocation);
+    if (texasHint) {
+      return `grocery stores retail stores in ${query} TX`;
+    }
+
+    if (userLocation) {
+      return `stores near ${query}`;
+    }
+
+    return `stores near ${query}`;
+  };
+
   const getNearbyStoreCoordinates = (store) => {
     const normalizeCoordinate = (value) => {
       const parsed = Number(value);
@@ -1782,6 +1848,15 @@ export default function App() {
       invokeError = err;
     }
 
+    const invokeDebugDetail = [
+      "functions_invoke_failed:",
+      `name=${invokeError?.name || "Error"}`,
+      `message=${invokeError?.message || "Unknown invoke failure"}`,
+      `code=${invokeError?.code || ""}`,
+      `host=${projectDetails.supabaseUrlHost || "unknown"}`,
+      `projectRef=${projectDetails.projectRef || "unknown"}`,
+    ].join("\n");
+
     console.error("STORE NEARBY INVOKE FAILED", {
       name: invokeError?.name || "Error",
       message: invokeError?.message || "Unknown invoke failure",
@@ -1805,6 +1880,11 @@ export default function App() {
           responseJson?.error ||
           responseJson?.message ||
           `Direct fetch failed with HTTP ${response.status}`;
+        console.error("STORE NEARBY DIRECT FETCH FAILED", {
+          status: response.status,
+          message: responseMessage,
+          supabaseUrlHost: projectDetails.supabaseUrlHost,
+        });
         throw Object.assign(new Error(responseMessage), {
           code: "DIRECT_FETCH_FAILED",
           status: response.status,
@@ -1817,6 +1897,20 @@ export default function App() {
         transport: "direct_fetch",
       };
     } catch (fallbackErr) {
+      console.error("STORE NEARBY DIRECT FETCH FAILED", {
+        status: fallbackErr?.status || null,
+        message: fallbackErr?.message || "Unknown direct fetch failure",
+        supabaseUrlHost: projectDetails.supabaseUrlHost,
+      });
+      const fallbackDebugDetail = [
+        invokeDebugDetail,
+        "direct_fetch_failed:",
+        `status=${fallbackErr?.status || ""}`,
+        `message=${fallbackErr?.message || ""}`,
+        `host=${projectDetails.supabaseUrlHost || "unknown"}`,
+        `projectRef=${projectDetails.projectRef || "unknown"}`,
+      ].join("\n");
+
       const safeFallbackError = Object.assign(
         new Error(String(fallbackErr?.message || invokeError?.message || "nearby-stores lookup failed")),
         {
@@ -1824,6 +1918,7 @@ export default function App() {
           transport: "direct_fetch",
           invokeErrorMessage: String(invokeError?.message || ""),
           fallbackErrorMessage: String(fallbackErr?.message || ""),
+          debugDetail: fallbackDebugDetail,
         }
       );
 
@@ -1831,6 +1926,7 @@ export default function App() {
         data: null,
         error: safeFallbackError,
         transport: "direct_fetch",
+        debugDetail: fallbackDebugDetail,
       };
     }
   };
@@ -5424,9 +5520,12 @@ export default function App() {
       const nearbyLookupFailed = hasLocation && nearbyFunctionCalled;
       const transportUsed = String(err?.transport || nearbyTransport || "functions_invoke");
       const safeErrorMessage = String(err?.message || "Unknown lookup error");
-      const debugDetail = isMvpDebugEnabled()
-        ? `transport=${transportUsed} | host=${projectDetails.supabaseUrlHost || "unknown"} | projectRef=${projectDetails.projectRef || "unknown"} | error=${safeErrorMessage}`
-        : "";
+      const debugDetail = String(
+        err?.debugDetail ||
+        err?.fallbackErrorMessage ||
+        err?.invokeErrorMessage ||
+        `transport=${transportUsed} | host=${projectDetails.supabaseUrlHost || "unknown"} | projectRef=${projectDetails.projectRef || "unknown"} | error=${safeErrorMessage}`
+      );
 
       setStoreLookupDebug((prev) => ({
         ...prev,
@@ -5494,6 +5593,67 @@ export default function App() {
     } finally {
       setIsDetectingStore(false);
       setIsFindingNearbyStores(false);
+    }
+  };
+
+  const runStoreLookupTest = async () => {
+    setStoreLookupTestResult({
+      status: "running",
+      transport: null,
+      projectRef: getStoreLookupProjectDetails().projectRef,
+      storesCount: 0,
+      firstStoreName: null,
+      firstStoreAddress: null,
+      firstStoreLatitude: null,
+      firstStoreLongitude: null,
+      errorMessage: null,
+      debugDetail: null,
+    });
+
+    try {
+      const testPayload = {
+        query: "Costco Katy TX",
+        searchMode: "text",
+        latitude: 29.7858,
+        longitude: -95.8244,
+      };
+      console.info("STORE NEARBY PAYLOAD", testPayload);
+      const { data, error, transport, debugDetail } = await invokeNearbyStoresWithFallback(testPayload);
+      const rawStores = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.stores)
+        ? data.stores
+        : [];
+      const normalizedStores = normalizeNearbyStoresForLocation(rawStores, {
+        latitude: testPayload.latitude,
+        longitude: testPayload.longitude,
+      });
+
+      setStoreLookupTestResult({
+        status: error ? "failed" : "ok",
+        transport,
+        projectRef: getStoreLookupProjectDetails().projectRef,
+        storesCount: normalizedStores.length,
+        firstStoreName: normalizedStores[0]?.name || null,
+        firstStoreAddress: normalizedStores[0]?.address || null,
+        firstStoreLatitude: normalizedStores[0]?.latitude ?? null,
+        firstStoreLongitude: normalizedStores[0]?.longitude ?? null,
+        errorMessage: error ? String(error?.message || "Store lookup test failed") : null,
+        debugDetail: String(debugDetail || error?.debugDetail || error?.fallbackErrorMessage || error?.invokeErrorMessage || ""),
+      });
+    } catch (err) {
+      setStoreLookupTestResult({
+        status: "failed",
+        transport: String(err?.transport || "unknown"),
+        projectRef: getStoreLookupProjectDetails().projectRef,
+        storesCount: 0,
+        firstStoreName: null,
+        firstStoreAddress: null,
+        firstStoreLatitude: null,
+        firstStoreLongitude: null,
+        errorMessage: String(err?.message || "Store lookup test failed"),
+        debugDetail: String(err?.debugDetail || err?.fallbackErrorMessage || err?.invokeErrorMessage || ""),
+      });
     }
   };
 
@@ -10327,8 +10487,9 @@ export default function App() {
     }
 
     try {
-      console.info("STORE SEARCH: querying Google Places", trimmedQuery);
-      const queryHasLocationClue = hasLocationClue(trimmedQuery);
+      const builtQuery = buildStoreSearchTextQuery(trimmedQuery);
+      console.info("STORE SEARCH: querying Google Places", builtQuery);
+      const queryHasLocationClue = hasLocationClue(builtQuery);
       const shouldApplyLocalRadiusFilter = !queryHasLocationClue && Boolean(userLocation);
       const locationForSearch = shouldApplyLocalRadiusFilter
         ? {
@@ -10341,16 +10502,31 @@ export default function App() {
           };
 
       const searchPayload = {
-        query: trimmedQuery,
+        query: builtQuery,
         searchMode: "text",
         latitude: locationForSearch.latitude,
         longitude: locationForSearch.longitude,
       };
 
+      console.info("STORE SEARCH PAYLOAD", searchPayload);
+
       const { data, error, transport } = await invokeNearbyStoresWithFallback(searchPayload);
 
       if (error) {
         console.error("STORE SEARCH ERROR:", error);
+        setStoreLookupDebug((prev) => ({
+          ...prev,
+          stage: "search_lookup_failed",
+          errorMessage: String(error?.message || "Store search failed"),
+          debugDetail: String(error?.debugDetail || error?.fallbackErrorMessage || error?.invokeErrorMessage || ""),
+          transport,
+          nearbyFunctionCalled: true,
+          nearbyFunctionReturned: true,
+          rawStoreCount: 0,
+          ...getStoreLookupProjectDetails(),
+          timestamp: new Date().toISOString(),
+        }));
+        setStoreDetectionMessage("Store search could not connect. Check signal, then try again, or use a more specific city/state query.");
         console.info("STORE NEARBY TRANSPORT", transport);
         setSearchResults([]);
         return;
@@ -10393,6 +10569,8 @@ export default function App() {
           })
           .filter(Boolean);
 
+        console.info("STORE SEARCH RESPONSE COUNT", rawStores.length);
+        console.info("STORE SEARCH SAFE COUNT", normalizedStores.length);
         console.info("STORE NEARBY SAFE COUNT", normalizedStores.length);
 
         const safeStores = shouldApplyLocalRadiusFilter
@@ -10402,12 +10580,65 @@ export default function App() {
           : normalizedStores;
 
         setSearchResults(safeStores);
+        setStoreLookupDebug((prev) => ({
+          ...prev,
+          stage: safeStores.length > 0 ? "stores_found" : "no_safe_stores",
+          nearbyFunctionCalled: true,
+          nearbyFunctionReturned: true,
+          rawStoreCount: rawStores.length,
+          errorMessage: "",
+          debugDetail: "",
+          transport,
+          ...getStoreLookupProjectDetails(),
+          timestamp: new Date().toISOString(),
+        }));
+        setStoreDetectionMessage(
+          safeStores.length > 0
+            ? `Showing ${safeStores.length} nearby stores.`
+            : rawStores.length > 0
+            ? "Location found and stores were returned, but they were missing usable coordinates. Try Search Stores with city/state."
+            : data?.debug?.ok === true
+            ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
+            : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
+        );
       } else {
+        console.info("STORE SEARCH RESPONSE COUNT", 0);
+        console.info("STORE SEARCH SAFE COUNT", 0);
         console.info("STORE NEARBY SAFE COUNT", 0);
         setSearchResults([]);
+        setStoreLookupDebug((prev) => ({
+          ...prev,
+          stage: "no_safe_stores",
+          nearbyFunctionCalled: true,
+          nearbyFunctionReturned: true,
+          rawStoreCount: 0,
+          errorMessage: "",
+          debugDetail: "",
+          transport,
+          ...getStoreLookupProjectDetails(),
+          timestamp: new Date().toISOString(),
+        }));
+        setStoreDetectionMessage(
+          data?.debug?.ok === true
+            ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
+            : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
+        );
       }
     } catch (err) {
       console.error("STORE SEARCH EXCEPTION:", err);
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "search_lookup_failed",
+        errorMessage: String(err?.message || "Store search failed"),
+        debugDetail: String(err?.debugDetail || err?.fallbackErrorMessage || err?.invokeErrorMessage || ""),
+        transport: String(err?.transport || "unknown"),
+        nearbyFunctionCalled: true,
+        nearbyFunctionReturned: true,
+        rawStoreCount: 0,
+        ...getStoreLookupProjectDetails(),
+        timestamp: new Date().toISOString(),
+      }));
+      setStoreDetectionMessage("Store search could not connect. Check signal, then try again, or use a more specific city/state query.");
       setSearchResults([]);
     }
   };
@@ -20531,6 +20762,41 @@ export default function App() {
               {isDetectingStore || isFindingNearbyStores ? 'Searching...' : 'Use My Location to Find Stores'}
             </button>
 
+            {isDevOrDebugMode() ? (
+              <button
+                type="button"
+                onClick={runStoreLookupTest}
+                style={{ ...styles.secondaryButton, width: "100%", marginBottom: 12, minHeight: 42 }}
+              >
+                Run Store Lookup Test
+              </button>
+            ) : null}
+
+            {storeLookupTestResult ? (
+              <div style={{ ...styles.infoBox, marginBottom: 16 }}>
+                <div style={{ fontWeight: 800, marginBottom: 6 }}>Store Lookup Test</div>
+                <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
+                  <div>Status: {storeLookupTestResult.status}</div>
+                  <div>Transport: {storeLookupTestResult.transport || "n/a"}</div>
+                  <div>Project Ref: {storeLookupTestResult.projectRef || "n/a"}</div>
+                  <div>Stores: {storeLookupTestResult.storesCount}</div>
+                  <div>First store: {storeLookupTestResult.firstStoreName || "n/a"}</div>
+                  <div>Address: {storeLookupTestResult.firstStoreAddress || "n/a"}</div>
+                  <div>
+                    Coordinates: {storeLookupTestResult.firstStoreLatitude != null && storeLookupTestResult.firstStoreLongitude != null
+                      ? `${storeLookupTestResult.firstStoreLatitude}, ${storeLookupTestResult.firstStoreLongitude}`
+                      : "n/a"}
+                  </div>
+                  {storeLookupTestResult.errorMessage ? <div>Error: {storeLookupTestResult.errorMessage}</div> : null}
+                </div>
+                {storeLookupTestResult.debugDetail ? (
+                  <pre style={{ marginTop: 8, whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 10, color: "#64748b" }}>
+                    {storeLookupTestResult.debugDetail}
+                  </pre>
+                ) : null}
+              </div>
+            ) : null}
+
             {storeDetectionMessage ? (
               <div style={{ ...styles.infoBox, marginBottom: 16 }}>{storeDetectionMessage}</div>
             ) : null}
@@ -20624,20 +20890,27 @@ export default function App() {
             />
 
             {storeLookupDebug.stage !== "idle" ? (
-              <>
-                <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginBottom: 4 }}>
+              <div style={{ ...styles.infoBox, marginBottom: 16, fontSize: 11, color: "#475569" }}>
+                <div style={{ fontWeight: 800, marginBottom: 6 }}>
                   {storeLookupDebug.stage === "lookup_failed" && storeLookupDebug.nearbyFunctionCalled && storeLookupDebug.latitude != null
                     ? "Store lookup: lookup_failed | Location found, nearby-stores failed"
                     : `Store lookup: ${storeLookupDebug.stage}${Number.isFinite(Number(storeLookupDebug.accuracy)) ? ` | Accuracy: ${Math.round(Number(storeLookupDebug.accuracy))}m` : ""}`}
                 </div>
-                {isMvpDebugEnabled() && storeLookupDebug.debugDetail ? (
-                  <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginBottom: 10, wordBreak: "break-word" }}>
-                    {storeLookupDebug.debugDetail}
+                {[
+                  ["supabaseUrlHost", storeLookupDebug.supabaseUrlHost],
+                  ["projectRef", storeLookupDebug.projectRef],
+                  ["transport", storeLookupDebug.transport],
+                  ["nearbyFunctionCalled", String(storeLookupDebug.nearbyFunctionCalled)],
+                  ["nearbyFunctionReturned", String(storeLookupDebug.nearbyFunctionReturned)],
+                  ["rawStoreCount", String(storeLookupDebug.rawStoreCount ?? 0)],
+                  ["errorMessage", storeLookupDebug.errorMessage || ""],
+                  ["debugDetail", storeLookupDebug.debugDetail || ""],
+                ].map(([label, value]) => (
+                  <div key={label} style={{ wordBreak: "break-word" }}>
+                    <strong>{label}:</strong> {value || "n/a"}
                   </div>
-                ) : (
-                  <div style={{ marginBottom: 10 }} />
-                )}
-              </>
+                ))}
+              </div>
             ) : null}
 
             {isLoadingStores ? (
@@ -20680,7 +20953,7 @@ export default function App() {
                   </button>
                 ))}
 
-                {storeSearchQuery && filteredStores.length === 0 && (
+                {storeSearchQuery && filteredStores.length === 0 && storeLookupDebug.stage !== "search_lookup_failed" && (
                   <button
                     onClick={handleCreateManualStore}
                     style={{ ...styles.storeOptionButton, borderStyle: 'dashed', color: '#2563eb' }}
@@ -20689,7 +20962,7 @@ export default function App() {
                   </button>
                 )}
 
-                {storeSearchQuery && filteredStores.length === 0 && (
+                {storeSearchQuery && filteredStores.length === 0 && storeLookupDebug.stage !== "search_lookup_failed" && (
                   <div style={{ fontSize: 14, color: '#94a3b8', marginTop: 4 }}>
                     No matching stores found. Try adding a city/state, such as “BJ’s Massachusetts,” or use the option above to add it manually.
                   </div>
