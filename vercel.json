@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/auth/confirmed",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/auth/confirmed/:path*",
+      "destination": "/index.html"
+    }
+  ]
+}
