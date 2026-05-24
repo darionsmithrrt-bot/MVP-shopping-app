@@ -1518,6 +1518,7 @@ export default function App() {
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
   const [showContributorIdentityPicker, setShowContributorIdentityPicker] = useState(false);
+  const [activeProfilePanel, setActiveProfilePanel] = useState("");
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
   const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
@@ -17175,6 +17176,24 @@ export default function App() {
       flagged: "Flagged",
       removed: "Removed",
     };
+    const toggleProfilePanel = (panelKey) => {
+      setActiveProfilePanel((prev) => (prev === panelKey ? "" : panelKey));
+    };
+    const panelButtonStyle = {
+      width: "100%",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      background: "#ffffff",
+      border: "3px solid #111827",
+      borderRadius: 12,
+      padding: "12px 14px",
+      textAlign: "left",
+      cursor: "pointer",
+      boxShadow: "5px 5px 0 #111827",
+      marginBottom: 8,
+    };
 
     return (
       <div style={styles.introPage}>
@@ -17290,43 +17309,139 @@ export default function App() {
             )}
           </div>
 
-          <ProfileStyleSelector />
-
-          <ContributorIdentitySelector />
-
-          {/* -- My Deal Activity -- */}
-          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deal Activity</div>
-
-            {!isVerifiedUser ? (
-              <div style={{ fontSize: 13, color: "#64748b" }}>
-                Sign in to track your posted deals, confirmations, trust score, and rewards.
-              </div>
-            ) : (
-              <>
-                {isLoadingMyDealActivity ? (
-                  <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
-                    Loading your deal activity...
-                  </div>
-                ) : null}
-
-                {myDealActivityMessage ? (
-                  <div style={{ ...styles.infoBox, marginBottom: 8 }}>
-                    {myDealActivityMessage}
-                  </div>
-                ) : null}
-
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
-                  <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
-                  <div style={{ fontSize: 13, color: "#0f172a" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
-                  <div style={{ fontSize: 13, color: "#0f172a" }}>Active posted deals: <strong>{activePostedDealsCount}</strong></div>
-                  <div style={{ fontSize: 13, color: "#0f172a" }}>Ended/flagged posted deals: <strong>{endedOrFlaggedPostedDealsCount}</strong></div>
+          <div style={{ marginBottom: 12 }}>
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "avatar" ? "#dcfce7" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("avatar")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Avatar</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
+                  {activeAvatar ? `Selected: ${activeAvatar.key.replace("avatar-", "#")}` : "No avatar selected yet."}
                 </div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "avatar" ? "−" : "+"}</span>
+            </button>
 
-                <div style={{ marginBottom: 10 }}>
-                  <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
-                    Recent posted deals
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "identity" ? "#dcfce7" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("identity")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Contributor Identity</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
+                  {activeContributorIdentity ? activeContributorIdentity.title : "None selected yet."}
+                </div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "identity" ? "−" : "+"}</span>
+            </button>
+
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "stores" ? "#dbeafe" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("stores")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Followed Stores</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Followed stores: {followedStoresCount}</div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "stores" ? "−" : "+"}</span>
+            </button>
+
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "deals" ? "#fde047" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("deals")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>My Deals</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Posted deals: {postedDealsCount}</div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "deals" ? "−" : "+"}</span>
+            </button>
+
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "activity" ? "#dbeafe" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("activity")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>My Deal Activity / Confirmations</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Confirmations: {confirmationsCount}</div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "activity" ? "−" : "+"}</span>
+            </button>
+
+            <button
+              type="button"
+              style={{ ...panelButtonStyle, background: activeProfilePanel === "rewards" ? "#fef3c7" : panelButtonStyle.background }}
+              onClick={() => toggleProfilePanel("rewards")}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Rewards</div>
+                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Available rewards: {availableRewardsCount}</div>
+              </div>
+              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "rewards" ? "−" : "+"}</span>
+            </button>
+          </div>
+
+          {activeProfilePanel === "avatar" ? <ProfileStyleSelector /> : null}
+
+          {activeProfilePanel === "identity" ? <ContributorIdentitySelector /> : null}
+
+          {activeProfilePanel === "stores" ? (
+            <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>My Stores</div>
+              <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginBottom: 8 }}>
+                Followed stores: {followedStoresCount}
+              </div>
+              {selectedStore ? (
+                <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
+                  {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
+                </div>
+              ) : (
+                <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>No store selected.</div>
+              )}
+              <button
+                type="button"
+                style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
+                onClick={() => setAppScreen("store")}
+              >
+                {selectedStore ? "Change Store" : "Select Store"}
+              </button>
+            </div>
+          ) : null}
+
+          {activeProfilePanel === "deals" ? (
+            <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deals</div>
+
+              {!isVerifiedUser ? (
+                <div style={{ fontSize: 13, color: "#64748b" }}>
+                  Sign in to track your posted deals.
+                </div>
+              ) : (
+                <>
+                  {isLoadingMyDealActivity ? (
+                    <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
+                      Loading your deal activity...
+                    </div>
+                  ) : null}
+
+                  {myDealActivityMessage ? (
+                    <div style={{ ...styles.infoBox, marginBottom: 8 }}>
+                      {myDealActivityMessage}
+                    </div>
+                  ) : null}
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
+                    <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
+                    <div style={{ fontSize: 13, color: "#0f172a" }}>Active posted deals: <strong>{activePostedDealsCount}</strong></div>
+                    <div style={{ fontSize: 13, color: "#0f172a" }}>Ended/flagged posted deals: <strong>{endedOrFlaggedPostedDealsCount}</strong></div>
                   </div>
+
                   {postedDealsCount === 0 ? (
                     <div style={{ fontSize: 12, color: "#64748b" }}>No posted deals yet.</div>
                   ) : (
@@ -17357,55 +17472,81 @@ export default function App() {
                       })}
                     </div>
                   )}
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
-                    Recent confirmations
-                  </div>
-                  {confirmationsCount === 0 ? (
-                    <div style={{ fontSize: 12, color: "#64748b" }}>No confirmations yet.</div>
-                  ) : (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {myDealConfirmations.slice(0, 20).map((confirmation) => (
-                        <div key={String(confirmation?.id || Math.random())} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#dbeafe", boxShadow: "4px 4px 0 #111827" }}>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>
-                            {String(confirmation?.action_type || "unknown")}
-                          </div>
-                          <div style={{ fontSize: 12, color: "#475569" }}>
-                            Deal: {String(confirmation?.deal_post_id || "unknown")}
-                          </div>
-                          <div style={{ fontSize: 11, color: "#64748b" }}>{formatTimestamp(confirmation?.created_at)}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* ── Store context ── */}
-          <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>My Stores</div>
-            <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginBottom: 8 }}>
-              Followed stores: {followedStoresCount}
+                </>
+              )}
             </div>
-            {selectedStore ? (
-              <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
-                {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
+          ) : null}
+
+          {activeProfilePanel === "activity" ? (
+            <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deal Activity / Confirmations</div>
+
+              {!isVerifiedUser ? (
+                <div style={{ fontSize: 13, color: "#64748b" }}>
+                  Sign in to track your confirmations and contribution activity.
+                </div>
+              ) : (
+                <>
+                  {isLoadingMyDealActivity ? (
+                    <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
+                      Loading your deal activity...
+                    </div>
+                  ) : null}
+
+                  {myDealActivityMessage ? (
+                    <div style={{ ...styles.infoBox, marginBottom: 8 }}>
+                      {myDealActivityMessage}
+                    </div>
+                  ) : null}
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
+                    <div style={{ fontSize: 13, color: "#0f172a" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
+                    <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
+                      Recent confirmations
+                    </div>
+                    {confirmationsCount === 0 ? (
+                      <div style={{ fontSize: 12, color: "#64748b" }}>No confirmations yet.</div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {myDealConfirmations.slice(0, 20).map((confirmation) => (
+                          <div key={String(confirmation?.id || Math.random())} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#dbeafe", boxShadow: "4px 4px 0 #111827" }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>
+                              {String(confirmation?.action_type || "unknown")}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#475569" }}>
+                              Deal: {String(confirmation?.deal_post_id || "unknown")}
+                            </div>
+                            <div style={{ fontSize: 11, color: "#64748b" }}>{formatTimestamp(confirmation?.created_at)}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {activeProfilePanel === "rewards" ? (
+            <div style={{ background: "#fef3c7", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 6, textTransform: "uppercase" }}>Rewards / Points</div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Points: <strong>{points}</strong></div>
+                <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Available rewards: <strong>{availableRewardsCount}</strong></div>
               </div>
-            ) : (
-              <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>No store selected.</div>
-            )}
-            <button
-              type="button"
-              style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
-              onClick={() => setAppScreen("store")}
-            >
-              {selectedStore ? "Change Store" : "Select Store"}
-            </button>
-          </div>
+              <button
+                type="button"
+                style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
+                onClick={() => setAppScreen("cart")}
+              >
+                View Rewards
+              </button>
+            </div>
+          ) : null}
 
           <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Reviews</div>
@@ -17415,21 +17556,6 @@ export default function App() {
             <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
               Keep it real, but keep it polite.
             </div>
-          </div>
-
-          <div style={{ background: "#fef3c7", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 6, textTransform: "uppercase" }}>Rewards / Points</div>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-              <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Points: <strong>{points}</strong></div>
-              <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Available rewards: <strong>{availableRewardsCount}</strong></div>
-            </div>
-            <button
-              type="button"
-              style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
-              onClick={() => setAppScreen("cart")}
-            >
-              View Rewards
-            </button>
           </div>
 
           {/* ── Desired Shopping List & Route summary ── */}
