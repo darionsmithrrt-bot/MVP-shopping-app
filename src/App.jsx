@@ -23,7 +23,7 @@ import { tryInsertWithPayloads } from "./utils/dbUtils";
 import { blobToFile, extractAiProductData } from "./utils/productUtils";
 import { useRewards } from "./hooks/useRewards";
 import ScanditCapacitorScannerTest from "./ScanditCapacitorScannerTest";
-import mvpLogo from "./assets/mvp-logo.png";
+import shelfProofAppIcon from "./assets/SP APP ICON.png";
 import shelfProofSplash from "./assets/shelfproof-splash.png";
 
 const SHELFPROOF_HELP_VIDEO_URL = "";
@@ -16495,7 +16495,7 @@ export default function App() {
         <div style={styles.introHeroCard}>
           {renderAuthDebugBanner()}
           <img
-            src={mvpLogo}
+            src={shelfProofAppIcon}
             alt="ShelfProof logo"
             style={styles.introHeaderLogo}
           />
@@ -17121,7 +17121,7 @@ export default function App() {
 
           {/* ── Header row ── */}
           <div style={styles.introHeaderRow}>
-            <img src={mvpLogo} alt="ShelfProof logo" style={styles.introHeaderLogo} />
+            <img src={shelfProofAppIcon} alt="ShelfProof logo" style={styles.introHeaderLogo} />
             <span style={{ fontWeight: 900, fontSize: 18, color: "#0f172a", flex: 1 }}>Profile</span>
             <button
               type="button"
