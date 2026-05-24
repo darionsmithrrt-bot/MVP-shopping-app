@@ -274,6 +274,64 @@ const getStoreAddressSubtitle = (store) => {
   return cityState || "Address unavailable";
 };
 
+const CURATED_LOCAL_STORE_LOGOS_BY_KEY = {
+  // Local store-logo assets can be added here when available in src/assets.
+  // Example: walmart: new URL("./assets/store-logos/walmart.png", import.meta.url).href,
+};
+
+const normalizeStoreName = (value) =>
+  String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9\s']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const getStoreInitials = (storeName) => {
+  const words = normalizeStoreName(storeName)
+    .replace(/\b(the|and|of|store|market|supercenter|wholesale)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+
+  if (!words.length) return "🏬";
+  if (words.length === 1) return words[0].charAt(0).toUpperCase();
+  return `${words[0].charAt(0)}${words[1].charAt(0)}`.toUpperCase();
+};
+
+const getStoreLogoForName = (storeName) => {
+  const normalized = normalizeStoreName(storeName);
+  if (!normalized) {
+    return { logoSrc: null, initials: "🏬", matchedKey: null };
+  }
+
+  const matchers = [
+    { key: "walmart", patterns: ["walmart", "walmart supercenter"] },
+    { key: "target", patterns: ["target"] },
+    { key: "costco", patterns: ["costco", "costco wholesale"] },
+    { key: "commissary", patterns: ["commissary"] },
+    { key: "safeway", patterns: ["safeway"] },
+    { key: "cvs", patterns: ["cvs"] },
+    { key: "walgreens", patterns: ["walgreens"] },
+    { key: "home_depot", patterns: ["home depot", "the home depot"] },
+    { key: "lowes", patterns: ["lowes", "lowe's", "lowe s"] },
+  ];
+
+  const matched = matchers.find((entry) =>
+    entry.patterns.some((pattern) => normalized.includes(pattern))
+  );
+
+  const matchedKey = matched?.key || null;
+  const logoSrc = matchedKey ? CURATED_LOCAL_STORE_LOGOS_BY_KEY[matchedKey] || null : null;
+
+  return {
+    logoSrc,
+    initials: getStoreInitials(storeName),
+    matchedKey,
+  };
+};
+
 const identifyProductFromPhoto = async (imageUrls, barcode, imageRoles = [], visionContext = null, visionByRole = {}) => {
   const urls = Array.isArray(imageUrls) ? imageUrls : [imageUrls].filter(Boolean);
   const normalizedRoles = urls.map((_, index) => normalizeImageRole(imageRoles[index], index));
@@ -17261,12 +17319,48 @@ export default function App() {
       padding: "5px 10px",
       fontSize: 11,
       fontWeight: 900,
-      textTransform: "uppercase",
       background: isActive ? tint : "#ffffff",
       color: "#111827",
       boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
       cursor: "pointer",
     });
+    const renderStoreChipIdentity = (storeName) => {
+      const storeLogo = getStoreLogoForName(storeName);
+      if (storeLogo.logoSrc) {
+        return (
+          <img
+            src={storeLogo.logoSrc}
+            alt={`${storeName} logo`}
+            style={{ width: 18, height: 18, objectFit: "contain", borderRadius: 4, background: "#ffffff" }}
+          />
+        );
+      }
+
+      const fallbackText = storeLogo.initials || "🏬";
+      const shouldShowEmoji = fallbackText === "🏬";
+
+      return (
+        <span
+          aria-hidden="true"
+          style={{
+            width: 18,
+            height: 18,
+            borderRadius: 999,
+            border: shouldShowEmoji ? "none" : "1.5px solid #111827",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: shouldShowEmoji ? 14 : 9,
+            fontWeight: 900,
+            background: shouldShowEmoji ? "transparent" : "#ffffff",
+            color: "#0f172a",
+            lineHeight: 1,
+          }}
+        >
+          {fallbackText}
+        </span>
+      );
+    };
     const toggleProfilePanel = (panelKey) => {
       setActiveProfilePanel((prev) => (prev === panelKey ? "" : panelKey));
     };
@@ -17501,7 +17595,10 @@ export default function App() {
                       setActiveProfilePanel("deals");
                     }}
                   >
-                    All Followed Stores
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>🏬</span>
+                      <span>All Followed Stores</span>
+                    </span>
                   </button>
                   {followedStoreOptions.map((storeOption) => (
                     <button
@@ -17513,7 +17610,10 @@ export default function App() {
                         setActiveProfilePanel("deals");
                       }}
                     >
-                      {storeOption.label}
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        {renderStoreChipIdentity(storeOption.label)}
+                        <span>{storeOption.label}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -17561,7 +17661,10 @@ export default function App() {
                       style={getProfileStoreChipStyle(selectedProfileDealStoreId === "all", "#fde047")}
                       onClick={() => setSelectedFollowedStoreForDeals("all")}
                     >
-                      All Followed Stores
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>🏬</span>
+                        <span>All Followed Stores</span>
+                      </span>
                     </button>
                     {followedStoreOptions.map((storeOption) => (
                       <button
@@ -17570,7 +17673,10 @@ export default function App() {
                         style={getProfileStoreChipStyle(selectedProfileDealStoreId === storeOption.id)}
                         onClick={() => setSelectedFollowedStoreForDeals(storeOption.id)}
                       >
-                        {storeOption.label}
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          {renderStoreChipIdentity(storeOption.label)}
+                          <span>{storeOption.label}</span>
+                        </span>
                       </button>
                     ))}
                   </div>
