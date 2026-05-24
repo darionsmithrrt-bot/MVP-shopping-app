@@ -1519,6 +1519,7 @@ export default function App() {
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
   const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [avatarUploadMessage, setAvatarUploadMessage] = useState("");
   const [profileForm, _setProfileForm] = useState({
     display_name: "",
@@ -14228,12 +14229,14 @@ export default function App() {
     if (!isKnownAvatar || !storageKey) {
       setSelectedAvatarKey(SHELFPROOF_DEFAULT_AVATAR_KEY);
       if (storageKey) localStorage.setItem(storageKey, SHELFPROOF_DEFAULT_AVATAR_KEY);
+      setShowAvatarPicker(false);
       return;
     }
 
     setSelectedAvatarKey(nextAvatarKey);
     setAvatarUploadMessage("");
     localStorage.setItem(storageKey, nextAvatarKey);
+    setShowAvatarPicker(false);
   }, [getAvatarStorageKey]);
 
   const _handleUpdateProfilePoints = async (earnedPoints) => {
@@ -16955,17 +16958,15 @@ export default function App() {
 
     return (
       <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "14px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-        {/* Section header */}
         <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.4 }}>
-          Choose Your Avatar
+          Avatar
         </div>
         <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginBottom: 12 }}>
-          Pick the vibe that feels most like you.
+          Pick your look without cluttering the profile view.
         </div>
 
-        {/* Selected avatar preview */}
         {activeAvatar ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 12px", background: "#f0fdf4", border: "2px solid #bbf7d0", borderRadius: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, padding: "10px 12px", background: "#f0fdf4", border: "2px solid #bbf7d0", borderRadius: 10 }}>
             <AvatarImage avatarSrc={activeAvatar.src} size={52} selected alt="Your selected avatar" />
             <div>
               <div style={{ fontSize: 11, fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: 2 }}>Your Avatar</div>
@@ -16989,93 +16990,122 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div style={{ marginBottom: 14, padding: "10px 12px", background: "#f8fafc", border: "2px dashed #cbd5e1", borderRadius: 10, fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>
-            No avatar selected yet — pick one below.
+          <div style={{ marginBottom: 12, padding: "10px 12px", background: "#f8fafc", border: "2px dashed #cbd5e1", borderRadius: 10, fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>
+            No avatar selected yet.
           </div>
         )}
 
-        {/* Vibe filter tabs */}
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-          {AVATAR_VIBE_FILTERS.map((vibe) => {
-            const isActive = avatarVibeFilter === vibe;
-            return (
-              <button
-                key={vibe}
-                type="button"
-                onClick={() => setAvatarVibeFilter(vibe)}
-                style={{
-                  border: "2.5px solid #111827",
-                  borderRadius: 999,
-                  padding: "4px 12px",
-                  fontSize: 11,
-                  fontWeight: 900,
-                  textTransform: "uppercase",
-                  cursor: "pointer",
-                  background: isActive ? "#FFE600" : "#ffffff",
-                  color: "#111827",
-                  boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
-                  transition: "none",
-                }}
-              >
-                {vibe}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Avatar grid */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-            gap: 10,
-          }}
+        <button
+          type="button"
+          style={{ ...styles.secondaryButton, width: "100%", minHeight: 38, marginBottom: 0 }}
+          onClick={() => setShowAvatarPicker(true)}
         >
-          {filteredAvatars.map((avatar) => {
-            const isSelected = selectedAvatarKey === avatar.key;
-            return (
-              <button
-                key={avatar.key}
-                type="button"
-                onClick={() => handleSelectAvatar(avatar.key)}
-                aria-pressed={isSelected}
-                aria-label={`Select avatar ${avatar.key.replace("avatar-", "")} — ${avatar.vibe} vibe`}
+          Change Avatar
+        </button>
+
+        {showAvatarPicker ? (
+          <div style={styles.modalOverlay}>
+            <div style={{ ...styles.modalCard, maxWidth: 720, width: "96vw" }}>
+              <h2 style={styles.modalTitle}>Choose Your Avatar</h2>
+
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {AVATAR_VIBE_FILTERS.map((vibe) => {
+                  const isActive = avatarVibeFilter === vibe;
+                  return (
+                    <button
+                      key={vibe}
+                      type="button"
+                      onClick={() => setAvatarVibeFilter(vibe)}
+                      style={{
+                        border: "2.5px solid #111827",
+                        borderRadius: 999,
+                        padding: "4px 12px",
+                        fontSize: 11,
+                        fontWeight: 900,
+                        textTransform: "uppercase",
+                        cursor: "pointer",
+                        background: isActive ? "#FFE600" : "#ffffff",
+                        color: "#111827",
+                        boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
+                        transition: "none",
+                      }}
+                    >
+                      {vibe}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
                 style={{
-                  border: isSelected ? "3px solid #111827" : "2.5px solid #111827",
-                  borderRadius: 14,
-                  background: isSelected ? "#dcfce7" : "#ffffff",
-                  boxShadow: isSelected ? "0 0 0 3px #22FF55, 5px 5px 0 #111827" : "4px 4px 0 #111827",
-                  padding: "8px 6px 6px",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 6,
+                  display: "grid",
+                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                  gap: 10,
+                  marginBottom: 12,
                 }}
               >
-                <AvatarImage avatarSrc={avatar.src} size={58} selected={isSelected} alt={`Avatar ${avatar.key}`} />
-                {isSelected ? (
-                  <span
-                    style={{
-                      fontSize: 9,
-                      fontWeight: 900,
-                      textTransform: "uppercase",
-                      color: "#166534",
-                      letterSpacing: 0.4,
-                    }}
-                  >
-                    ✓ Picked
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+                {filteredAvatars.map((avatar) => {
+                  const isSelected = selectedAvatarKey === avatar.key;
+                  return (
+                    <button
+                      key={avatar.key}
+                      type="button"
+                      onClick={() => handleSelectAvatar(avatar.key)}
+                      aria-pressed={isSelected}
+                      aria-label={`Select avatar ${avatar.key.replace("avatar-", "")} — ${avatar.vibe} vibe`}
+                      style={{
+                        border: isSelected ? "3px solid #111827" : "2.5px solid #111827",
+                        borderRadius: 14,
+                        background: isSelected ? "#dcfce7" : "#ffffff",
+                        boxShadow: isSelected ? "0 0 0 3px #22FF55, 5px 5px 0 #111827" : "4px 4px 0 #111827",
+                        padding: "8px 6px 6px",
+                        cursor: "pointer",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <AvatarImage avatarSrc={avatar.src} size={58} selected={isSelected} alt={`Avatar ${avatar.key}`} />
+                      {isSelected ? (
+                        <span
+                          style={{
+                            fontSize: 9,
+                            fontWeight: 900,
+                            textTransform: "uppercase",
+                            color: "#166534",
+                            letterSpacing: 0.4,
+                          }}
+                        >
+                          ✓ Picked
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
 
-        {/* Photo upload - disabled notice */}
-        <div style={{ marginTop: 14, fontSize: 11, color: "#94a3b8", fontWeight: 700, textAlign: "center" }}>
-          Photo uploads not available.
-        </div>
+              <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", fontWeight: 700, textAlign: "center" }}>
+                Photo uploads not available.
+              </div>
+
+              <button
+                type="button"
+                style={styles.modalSecondaryButton}
+                onClick={() => setShowAvatarPicker(false)}
+              >
+                Close
+              </button>
+
+              <button
+                style={styles.modalClose}
+                onClick={() => setShowAvatarPicker(false)}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   };
