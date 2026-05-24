@@ -1517,6 +1517,7 @@ export default function App() {
   const [, setIsSubmittingDealConfirmation] = useState(false);
   const [, setDealConfirmationMessage] = useState("");
   const [dealConfirmationInFlightById, setDealConfirmationInFlightById] = useState({});
+  const [dealRemovalInFlightById, setDealRemovalInFlightById] = useState({});
   const [dealConfirmationNote] = useState("");
   const [, setActiveDealConfirmationDealId] = useState(null);
   const [dealPostPhotoFile, setDealPostPhotoFile] = useState(null);
@@ -12598,6 +12599,102 @@ export default function App() {
     });
   };
 
+  const isDealExpiredOrEnded = (deal) => {
+    const status = String(deal?.status || "").toLowerCase();
+    const endedStatuses = new Set(["expired", "ended", "deal_ended", "removed"]);
+    const isEndedStatus = endedStatuses.has(status);
+
+    const expiresAtRaw = String(deal?.expires_at || "").trim();
+    const expiresAtTs = expiresAtRaw ? Date.parse(expiresAtRaw) : NaN;
+    const isExpiredByTimestamp = Number.isFinite(expiresAtTs) && expiresAtTs < Date.now();
+
+    const endedCount = Number(deal?.ended_count || 0);
+    const stillActiveCount = Number(deal?.still_active_count || 0);
+    const isEndedByCounts =
+      endedCount > 0 &&
+      status !== "active" &&
+      status !== "needs_confirmation" &&
+      endedCount >= stillActiveCount;
+
+    return isExpiredByTimestamp || isEndedStatus || isEndedByCounts;
+  };
+
+  const handleRemoveExpiredDealFromProfile = async (deal) => {
+    const profileId = String(currentUserProfile?.id || "").trim();
+    const dealId = String(deal?.id || "").trim();
+    const postedBy = String(deal?.posted_by || "").trim();
+
+    if (!isVerifiedUser || !profileId) {
+      const message = "Sign in with a verified account to remove deals.";
+      setError(message);
+      return;
+    }
+
+    if (!dealId) {
+      setError("This deal is missing an id and cannot be removed.");
+      return;
+    }
+
+    if (!postedBy || postedBy !== profileId) {
+      setError("You can only remove deals that you posted.");
+      return;
+    }
+
+    if (!isDealExpiredOrEnded(deal)) {
+      setError("Only expired or ended deals can be removed.");
+      return;
+    }
+
+    setDealRemovalInFlightById((prev) => ({ ...prev, [dealId]: true }));
+
+    try {
+      const { data: updatedRow, error: updateError } = await supabase
+        .from("deal_posts")
+        .update({ status: "removed" })
+        .eq("id", dealId)
+        .eq("posted_by", profileId)
+        .select("id, status")
+        .maybeSingle();
+
+      if (updateError) {
+        throw updateError;
+      }
+
+      if (!updatedRow?.id) {
+        throw new Error("Removal was blocked by Supabase policy or deal ownership rules.");
+      }
+
+      setMyPostedDeals((prev) =>
+        (Array.isArray(prev) ? prev : []).filter((row) => String(row?.id || "") !== dealId)
+      );
+      setDealPosts((prev) =>
+        (Array.isArray(prev) ? prev : []).filter((row) => String(row?.id || "") !== dealId)
+      );
+
+      await loadMyDealActivity();
+      await loadDealPosts();
+
+      setToast({ message: "Expired deal removed from your profile.", type: "success" });
+      setError("");
+    } catch (err) {
+      const message = err?.message || "Could not remove this deal right now.";
+      console.warn(
+        "REMOVE_EXPIRED_DEAL_ERROR",
+        "If this is an RLS block, add a policy or RPC allowing posted_by owners to soft-remove expired/ended deals.",
+        message
+      );
+      setError(
+        "Could not remove this deal. If this persists, Supabase policy may need to allow owners to soft-remove expired deals."
+      );
+    } finally {
+      setDealRemovalInFlightById((prev) => {
+        const next = { ...prev };
+        delete next[dealId];
+        return next;
+      });
+    }
+  };
+
   const addSmokeResult = (results, step, passed, message, details = {}) => {
     const entry = {
       step,
@@ -12763,7 +12860,7 @@ export default function App() {
       const [{ data: postedDeals, error: postedDealsError }, { data: confirmations, error: confirmationsError }] = await Promise.all([
         supabase
           .from("deal_posts")
-          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, still_active_count, ended_count, flag_count, stores(name)")
+          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, expires_at, still_active_count, ended_count, flag_count, stores(name)")
           .eq("posted_by", userId)
           .order("created_at", { ascending: false })
           .limit(20),
@@ -17755,6 +17852,51 @@ export default function App() {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
                     <div style={{ fontSize: 13, color: "#0f172a" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
                     <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
+                  </div>
+
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 6 }}>
+                      My Posted Deals
+                    </div>
+                    {postedDealsCount === 0 ? (
+                      <div style={{ fontSize: 12, color: "#64748b" }}>No posted deals yet.</div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {myPostedDeals.slice(0, 20).map((deal) => {
+                          const dealId = String(deal?.id || "");
+                          const dealStatus = String(deal?.status || "active").toLowerCase();
+                          const statusLabel = profileStatusLabelByKey[dealStatus] || "Active";
+                          const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
+                          const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                          const canRemoveExpiredDeal =
+                            String(currentUserProfile?.id || "").trim() === String(deal?.posted_by || "").trim() &&
+                            isDealExpiredOrEnded(deal);
+                          const isRemovingDeal = Boolean(dealRemovalInFlightById[dealId]);
+
+                          return (
+                            <div key={dealId || Math.random()} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#ffffff", boxShadow: "4px 4px 0 #111827" }}>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
+                              <div style={{ fontSize: 12, color: "#475569", marginBottom: 2 }}>
+                                {String(deal?.deal_kind || "unknown")} • {statusLabel}
+                              </div>
+                              <div style={{ fontSize: 12, color: "#475569" }}>Store: {storeText}</div>
+                              <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>{formatTimestamp(deal?.created_at)}</div>
+
+                              {canRemoveExpiredDeal ? (
+                                <button
+                                  type="button"
+                                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 30, padding: "4px 10px", marginTop: 8, marginBottom: 0 }}
+                                  disabled={isRemovingDeal}
+                                  onClick={() => handleRemoveExpiredDealFromProfile(deal)}
+                                >
+                                  {isRemovingDeal ? "Removing..." : "Remove expired deal"}
+                                </button>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div>
