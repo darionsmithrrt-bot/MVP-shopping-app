@@ -115,6 +115,7 @@ const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
 const DEAL_FLAG_REVIEW_POINTS = 1;
+const LOCAL_STORE_RADIUS_MILES = 75;
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -1101,7 +1102,7 @@ const isWeakCatalogProduct = (productLike) => {
   ].includes(rawName);
 };
 
-const APP_BUILD_MARKER = "avatar15-help-check-2026-05-23-v1";
+const APP_VERSION_LABEL = "Latest version";
 const PHOTO_ANALYSIS_REMINDER = "Best for produce, meat, poultry & fish — store barcodes may vary.";
 const RESTAURANT_CHAIN_TERMS = [
   "cfa",
@@ -1653,6 +1654,8 @@ export default function App() {
   const clearSelectedStoreForCurrentProfile = () => {
     const key = getCurrentSelectedStoreStorageKey();
     localStorage.removeItem(key);
+    // Cleanup legacy pre-profile key without using it as the primary clear path.
+    localStorage.removeItem("selectedStore");
     setSelectedStore(null);
   };
 
@@ -2900,11 +2903,10 @@ export default function App() {
     }
 
     localStorage.removeItem("currentUserProfile");
-    localStorage.removeItem("selectedStore");
+    clearSelectedStoreForCurrentProfile();
 
     setAuthUser(null);
     setCurrentUserProfile(null);
-    setSelectedStore(null);
     setDealPosts([]);
     setFollowedStoreIds([]);
     setDealPostDraft(createInitialDealPostDraft());
@@ -4010,6 +4012,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Cleanup legacy pre-profile key on boot.
+    localStorage.removeItem("selectedStore");
+  }, []);
+
+  useEffect(() => {
     // Keep selected-store scoped to the active profile identity (verified user or guest).
     const profileOrUser = currentUserProfile || authUser;
     const profileId = String(profileOrUser?.id || "").trim();
@@ -4114,19 +4121,103 @@ export default function App() {
     };
   }, [showOnboarding, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
 
+  const hasLocationClue = (query) => {
+    const trimmed = String(query || "").trim();
+    if (!trimmed) return false;
+
+    if (trimmed.includes(",")) return true;
+    if (/\b\d{5}(?:-\d{4})?\b/.test(trimmed)) return true;
+    if (/\b(?:in|near)\s+[a-z0-9]/i.test(trimmed)) return true;
+    if (/\b\d+\s+[a-z0-9]/i.test(trimmed)) return true;
+
+    const stateAbbreviations = new Set([
+      "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+      "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+      "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+      "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+      "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+      "DC",
+    ]);
+
+    const stateNames = [
+      "alabama", "alaska", "arizona", "arkansas", "california", "colorado",
+      "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
+      "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana",
+      "maine", "maryland", "massachusetts", "michigan", "minnesota",
+      "mississippi", "missouri", "montana", "nebraska", "nevada",
+      "new hampshire", "new jersey", "new mexico", "new york",
+      "north carolina", "north dakota", "ohio", "oklahoma", "oregon",
+      "pennsylvania", "rhode island", "south carolina", "south dakota",
+      "tennessee", "texas", "utah", "vermont", "virginia", "washington",
+      "west virginia", "wisconsin", "wyoming",
+    ];
+
+    const tokens = trimmed.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+    if (tokens.some((token) => stateAbbreviations.has(token))) {
+      return true;
+    }
+
+    const lower = trimmed.toLowerCase();
+    return stateNames.some((name) => lower.includes(name));
+  };
+
+  const getStoreDistanceMiles = useCallback((store) => {
+    if (!userLocation) return null;
+    const originLatitude = Number(userLocation.latitude);
+    const originLongitude = Number(userLocation.longitude);
+    const storeLatitude = Number(store?.latitude);
+    const storeLongitude = Number(store?.longitude);
+
+    if (
+      !Number.isFinite(originLatitude) ||
+      !Number.isFinite(originLongitude) ||
+      !Number.isFinite(storeLatitude) ||
+      !Number.isFinite(storeLongitude)
+    ) {
+      return null;
+    }
+
+    return calculateDistanceMiles(originLatitude, originLongitude, storeLatitude, storeLongitude);
+  }, [userLocation]);
+
+  const isStoreWithinLocalRadius = useCallback(
+    (store, radiusMiles = LOCAL_STORE_RADIUS_MILES) => {
+      if (!userLocation) return true;
+      const distanceMiles = getStoreDistanceMiles(store);
+      if (!Number.isFinite(distanceMiles)) return false;
+      return distanceMiles <= radiusMiles;
+    },
+    [userLocation, getStoreDistanceMiles]
+  );
+
+  const dedupeStores = (storeList) =>
+    (storeList || []).filter((store, index, self) => {
+      const key = store.google_place_id || store.id || `${store.name}-${store.address || ""}`;
+      return (
+        index ===
+        self.findIndex((candidate) => {
+          const candidateKey =
+            candidate.google_place_id || candidate.id || `${candidate.name}-${candidate.address || ""}`;
+          return candidateKey === key;
+        })
+      );
+    });
+
   const storeSearchQuery = manualStoreName.trim().toLowerCase();
   const setStoreSearchQuery = setManualStoreName;
 
-  const localStoreOptions = useMemo(() => [
-    ...nearbyStores,
-    ...stores,
-  ].filter((store, index, self) => {
-    const key = store.google_place_id || store.id || `${store.name}-${store.address || ""}`;
-    return index === self.findIndex((s) => {
-      const sKey = s.google_place_id || s.id || `${s.name}-${s.address || ""}`;
-      return sKey === key;
-    });
-  }), [nearbyStores, stores]);
+  const localStoreOptions = useMemo(() => {
+    const scopedStoredRows = userLocation
+      ? stores.filter((store) => {
+          const distanceMiles = getStoreDistanceMiles(store);
+          return Number.isFinite(distanceMiles) && distanceMiles <= LOCAL_STORE_RADIUS_MILES;
+        })
+      : [];
+    return dedupeStores([
+      ...nearbyStores,
+      ...scopedStoredRows,
+    ]);
+  }, [nearbyStores, stores, userLocation, getStoreDistanceMiles]);
 
   const localFilteredStores = useMemo(() => storeSearchQuery
     ? localStoreOptions.filter((s) =>
@@ -4136,18 +4227,31 @@ export default function App() {
       )
     : nearbyStores, [storeSearchQuery, localStoreOptions, nearbyStores]);
 
-  const filteredStores = useMemo(() => storeSearchQuery
-    ? [
-        ...searchResults,
-        ...localFilteredStores,
-      ].filter((store, index, self) => {
-        const key = store.google_place_id || store.id || `${store.name}-${store.address || ""}`;
-        return index === self.findIndex((s) => {
-          const sKey = s.google_place_id || s.id || `${s.name}-${s.address || ""}`;
-          return sKey === key;
-        });
-      })
-    : nearbyStores, [storeSearchQuery, searchResults, localFilteredStores, nearbyStores]);
+  const filteredStores = useMemo(() => {
+    if (!storeSearchQuery) return nearbyStores;
+
+    const queryHasLocationClue = hasLocationClue(storeSearchQuery);
+    const combined = dedupeStores([
+      ...searchResults,
+      ...localFilteredStores,
+    ]);
+
+    if (queryHasLocationClue || !userLocation) {
+      return combined;
+    }
+
+    return combined.filter((store) => {
+      const distanceMiles = getStoreDistanceMiles(store);
+      return Number.isFinite(distanceMiles) && distanceMiles <= LOCAL_STORE_RADIUS_MILES;
+    });
+  }, [
+    storeSearchQuery,
+    searchResults,
+    localFilteredStores,
+    nearbyStores,
+    userLocation,
+    getStoreDistanceMiles,
+  ]);
 
   const getSafeResumeScreen = () => {
     if (shoppingListItems.length > 0) return "cart";
@@ -4999,6 +5103,31 @@ export default function App() {
 
       setUserLocation({ latitude, longitude, accuracy, timestamp });
 
+      const selectedStoreLatitude = Number(selectedStore?.latitude);
+      const selectedStoreLongitude = Number(selectedStore?.longitude);
+      if (
+        Number.isFinite(selectedStoreLatitude) &&
+        Number.isFinite(selectedStoreLongitude)
+      ) {
+        const selectedStoreDistanceMiles = calculateDistanceMiles(
+          latitude,
+          longitude,
+          selectedStoreLatitude,
+          selectedStoreLongitude
+        );
+
+        if (selectedStoreDistanceMiles > LOCAL_STORE_RADIUS_MILES) {
+          console.info("STORE NEARBY: clearing stale selected store", {
+            selectedStoreId: selectedStore?.id || null,
+            selectedStoreName: selectedStore?.name || null,
+            selectedStoreDistanceMiles,
+            thresholdMiles: LOCAL_STORE_RADIUS_MILES,
+          });
+          clearSelectedStoreForCurrentProfile();
+          setSelectedStore(null);
+        }
+      }
+
       nearbyFunctionCalled = true;
       setStoreLookupDebug((prev) => ({
         ...prev,
@@ -5046,21 +5175,22 @@ export default function App() {
 
       console.info("STORE NEARBY: results", rawStores);
 
-      const withDistance = rawStores
+      const safeNearbyStores = rawStores
         .filter((s) => s.latitude != null && s.longitude != null)
         .map((s) => ({
           ...s,
           distance_miles: calculateDistanceMiles(
             latitude,
             longitude,
-            s.latitude,
-            s.longitude
+            Number(s.latitude),
+            Number(s.longitude)
           ),
         }))
+        .filter((s) => Number.isFinite(s.distance_miles))
+        .filter((s) => s.distance_miles <= LOCAL_STORE_RADIUS_MILES)
         .sort((a, b) => a.distance_miles - b.distance_miles);
 
-      const resolvedStores = withDistance.length > 0 ? withDistance : rawStores;
-      setNearbyStores(resolvedStores);
+      setNearbyStores(safeNearbyStores);
 
       setStoreLookupDebug((prev) => ({
         ...prev,
@@ -5078,11 +5208,11 @@ export default function App() {
         0;
       const mappedStoreCount =
         fnData?.debug?.mappedStoreCount ??
-        resolvedStores.length;
+        safeNearbyStores.length;
 
       setStoreDetectionMessage(
-        resolvedStores.length > 0
-          ? `Showing ${resolvedStores.length} nearby stores.`
+        safeNearbyStores.length > 0
+          ? `Showing ${safeNearbyStores.length} nearby stores.`
           : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
       );
       if (debugError) {
@@ -5162,7 +5292,7 @@ export default function App() {
     }
   };
 
-  const calculateDistanceMiles = (lat1, lon1, lat2, lon2) => {
+  function calculateDistanceMiles(lat1, lon1, lat2, lon2) {
     const R = 3958.8; // Earth radius in miles
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -5173,7 +5303,7 @@ export default function App() {
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  };
+  }
 
   // ============================================================================
   // SCANNER LOGIC - Controls, Lifecycle, Photo Capture
@@ -9993,12 +10123,23 @@ export default function App() {
 
     try {
       console.info("STORE SEARCH: querying Google Places", trimmedQuery);
+      const queryHasLocationClue = hasLocationClue(trimmedQuery);
+      const shouldApplyLocalRadiusFilter = !queryHasLocationClue && Boolean(userLocation);
+      const locationForSearch = shouldApplyLocalRadiusFilter
+        ? {
+            latitude: userLocation?.latitude ?? null,
+            longitude: userLocation?.longitude ?? null,
+          }
+        : {
+            latitude: null,
+            longitude: null,
+          };
 
       const { data, error } = await supabase.functions.invoke("nearby-stores", {
         body: {
           query: trimmedQuery,
-          latitude: userLocation?.latitude ?? null,
-          longitude: userLocation?.longitude ?? null,
+          latitude: locationForSearch.latitude,
+          longitude: locationForSearch.longitude,
           searchMode: "text",
         },
       });
@@ -10010,7 +10151,25 @@ export default function App() {
       }
 
       if (Array.isArray(data?.stores)) {
-        setSearchResults(data.stores);
+        const normalizedStores = data.stores.map((store) => {
+          const distanceMiles = getStoreDistanceMiles(store);
+          if (!Number.isFinite(distanceMiles)) {
+            return store;
+          }
+          return {
+            ...store,
+            distance_miles:
+              store?.distance_miles != null ? store.distance_miles : distanceMiles,
+          };
+        });
+
+        const safeStores = shouldApplyLocalRadiusFilter
+          ? normalizedStores.filter((store) =>
+              isStoreWithinLocalRadius(store, LOCAL_STORE_RADIUS_MILES)
+            )
+          : normalizedStores;
+
+        setSearchResults(safeStores);
       } else {
         setSearchResults([]);
       }
@@ -16477,10 +16636,6 @@ export default function App() {
             </button>
           </div>
 
-          <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginTop: 6 }}>
-            Build: {APP_BUILD_MARKER}
-          </div>
-
           {/* ── Identity card ── */}
           <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 14, padding: "14px 16px", marginBottom: 12 }}>
             {currentUserProfile ? (
@@ -17376,8 +17531,8 @@ export default function App() {
             Built by shoppers in real stores, one verified deal at a time.
           </p>
 
-          <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginTop: 6 }}>
-            Build: {APP_BUILD_MARKER}
+          <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginTop: 8 }}>
+            {APP_VERSION_LABEL}
           </div>
 
           {showLoginModal && (
@@ -20090,8 +20245,7 @@ export default function App() {
               </div>
               <button
                 onClick={() => {
-                  setSelectedStore(null);
-                  localStorage.removeItem("selectedStore");
+                  clearSelectedStoreForCurrentProfile();
                 }}
                 style={styles.changeStoreButton}
               >
@@ -20316,8 +20470,7 @@ export default function App() {
               </div>
               <button
                 onClick={() => {
-                  setSelectedStore(null);
-                  localStorage.removeItem("selectedStore");
+                  clearSelectedStoreForCurrentProfile();
                 }}
                 style={styles.changeStoreButton}
               >
@@ -20788,7 +20941,6 @@ export default function App() {
           {shouldShowDevOnlyUi && (
             <div style={{ background: "#0f172a", color: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 12 }}>
               <div style={{ fontWeight: 900, marginBottom: 6 }}>Barcode Debug</div>
-              <div>Build: {APP_BUILD_MARKER}</div>
               <div>barcodeReview: {barcodeReview ? "YES" : "NO"}</div>
               <div>unknownBarcodeReview: {unknownBarcodeReview ? "YES" : "NO"}</div>
               <div>barcode: {barcode || "none"}</div>

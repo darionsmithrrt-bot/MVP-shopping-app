@@ -1,0 +1,35 @@
+
+
+;
+android*http://schemas.android.com/apk/res/android4ripple"
+*http://schemas.android.com/apk/res/androidcolor?android:colorControlHighlight"(¥ƒ„2/
+-¬ˆ„"android:attr/colorControlHighlight0*Û
+Òitem"g
+*http://schemas.android.com/apk/res/androidid@android:id/mask"(Ğ„2
+®€ˆandroid:id/mask0*à
+×shape"H
+*http://schemas.android.com/apk/res/androidshapeoval"(šƒ„2:0*ƒ
+{solid"r
+*http://schemas.android.com/apk/res/androidcolor@android:color/black"(¥ƒ„2
+Œ€˜android:color/black0;%)*Ú
+Ñitem"s
+*http://schemas.android.com/apk/res/androidid@android:id/background"(Ğ„2 
+€€ˆandroid:id/background0*Ó
+Ê
+layer-list*Â
+¹item*°
+§shape"H
+*http://schemas.android.com/apk/res/androidshapeoval"(šƒ„2:0*Ó
+Êstroke"r
+*http://schemas.android.com/apk/res/androidcolor@android:color/white"(¥ƒ„2
+‹€˜android:color/white0"L
+*http://schemas.android.com/apk/res/androidwidth3.6dp"(Ù‚„2:h¡˜³@-*ö
+íitem"F
+*http://schemas.android.com/apk/res/androidtop8dp"(®ƒ„2:h"G
+*http://schemas.android.com/apk/res/androidleft8dp"(­ƒ„2:h"I
+*http://schemas.android.com/apk/res/androidbottom8dp"(°ƒ„2:h"H
+*http://schemas.android.com/apk/res/androidright8dp"(¯ƒ„2:h*¾
+µshape"H
+*http://schemas.android.com/apk/res/androidshapeoval"(šƒ„2:0*b
+Zsolid"Q
+*http://schemas.android.com/apk/res/androidcolor	#80FFFFFF"(¥ƒ„2:Hÿÿÿ‡8-#/4

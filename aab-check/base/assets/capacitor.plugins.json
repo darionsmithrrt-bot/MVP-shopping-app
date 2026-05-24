@@ -1,0 +1,18 @@
+[
+	{
+		"pkg": "@capacitor/app",
+		"classpath": "com.capacitorjs.plugins.app.AppPlugin"
+	},
+	{
+		"pkg": "@capacitor/geolocation",
+		"classpath": "com.capacitorjs.plugins.geolocation.GeolocationPlugin"
+	},
+	{
+		"pkg": "scandit-capacitor-datacapture-barcode",
+		"classpath": "com.scandit.capacitor.datacapture.barcode.ScanditBarcodeNative"
+	},
+	{
+		"pkg": "scandit-capacitor-datacapture-core",
+		"classpath": "com.scandit.capacitor.datacapture.core.ScanditCaptureCoreNative"
+	}
+]

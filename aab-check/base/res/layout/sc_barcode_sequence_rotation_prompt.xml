@@ -1,0 +1,23 @@
+
+µ
+;
+android*http://schemas.android.com/apk/res/android2merge"`
+*http://schemas.android.com/apk/res/androidlayout_widthmatch_parent"(ô„2:0ÿÿÿÿÿÿÿÿÿ"a
+*http://schemas.android.com/apk/res/androidlayout_heightmatch_parent"(õ„2:0ÿÿÿÿÿÿÿÿÿ*©	
+ 	TextView"R
+*http://schemas.android.com/apk/res/androiddrawablePadding4dp"(ñ‚„2:h"®
+*http://schemas.android.com/apk/res/android
+background/@drawable/sc_barcode_sequence_prompt_background"(Ô„2:
+8¢œø.drawable/sc_barcode_sequence_prompt_background0"L
+*http://schemas.android.com/apk/res/androidgravitycenter"(¯„2:8"J
+*http://schemas.android.com/apk/res/androidpadding8dp"(Õ„2:h"`
+*http://schemas.android.com/apk/res/androidlayout_widthwrap_content"(ô„2:0şÿÿÿÿÿÿÿÿ"a
+*http://schemas.android.com/apk/res/androidlayout_heightwrap_content"(õ„2:0şÿÿÿÿÿÿÿÿ"v
+*http://schemas.android.com/apk/res/android	textColor@android:color/white"(˜„2
+‹€˜android:color/white0"N
+*http://schemas.android.com/apk/res/androidmaxWidth240dp"(Ÿ‚„2:hà"w
+*http://schemas.android.com/apk/res/androidid@+id/sc_instruction_text"(Ğ„2"
+ × øid/sc_instruction_text0"S
+*http://schemas.android.com/apk/res/androidlayout_gravitycenter"(³„2:8"™
+*http://schemas.android.com/apk/res/androiddrawableTop$@drawable/sc_barcode_sequence_rotate"(í‚„2/
+-£œø#drawable/sc_barcode_sequence_rotate072

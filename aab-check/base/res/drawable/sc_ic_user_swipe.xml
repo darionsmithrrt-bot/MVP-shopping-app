@@ -1,0 +1,24 @@
+
+˜	
+;
+android*http://schemas.android.com/apk/res/android2
+-
+aapthttp://schemas.android.com/aapt2animated-vector"Š
+*http://schemas.android.com/apk/res/androiddrawable@drawable/$sc_ic_user_swipe__0"(™ƒ„2)
+'…€œødrawable/$sc_ic_user_swipe__00*Þ
+Õtarget"=
+*http://schemas.android.com/apk/res/androidnamepath(ƒ€„"‹
+*http://schemas.android.com/apk/res/android	animation@drawable/$sc_ic_user_swipe__1"5(Íƒ„2)
+'†€œødrawable/$sc_ic_user_swipe__105!*Þ
+Õtarget"=
+*http://schemas.android.com/apk/res/androidnamehand(ƒ€„"‹
+*http://schemas.android.com/apk/res/android	animation@drawable/$sc_ic_user_swipe__2"[(Íƒ„2)
+'‡€œødrawable/$sc_ic_user_swipe__20[!*â
+Ùtarget"A
+*http://schemas.android.com/apk/res/androidnamepath_alt(ƒ€„"‹
+*http://schemas.android.com/apk/res/android	animation@drawable/$sc_ic_user_swipe__3"q(Íƒ„2)
+'ˆ€œødrawable/$sc_ic_user_swipe__30q%*ä
+Útarget"A
+*http://schemas.android.com/apk/res/androidnamehand_alt(ƒ€„"Œ
+*http://schemas.android.com/apk/res/android	animation@drawable/$sc_ic_user_swipe__4"—(Íƒ„2)
+'‰€œødrawable/$sc_ic_user_swipe__40—%2
