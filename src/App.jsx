@@ -1517,6 +1517,7 @@ export default function App() {
   const [hasHydratedLocalShoppingList, setHasHydratedLocalShoppingList] = useState(false);
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
+  const [showContributorIdentityPicker, setShowContributorIdentityPicker] = useState(false);
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
   const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
@@ -14189,11 +14190,13 @@ export default function App() {
     if (!isKnownIdentity) {
       setSelectedContributorIdentity("");
       localStorage.removeItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY);
+      setShowContributorIdentityPicker(false);
       return;
     }
 
     setSelectedContributorIdentity(nextIdentity);
     localStorage.setItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY, nextIdentity);
+    setShowContributorIdentityPicker(false);
   }, []);
 
   const getAvatarStorageKey = useCallback(() => {
@@ -16879,42 +16882,71 @@ export default function App() {
 
   const ContributorIdentitySelector = () => {
     const activeIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
+    const identityButtonLabel = activeIdentity ? "Change Identity" : "Choose Contributor Identity";
 
     return (
       <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
         <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
           Contributor Identity
         </div>
-        <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 10 }}>
-          Choose the vibe that fits your shopping style.
-        </div>
-
         {activeIdentity ? (
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 900, marginBottom: 6 }}>
-              Current Identity:
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ContributorBadge identity={activeIdentity.title} size="small" selected />
-              <span style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>{activeIdentity.title}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+            <ContributorBadge identity={activeIdentity.title} size="small" selected />
+            <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>
+              {activeIdentity.title}
             </div>
           </div>
         ) : (
           <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700, marginBottom: 10 }}>
-            Current Identity: None selected
+            Contributor: none selected yet.
           </div>
         )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-          {CONTRIBUTOR_IDENTITY_OPTIONS.map((option) => (
-            <ContributorIdentityCard
-              key={option.title}
-              option={option}
-              isSelected={selectedContributorIdentity === option.title}
-              onSelect={handleSelectContributorIdentity}
-            />
-          ))}
-        </div>
+        <button
+          type="button"
+          style={{ ...styles.secondaryButton, width: "100%", minHeight: 38, marginBottom: 0 }}
+          onClick={() => setShowContributorIdentityPicker(true)}
+        >
+          {identityButtonLabel}
+        </button>
+
+        {showContributorIdentityPicker ? (
+          <div style={styles.modalOverlay}>
+            <div style={{ ...styles.modalCard, maxWidth: 760, width: "96vw" }}>
+              <h2 style={styles.modalTitle}>Choose Contributor Identity</h2>
+              <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 12 }}>
+                Choose the vibe that fits your shopping style.
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                {CONTRIBUTOR_IDENTITY_OPTIONS.map((option) => (
+                  <ContributorIdentityCard
+                    key={option.title}
+                    option={option}
+                    isSelected={selectedContributorIdentity === option.title}
+                    onSelect={handleSelectContributorIdentity}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                style={styles.modalSecondaryButton}
+                onClick={() => setShowContributorIdentityPicker(false)}
+              >
+                Close
+              </button>
+
+              <button
+                type="button"
+                style={styles.modalClose}
+                onClick={() => setShowContributorIdentityPicker(false)}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -17260,9 +17292,6 @@ export default function App() {
 
           <ProfileStyleSelector />
 
-          <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.2 }}>
-            Contributor Identity
-          </div>
           <ContributorIdentitySelector />
 
           {/* -- My Deal Activity -- */}
