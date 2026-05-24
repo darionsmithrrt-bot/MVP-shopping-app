@@ -12223,7 +12223,8 @@ export default function App() {
   };
 
   const loadFollowedStores = async () => {
-    if (!isVerifiedUser || !currentUserProfile?.id) {
+    const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!isVerifiedUser || !verifiedUserId) {
       setFollowedStoreIds([]);
       return;
     }
@@ -12233,15 +12234,15 @@ export default function App() {
       const { data, error: subscriptionsError } = await supabase
         .from("store_subscriptions")
         .select("store_id")
-        .eq("user_id", currentUserProfile.id);
+        .eq("user_id", verifiedUserId);
 
       if (subscriptionsError) {
         throw subscriptionsError;
       }
 
-      const normalizedStoreIds = (data || [])
+      const normalizedStoreIds = [...new Set((data || [])
         .map((row) => String(row?.store_id || "").trim())
-        .filter(Boolean);
+        .filter(Boolean))];
 
       setFollowedStoreIds(normalizedStoreIds);
       setDealFeedMessage("");
@@ -12260,7 +12261,8 @@ export default function App() {
   };
 
   const handleFollowSelectedStore = async () => {
-    if (!isVerifiedUser || !currentUserProfile?.id || !authUser?.id) {
+    const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!isVerifiedUser || !verifiedUserId) {
       const message = "Sign in to follow stores and receive deal updates.";
       setDealFeedMessage(message);
       setError(message);
@@ -12274,10 +12276,21 @@ export default function App() {
       return;
     }
 
+    const selectedStoreId = String(selectedStore.id || "").trim();
+    const isAlreadyFollowed = followedStoreIds.some(
+      (storeId) => String(storeId || "").trim() === selectedStoreId
+    );
+
+    if (isAlreadyFollowed) {
+      setDealFeedMessage(`Already following ${selectedStore.name || "store"}.`);
+      setError("");
+      return;
+    }
+
     setIsSavingStoreSubscription(true);
     try {
       const payload = {
-        user_id: currentUserProfile.id,
+        user_id: verifiedUserId,
         store_id: selectedStore.id,
       };
 
@@ -12305,7 +12318,8 @@ export default function App() {
   };
 
   const handleUnfollowSelectedStore = async () => {
-    if (!isVerifiedUser || !currentUserProfile?.id || !authUser?.id) {
+    const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!isVerifiedUser || !verifiedUserId) {
       const message = "Sign in to follow stores and receive deal updates.";
       setDealFeedMessage(message);
       setError(message);
@@ -12324,7 +12338,7 @@ export default function App() {
       const { error: deleteError } = await supabase
         .from("store_subscriptions")
         .delete()
-        .eq("user_id", currentUserProfile.id)
+        .eq("user_id", verifiedUserId)
         .eq("store_id", selectedStore.id);
 
       if (deleteError) {
