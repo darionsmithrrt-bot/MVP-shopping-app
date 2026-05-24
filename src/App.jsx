@@ -1465,6 +1465,7 @@ export default function App() {
   const [dealPostPhotoPreview, setDealPostPhotoPreview] = useState("");
   const [dealPostError, setDealPostError] = useState("");
   const [activeDealPostView, setActiveDealPostView] = useState("all");
+  const [selectedFollowedStoreForDeals, setSelectedFollowedStoreForDeals] = useState("all");
   const [lastDealFeedRefreshAt, setLastDealFeedRefreshAt] = useState(null);
   const [myPostedDeals, setMyPostedDeals] = useState([]);
   const [myDealConfirmations, setMyDealConfirmations] = useState([]);
@@ -14185,6 +14186,23 @@ export default function App() {
 
   useEffect(() => {
     if (activeScreen !== "profile") return;
+    if (activeProfilePanel !== "stores" && activeProfilePanel !== "deals") return;
+    loadDealPosts();
+  }, [activeScreen, activeProfilePanel, isVerifiedUser, followedStoreIds, selectedStore?.id]);
+
+  useEffect(() => {
+    const normalizedFollowedStoreIds = (followedStoreIds || [])
+      .map((storeId) => String(storeId || "").trim())
+      .filter(Boolean);
+
+    const selectedStoreId = String(selectedFollowedStoreForDeals || "all").trim() || "all";
+    if (selectedStoreId === "all") return;
+    if (normalizedFollowedStoreIds.includes(selectedStoreId)) return;
+    setSelectedFollowedStoreForDeals("all");
+  }, [followedStoreIds, selectedFollowedStoreForDeals]);
+
+  useEffect(() => {
+    if (activeScreen !== "profile") return;
     loadMyDealActivity();
   }, [activeScreen, isVerifiedUser, currentUserProfile?.id]);
 
@@ -17190,6 +17208,65 @@ export default function App() {
       flagged: "Flagged",
       removed: "Removed",
     };
+    const normalizedFollowedStoreIds = (followedStoreIds || [])
+      .map((storeId) => String(storeId || "").trim())
+      .filter(Boolean);
+    const followedStoreIdSet = new Set(normalizedFollowedStoreIds);
+    const selectedProfileDealStoreId = (() => {
+      const normalizedSelected = String(selectedFollowedStoreForDeals || "all").trim() || "all";
+      if (normalizedSelected === "all") return "all";
+      return followedStoreIdSet.has(normalizedSelected) ? normalizedSelected : "all";
+    })();
+    const dealsFromFollowedStores = (Array.isArray(dealPosts) ? dealPosts : []).filter((deal) => {
+      const storeId = String(deal?.store_id || "").trim();
+      if (!storeId) return false;
+      return followedStoreIdSet.has(storeId);
+    });
+    const resolveFollowedStoreName = (storeId) => {
+      const normalizedStoreId = String(storeId || "").trim();
+      if (!normalizedStoreId) return "Unknown store";
+
+      if (String(selectedStore?.id || "").trim() === normalizedStoreId) {
+        return selectedStore?.name || `Store ${normalizedStoreId.slice(0, 8)}`;
+      }
+
+      const matchingKnownStore = (stores || []).find(
+        (store) => String(store?.id || "").trim() === normalizedStoreId
+      );
+      if (matchingKnownStore?.name) return matchingKnownStore.name;
+
+      const matchingDealStoreName = dealsFromFollowedStores.find(
+        (deal) => String(deal?.store_id || "").trim() === normalizedStoreId
+      )?.stores?.name;
+      if (matchingDealStoreName) return matchingDealStoreName;
+
+      return `Store ${normalizedStoreId.slice(0, 8)}`;
+    };
+    const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => ({
+      id: storeId,
+      label: resolveFollowedStoreName(storeId),
+    }));
+    const profileDealRows = (selectedProfileDealStoreId === "all"
+      ? dealsFromFollowedStores
+      : dealsFromFollowedStores.filter(
+        (deal) => String(deal?.store_id || "").trim() === selectedProfileDealStoreId
+      )
+    );
+    const profileDealFilter = getNormalizedDealFeedFilter(activeDealPostView);
+    const profileSortedDeals = sortDealPostsForFeed(profileDealRows, profileDealFilter);
+    const profileVisibleDeals = filterDealPostsForFeed(profileSortedDeals, profileDealFilter);
+    const getProfileStoreChipStyle = (isActive, tint = "#dbeafe") => ({
+      border: "2.5px solid #111827",
+      borderRadius: 999,
+      padding: "5px 10px",
+      fontSize: 11,
+      fontWeight: 900,
+      textTransform: "uppercase",
+      background: isActive ? tint : "#ffffff",
+      color: "#111827",
+      boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
+      cursor: "pointer",
+    });
     const toggleProfilePanel = (panelKey) => {
       setActiveProfilePanel((prev) => (prev === panelKey ? "" : panelKey));
     };
@@ -17363,8 +17440,8 @@ export default function App() {
 
             {renderProfilePanelButton({
               key: "deals",
-              title: "My Deals",
-              subtitle: `Posted deals: ${postedDealsCount}`,
+              title: "Followed Store Deals",
+              subtitle: `Following ${followedStoresCount} stores`,
               activeBackground: "#fde047",
             })}
 
@@ -17414,6 +17491,37 @@ export default function App() {
               <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginBottom: 8 }}>
                 Followed stores: {followedStoresCount}
               </div>
+              {followedStoreOptions.length > 0 ? (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                  <button
+                    type="button"
+                    style={getProfileStoreChipStyle(selectedProfileDealStoreId === "all", "#fde047")}
+                    onClick={() => {
+                      setSelectedFollowedStoreForDeals("all");
+                      setActiveProfilePanel("deals");
+                    }}
+                  >
+                    All Followed Stores
+                  </button>
+                  {followedStoreOptions.map((storeOption) => (
+                    <button
+                      key={storeOption.id}
+                      type="button"
+                      style={getProfileStoreChipStyle(selectedProfileDealStoreId === storeOption.id)}
+                      onClick={() => {
+                        setSelectedFollowedStoreForDeals(storeOption.id);
+                        setActiveProfilePanel("deals");
+                      }}
+                    >
+                      {storeOption.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10 }}>
+                  Follow stores to browse deal feeds by store.
+                </div>
+              )}
               {selectedStore ? (
                 <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
                   {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
@@ -17433,40 +17541,61 @@ export default function App() {
 
           {activeProfilePanel === "deals" ? (
             <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deals</div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>Followed Store Deals</div>
 
               {!isVerifiedUser ? (
                 <div style={{ fontSize: 13, color: "#64748b" }}>
-                  Sign in to track your posted deals.
+                  Sign in to follow stores and view local deal feeds.
                 </div>
               ) : (
                 <>
-                  {isLoadingMyDealActivity ? (
+                  {isLoadingDealPosts ? (
                     <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
-                      Loading your deal activity...
+                      Loading followed-store deals...
                     </div>
                   ) : null}
 
-                  {myDealActivityMessage ? (
-                    <div style={{ ...styles.infoBox, marginBottom: 8 }}>
-                      {myDealActivityMessage}
-                    </div>
-                  ) : null}
-
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 10 }}>
-                    <div style={{ fontSize: 13, color: "#0f172a" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
-                    <div style={{ fontSize: 13, color: "#0f172a" }}>Active posted deals: <strong>{activePostedDealsCount}</strong></div>
-                    <div style={{ fontSize: 13, color: "#0f172a" }}>Ended/flagged posted deals: <strong>{endedOrFlaggedPostedDealsCount}</strong></div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                    <button
+                      type="button"
+                      style={getProfileStoreChipStyle(selectedProfileDealStoreId === "all", "#fde047")}
+                      onClick={() => setSelectedFollowedStoreForDeals("all")}
+                    >
+                      All Followed Stores
+                    </button>
+                    {followedStoreOptions.map((storeOption) => (
+                      <button
+                        key={`deals-filter-${storeOption.id}`}
+                        type="button"
+                        style={getProfileStoreChipStyle(selectedProfileDealStoreId === storeOption.id)}
+                        onClick={() => setSelectedFollowedStoreForDeals(storeOption.id)}
+                      >
+                        {storeOption.label}
+                      </button>
+                    ))}
                   </div>
 
-                  {postedDealsCount === 0 ? (
-                    <div style={{ fontSize: 12, color: "#64748b" }}>No posted deals yet.</div>
+                  <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginBottom: 8 }}>
+                    {selectedProfileDealStoreId === "all"
+                      ? `Showing ${profileVisibleDeals.length} deals from ${followedStoresCount} followed stores.`
+                      : `Showing ${profileVisibleDeals.length} deals for ${resolveFollowedStoreName(selectedProfileDealStoreId)}.`}
+                  </div>
+
+                  {followedStoreOptions.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>
+                      Follow stores to organize and view deals by store.
+                    </div>
+                  ) : profileVisibleDeals.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>
+                      No deals found for this followed-store view.
+                    </div>
                   ) : (
                     <div style={{ display: "grid", gap: 6 }}>
-                      {myPostedDeals.slice(0, 20).map((deal) => {
+                      {profileVisibleDeals.slice(0, 20).map((deal) => {
                         const statusKey = String(deal?.status || "active").toLowerCase();
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
-                        const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
+                        const dealTitle = getDealCardTitle(deal);
+                        const dealSubtitle = getDealCardSubtitle(deal);
                         const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
                         const stillActiveCount = Number(deal?.still_active_count || 0);
                         const endedCount = Number(deal?.ended_count || 0);
@@ -17477,6 +17606,7 @@ export default function App() {
                             <div style={{ fontSize: 12, color: "#475569" }}>
                               {String(deal?.deal_kind || "unknown")} • {statusLabel}
                             </div>
+                            <div style={{ fontSize: 12, color: "#475569" }}>{dealSubtitle}</div>
                             <div style={{ fontSize: 12, color: "#475569" }}>Store: {storeText}</div>
                             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4, fontSize: 11, color: "#334155" }}>
                               <span>Still active: {stillActiveCount}</span>
