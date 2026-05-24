@@ -17194,6 +17194,22 @@ export default function App() {
       boxShadow: "5px 5px 0 #111827",
       marginBottom: 8,
     };
+    const renderProfilePanelButton = ({ key, title, subtitle, activeBackground }) => (
+      <button
+        type="button"
+        style={{
+          ...panelButtonStyle,
+          background: activeProfilePanel === key ? activeBackground : panelButtonStyle.background,
+        }}
+        onClick={() => toggleProfilePanel(key)}
+      >
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>{title}</div>
+          <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>{subtitle}</div>
+        </div>
+        <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === key ? "−" : "+"}</span>
+      </button>
+    );
 
     return (
       <div style={styles.introPage}>
@@ -17310,81 +17326,68 @@ export default function App() {
           </div>
 
           <div style={{ marginBottom: 12 }}>
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "avatar" ? "#dcfce7" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("avatar")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Avatar</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
-                  {activeAvatar ? `Selected: ${activeAvatar.key.replace("avatar-", "#")}` : "No avatar selected yet."}
-                </div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "avatar" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "avatar",
+              title: "Avatar",
+              subtitle: activeAvatar ? `Selected: ${activeAvatar.key.replace("avatar-", "#")}` : "No avatar selected yet.",
+              activeBackground: "#dcfce7",
+            })}
 
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "identity" ? "#dcfce7" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("identity")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Contributor Identity</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
-                  {activeContributorIdentity ? activeContributorIdentity.title : "None selected yet."}
-                </div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "identity" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "identity",
+              title: "Contributor Identity",
+              subtitle: activeContributorIdentity ? activeContributorIdentity.title : "None selected yet.",
+              activeBackground: "#dcfce7",
+            })}
 
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "stores" ? "#dbeafe" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("stores")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Followed Stores</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Followed stores: {followedStoresCount}</div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "stores" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "stores",
+              title: "Followed Stores",
+              subtitle: `Followed stores: ${followedStoresCount}`,
+              activeBackground: "#dbeafe",
+            })}
 
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "deals" ? "#fde047" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("deals")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>My Deals</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Posted deals: {postedDealsCount}</div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "deals" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "deals",
+              title: "My Deals",
+              subtitle: `Posted deals: ${postedDealsCount}`,
+              activeBackground: "#fde047",
+            })}
 
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "activity" ? "#dbeafe" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("activity")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>My Deal Activity / Confirmations</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Confirmations: {confirmationsCount}</div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "activity" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "activity",
+              title: "My Deal Activity / Confirmations",
+              subtitle: `Confirmations: ${confirmationsCount}`,
+              activeBackground: "#dbeafe",
+            })}
 
-            <button
-              type="button"
-              style={{ ...panelButtonStyle, background: activeProfilePanel === "rewards" ? "#fef3c7" : panelButtonStyle.background }}
-              onClick={() => toggleProfilePanel("rewards")}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", textTransform: "uppercase" }}>Rewards</div>
-                <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Available rewards: {availableRewardsCount}</div>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 900, color: "#111827" }}>{activeProfilePanel === "rewards" ? "−" : "+"}</span>
-            </button>
+            {renderProfilePanelButton({
+              key: "rewards",
+              title: "Rewards",
+              subtitle: `Available rewards: ${availableRewardsCount}`,
+              activeBackground: "#fef3c7",
+            })}
+
+            {renderProfilePanelButton({
+              key: "shopping",
+              title: "Shopping List",
+              subtitle: `${listCount} items • Est. total $${shoppingListEstimatedTotal.toFixed(2)}`,
+              activeBackground: "#ffffff",
+            })}
+
+            {renderProfilePanelButton({
+              key: "actions",
+              title: "Quick Actions",
+              subtitle: "Add item, request item, compare cart, and account actions.",
+              activeBackground: "#ffffff",
+            })}
+
+            {renderProfilePanelButton({
+              key: "reviews",
+              title: "My Reviews",
+              subtitle: "Product, store, and location reviews status.",
+              activeBackground: "#ffffff",
+            })}
           </div>
 
           {activeProfilePanel === "avatar" ? <ProfileStyleSelector /> : null}
@@ -17548,103 +17551,107 @@ export default function App() {
             </div>
           ) : null}
 
-          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Reviews</div>
-            <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 8 }}>
-              Product, store, and location reviews are coming soon.
+          {activeProfilePanel === "reviews" ? (
+            <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Reviews</div>
+              <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 8 }}>
+                Product, store, and location reviews are coming soon.
+              </div>
+              <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
+                Keep it real, but keep it polite.
+              </div>
             </div>
-            <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
-              Keep it real, but keep it polite.
-            </div>
-          </div>
+          ) : null}
 
-          {/* ── Desired Shopping List & Route summary ── */}
-          <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>Desired Shopping List</div>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-              <div style={{ fontSize: 13, color: "#0f172a" }}>Items: <strong>{listCount}</strong></div>
-              <div style={{ fontSize: 13, color: "#0f172a" }}>Est. total: <strong>${shoppingListEstimatedTotal.toFixed(2)}</strong></div>
+          {activeProfilePanel === "shopping" ? (
+            <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>Desired Shopping List</div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                <div style={{ fontSize: 13, color: "#0f172a" }}>Items: <strong>{listCount}</strong></div>
+                <div style={{ fontSize: 13, color: "#0f172a" }}>Est. total: <strong>${shoppingListEstimatedTotal.toFixed(2)}</strong></div>
+              </div>
+              {selectedStore ? (
+                <>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#1e40af", marginBottom: 4 }}>
+                    Route for {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
+                  </div>
+                  <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                    <div style={{ fontSize: 13, color: "#166534" }}>Located: <strong>{knownCount}</strong></div>
+                    <div style={{ fontSize: 13, color: "#92400e" }}>Unresolved: <strong>{missingCount}</strong></div>
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>Select a store to see route details.</div>
+              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
+                  onClick={() => setAppScreen("cart")}
+                >
+                  Open Shopping List
+                </button>
+                <button
+                  type="button"
+                  style={{ ...styles.introPrimaryButton, minHeight: 34, padding: "6px 14px", marginBottom: 0, fontSize: 13 }}
+                  onClick={() => {
+                    startShoppingMode();
+                    if (selectedStore && shoppingListItems.length > 0 && shoppingModeAisleLabels.length > 0) {
+                      setAppScreen("cart");
+                    }
+                  }}
+                >
+                  {selectedStore ? `Start Route for ${selectedStore.name}` : "Select Store to Start Route"}
+                </button>
+              </div>
             </div>
-            {selectedStore ? (
-              <>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#1e40af", marginBottom: 4 }}>
-                  Route for {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
-                </div>
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-                  <div style={{ fontSize: 13, color: "#166534" }}>Located: <strong>{knownCount}</strong></div>
-                  <div style={{ fontSize: 13, color: "#92400e" }}>Unresolved: <strong>{missingCount}</strong></div>
-                </div>
-              </>
-            ) : (
-              <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>Select a store to see route details.</div>
-            )}
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          ) : null}
+
+          {activeProfilePanel === "actions" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
               <button
                 type="button"
-                style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
-                onClick={() => setAppScreen("cart")}
-              >
-                Open Shopping List
-              </button>
-              <button
-                type="button"
-                style={{ ...styles.introPrimaryButton, minHeight: 34, padding: "6px 14px", marginBottom: 0, fontSize: 13 }}
+                style={{ ...styles.introPrimaryButton, marginBottom: 0 }}
                 onClick={() => {
-                  startShoppingMode();
-                  if (selectedStore && shoppingListItems.length > 0 && shoppingModeAisleLabels.length > 0) {
-                    setAppScreen("cart");
+                  if (!selectedStore) {
+                    setError("Select a store first.");
+                    setAppScreen("store");
+                    return;
                   }
+                  setAppScreen("identify");
                 }}
               >
-                {selectedStore ? `Start Route for ${selectedStore.name}` : "Select Store to Start Route"}
+                Add Item
               </button>
-            </div>
-          </div>
 
-          {/* ── Actions ── */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
-            <button
-              type="button"
-              style={{ ...styles.introPrimaryButton, marginBottom: 0 }}
-              onClick={() => {
-                if (!selectedStore) {
-                  setError("Select a store first.");
-                  setAppScreen("store");
-                  return;
-                }
-                setAppScreen("identify");
-              }}
-            >
-              Add Item
-            </button>
-
-            <button
-              type="button"
-              style={{ ...styles.introSecondaryButton, marginBottom: 0 }}
-              onClick={() => setShowItemRequestModal(true)}
-            >
-              Request an Item
-            </button>
-
-            <button
-              type="button"
-              style={{ ...styles.introSecondaryButton, marginBottom: 0 }}
-              disabled={isComparingCart}
-              onClick={handleCompareCart}
-            >
-              {isComparingCart ? "Comparing…" : "Compare My Cart"}
-            </button>
-
-            {currentUserProfile && (
               <button
                 type="button"
-                style={{ ...styles.changeStoreButton, marginTop: 4 }}
-                onClick={handleResetProfile}
+                style={{ ...styles.introSecondaryButton, marginBottom: 0 }}
+                onClick={() => setShowItemRequestModal(true)}
               >
-                {isGuest ? "Switch Profile" : "Sign Out"}
+                Request an Item
               </button>
-            )}
-          </div>
+
+              <button
+                type="button"
+                style={{ ...styles.introSecondaryButton, marginBottom: 0 }}
+                disabled={isComparingCart}
+                onClick={handleCompareCart}
+              >
+                {isComparingCart ? "Comparing…" : "Compare My Cart"}
+              </button>
+
+              {currentUserProfile && (
+                <button
+                  type="button"
+                  style={{ ...styles.changeStoreButton, marginTop: 4 }}
+                  onClick={handleResetProfile}
+                >
+                  {isGuest ? "Switch Profile" : "Sign Out"}
+                </button>
+              )}
+            </div>
+          ) : null}
 
           {/* ── Cart comparison result (if available) ── */}
           {cartComparison && cartComparison.length > 0 && (
