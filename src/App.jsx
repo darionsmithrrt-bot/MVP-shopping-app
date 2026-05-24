@@ -1598,6 +1598,10 @@ export default function App() {
     timestamp: null,
     nativePlatform: Capacitor.isNativePlatform(),
     errorMessage: "",
+    debugDetail: "",
+    transport: null,
+    supabaseUrlHost: null,
+    projectRef: null,
     nearbyFunctionCalled: false,
     nearbyFunctionReturned: false,
     rawStoreCount: 0,
@@ -1657,6 +1661,178 @@ export default function App() {
     // Cleanup legacy pre-profile key without using it as the primary clear path.
     localStorage.removeItem("selectedStore");
     setSelectedStore(null);
+  };
+
+  const getStoreLookupProjectDetails = () => {
+    try {
+      const parsedUrl = new URL(String(supabaseUrl || ""));
+      const supabaseUrlHost = parsedUrl.host || null;
+      const projectRef = supabaseUrlHost ? supabaseUrlHost.split(".")[0] || null : null;
+      return {
+        supabaseUrlHost,
+        projectRef,
+      };
+    } catch {
+      return {
+        supabaseUrlHost: null,
+        projectRef: null,
+      };
+    }
+  };
+
+  const isMvpDebugEnabled = () => {
+    try {
+      return window?.localStorage?.getItem("mvpDebug") === "true";
+    } catch {
+      return false;
+    }
+  };
+
+  const getNearbyStoreCoordinates = (store) => {
+    const normalizeCoordinate = (value) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+
+    const latitude =
+      normalizeCoordinate(store?.latitude) ??
+      normalizeCoordinate(store?.lat) ??
+      normalizeCoordinate(store?.location?.latitude);
+    const longitude =
+      normalizeCoordinate(store?.longitude) ??
+      normalizeCoordinate(store?.lng) ??
+      normalizeCoordinate(store?.location?.longitude);
+
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return null;
+    }
+
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return null;
+    }
+
+    return { latitude, longitude };
+  };
+
+  const normalizeNearbyStoresForLocation = (rawStores, origin) => {
+    const originLatitude = Number(origin?.latitude);
+    const originLongitude = Number(origin?.longitude);
+    if (!Number.isFinite(originLatitude) || !Number.isFinite(originLongitude)) {
+      return [];
+    }
+
+    return (rawStores || [])
+      .map((store) => {
+        const coordinates = getNearbyStoreCoordinates(store);
+        if (!coordinates) return null;
+
+        const distance_miles = calculateDistanceMiles(
+          originLatitude,
+          originLongitude,
+          coordinates.latitude,
+          coordinates.longitude
+        );
+
+        if (!Number.isFinite(distance_miles)) return null;
+
+        return {
+          ...store,
+          latitude: coordinates.latitude,
+          longitude: coordinates.longitude,
+          distance_miles,
+        };
+      })
+      .filter(Boolean)
+      .filter((store) => store.distance_miles <= LOCAL_STORE_RADIUS_MILES)
+      .sort((a, b) => a.distance_miles - b.distance_miles);
+  };
+
+  const invokeNearbyStoresWithFallback = async (payload) => {
+    const projectDetails = getStoreLookupProjectDetails();
+    console.info("STORE LOOKUP PROJECT CHECK:", projectDetails);
+    if (projectDetails.projectRef && projectDetails.projectRef !== "gdgsjyawleacpazvkcvo") {
+      console.warn("STORE LOOKUP PROJECT MISMATCH", projectDetails);
+    }
+    console.info("STORE NEARBY PAYLOAD", payload);
+
+    let invokeError = null;
+
+    try {
+      const { data: invokeData, error } = await supabase.functions.invoke(
+        "nearby-stores",
+        { body: payload }
+      );
+
+      invokeError = error;
+
+      if (!error && invokeData) {
+        return {
+          data: invokeData,
+          error: null,
+          transport: "functions_invoke",
+        };
+      }
+
+      if (!error && !invokeData) {
+        invokeError = Object.assign(new Error("nearby-stores returned no data"), {
+          code: "EMPTY_FUNCTION_RESPONSE",
+        });
+      }
+    } catch (err) {
+      invokeError = err;
+    }
+
+    console.error("STORE NEARBY INVOKE FAILED", {
+      name: invokeError?.name || "Error",
+      message: invokeError?.message || "Unknown invoke failure",
+      supabaseUrlHost: projectDetails.supabaseUrlHost,
+    });
+
+    try {
+      const response = await fetch(`${supabaseUrl}/functions/v1/nearby-stores`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${supabaseAnonKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const responseJson = await response.json().catch(() => null);
+      if (!response.ok) {
+        const responseMessage =
+          responseJson?.error ||
+          responseJson?.message ||
+          `Direct fetch failed with HTTP ${response.status}`;
+        throw Object.assign(new Error(responseMessage), {
+          code: "DIRECT_FETCH_FAILED",
+          status: response.status,
+        });
+      }
+
+      return {
+        data: responseJson,
+        error: null,
+        transport: "direct_fetch",
+      };
+    } catch (fallbackErr) {
+      const safeFallbackError = Object.assign(
+        new Error(String(fallbackErr?.message || invokeError?.message || "nearby-stores lookup failed")),
+        {
+          code: fallbackErr?.code || "NEARBY_STORES_LOOKUP_FAILED",
+          transport: "direct_fetch",
+          invokeErrorMessage: String(invokeError?.message || ""),
+          fallbackErrorMessage: String(fallbackErr?.message || ""),
+        }
+      );
+
+      return {
+        data: null,
+        error: safeFallbackError,
+        transport: "direct_fetch",
+      };
+    }
   };
 
   const normalizeStoreIdentityText = (value) => {
@@ -3996,7 +4172,7 @@ export default function App() {
     try {
       const { data, error: storesError } = await supabase
         .from("stores")
-        .select("id, name, address, city, state")
+        .select("id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id")
         .order("name", { ascending: true });
       if (storesError) throw storesError;
       setStores(data || []);
@@ -5042,6 +5218,12 @@ export default function App() {
 
     let lookupSnapshot = null;
     let nearbyFunctionCalled = false;
+    let nearbyTransport = null;
+    const projectDetails = getStoreLookupProjectDetails();
+    console.info("STORE LOOKUP PROJECT CHECK:", projectDetails);
+    if (projectDetails.projectRef && projectDetails.projectRef !== "gdgsjyawleacpazvkcvo") {
+      console.warn("STORE LOOKUP PROJECT MISMATCH", projectDetails);
+    }
 
     try {
       setStoreLookupDebug({
@@ -5052,6 +5234,9 @@ export default function App() {
         timestamp: new Date().toISOString(),
         nativePlatform: Capacitor.isNativePlatform(),
         errorMessage: "",
+        debugDetail: "",
+        transport: null,
+        ...projectDetails,
         nearbyFunctionCalled: false,
         nearbyFunctionReturned: false,
         rawStoreCount: 0,
@@ -5096,19 +5281,34 @@ export default function App() {
         timestamp,
         nativePlatform: Capacitor.isNativePlatform(),
         errorMessage: "",
+        debugDetail: "",
+        transport: null,
+        ...projectDetails,
         nearbyFunctionCalled: false,
         nearbyFunctionReturned: false,
         rawStoreCount: 0,
       });
 
       setUserLocation({ latitude, longitude, accuracy, timestamp });
+      setNearbyStores([]);
+      setSearchResults([]);
 
       const selectedStoreLatitude = Number(selectedStore?.latitude);
       const selectedStoreLongitude = Number(selectedStore?.longitude);
-      if (
-        Number.isFinite(selectedStoreLatitude) &&
-        Number.isFinite(selectedStoreLongitude)
-      ) {
+      const selectedStoreHasValidCoordinates =
+        Number.isFinite(selectedStoreLatitude) && Number.isFinite(selectedStoreLongitude);
+
+      if (!selectedStoreHasValidCoordinates && selectedStore) {
+        console.info("STORE NEARBY: clearing selected store with invalid coordinates", {
+          selectedStoreId: selectedStore?.id || null,
+          selectedStoreName: selectedStore?.name || null,
+        });
+        clearSelectedStoreForCurrentProfile();
+        localStorage.removeItem("selectedStore");
+        setSelectedStore(null);
+      }
+
+      if (selectedStoreHasValidCoordinates) {
         const selectedStoreDistanceMiles = calculateDistanceMiles(
           latitude,
           longitude,
@@ -5124,6 +5324,7 @@ export default function App() {
             thresholdMiles: LOCAL_STORE_RADIUS_MILES,
           });
           clearSelectedStoreForCurrentProfile();
+          localStorage.removeItem("selectedStore");
           setSelectedStore(null);
         }
       }
@@ -5136,17 +5337,15 @@ export default function App() {
         timestamp: new Date().toISOString(),
       }));
 
-      const { data: fnData, error: fnError } = await supabase.functions.invoke(
-        "nearby-stores",
-        {
-          body: {
-            latitude,
-            longitude,
-            accuracy,
-            timestamp,
-          },
-        }
-      );
+      const nearbyPayload = {
+        latitude,
+        longitude,
+      };
+
+      const { data: fnData, error: fnError, transport } =
+        await invokeNearbyStoresWithFallback(nearbyPayload);
+      nearbyTransport = transport;
+
       const rawStores = Array.isArray(fnData)
         ? fnData
         : Array.isArray(fnData?.stores)
@@ -5154,50 +5353,44 @@ export default function App() {
         : [];
       const rawStoreCount = rawStores.length;
 
-      console.log("NEARBY STORES RESPONSE:", fnData);
-      console.log("NEARBY STORES ERROR:", fnError);
-      console.info("STORE NEARBY DEBUG:", fnData?.debug);
-      console.info("STORE NEARBY DEBUG FULL:", JSON.stringify(fnData?.debug, null, 2));
-      console.info("STORE NEARBY RAW STORE COUNT:", rawStoreCount);
+      console.info("STORE NEARBY RESPONSE DEBUG", fnData?.debug || null);
+      console.info("STORE NEARBY RESPONSE COUNT", rawStoreCount);
+      console.info("STORE NEARBY TRANSPORT", transport);
 
       setStoreLookupDebug((prev) => ({
         ...prev,
         nearbyFunctionReturned: true,
         rawStoreCount,
+        transport,
       }));
 
       if (fnError) {
         console.error("STORE NEARBY: edge function error", fnError);
         throw Object.assign(new Error(fnError.message || "nearby-stores function failed"), {
           code: "NEARBY_STORES_FUNCTION_FAILED",
+          transport,
         });
       }
 
       console.info("STORE NEARBY: results", rawStores);
 
-      const safeNearbyStores = rawStores
-        .filter((s) => s.latitude != null && s.longitude != null)
-        .map((s) => ({
-          ...s,
-          distance_miles: calculateDistanceMiles(
-            latitude,
-            longitude,
-            Number(s.latitude),
-            Number(s.longitude)
-          ),
-        }))
-        .filter((s) => Number.isFinite(s.distance_miles))
-        .filter((s) => s.distance_miles <= LOCAL_STORE_RADIUS_MILES)
-        .sort((a, b) => a.distance_miles - b.distance_miles);
+      const safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
+        latitude,
+        longitude,
+      });
+      console.info("STORE NEARBY SAFE COUNT", safeNearbyStores.length);
 
       setNearbyStores(safeNearbyStores);
+      setSearchResults([]);
 
       setStoreLookupDebug((prev) => ({
         ...prev,
-        stage: "stores_found",
+        stage: safeNearbyStores.length > 0 ? "stores_found" : "no_safe_stores",
         nearbyFunctionReturned: true,
         rawStoreCount,
         errorMessage: "",
+        debugDetail: "",
+        transport,
         timestamp: new Date().toISOString(),
       }));
 
@@ -5213,6 +5406,10 @@ export default function App() {
       setStoreDetectionMessage(
         safeNearbyStores.length > 0
           ? `Showing ${safeNearbyStores.length} nearby stores.`
+          : rawStoreCount > 0
+          ? "Location found and stores were returned, but they were missing usable coordinates. Try Search Stores with city/state."
+          : fnData?.debug?.ok === true
+          ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
           : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
       );
       if (debugError) {
@@ -5225,6 +5422,11 @@ export default function App() {
       const message = String(err?.message || "").toLowerCase();
       const hasLocation = Boolean(lookupSnapshot && isValidCoordinateSnapshot(lookupSnapshot));
       const nearbyLookupFailed = hasLocation && nearbyFunctionCalled;
+      const transportUsed = String(err?.transport || nearbyTransport || "functions_invoke");
+      const safeErrorMessage = String(err?.message || "Unknown lookup error");
+      const debugDetail = isMvpDebugEnabled()
+        ? `transport=${transportUsed} | host=${projectDetails.supabaseUrlHost || "unknown"} | projectRef=${projectDetails.projectRef || "unknown"} | error=${safeErrorMessage}`
+        : "";
 
       setStoreLookupDebug((prev) => ({
         ...prev,
@@ -5234,7 +5436,10 @@ export default function App() {
         accuracy: hasLocation ? lookupSnapshot.accuracy : prev.accuracy,
         timestamp: new Date().toISOString(),
         nativePlatform: Capacitor.isNativePlatform(),
-        errorMessage: err?.message || "Unknown lookup error",
+        errorMessage: safeErrorMessage,
+        debugDetail,
+        transport: transportUsed,
+        ...projectDetails,
         nearbyFunctionCalled: prev.nearbyFunctionCalled || nearbyFunctionCalled,
       }));
 
@@ -10135,33 +10340,60 @@ export default function App() {
             longitude: null,
           };
 
-      const { data, error } = await supabase.functions.invoke("nearby-stores", {
-        body: {
-          query: trimmedQuery,
-          latitude: locationForSearch.latitude,
-          longitude: locationForSearch.longitude,
-          searchMode: "text",
-        },
-      });
+      const searchPayload = {
+        query: trimmedQuery,
+        searchMode: "text",
+        latitude: locationForSearch.latitude,
+        longitude: locationForSearch.longitude,
+      };
+
+      const { data, error, transport } = await invokeNearbyStoresWithFallback(searchPayload);
 
       if (error) {
         console.error("STORE SEARCH ERROR:", error);
+        console.info("STORE NEARBY TRANSPORT", transport);
         setSearchResults([]);
         return;
       }
 
-      if (Array.isArray(data?.stores)) {
-        const normalizedStores = data.stores.map((store) => {
-          const distanceMiles = getStoreDistanceMiles(store);
-          if (!Number.isFinite(distanceMiles)) {
-            return store;
-          }
-          return {
-            ...store,
-            distance_miles:
-              store?.distance_miles != null ? store.distance_miles : distanceMiles,
-          };
-        });
+      const rawStores = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.stores)
+        ? data.stores
+        : [];
+
+      console.info("STORE NEARBY RESPONSE DEBUG", data?.debug || null);
+      console.info("STORE NEARBY RESPONSE COUNT", rawStores.length);
+      console.info("STORE NEARBY TRANSPORT", transport);
+
+      if (rawStores.length > 0) {
+        const normalizedStores = rawStores
+          .map((store) => {
+            const coordinates = getNearbyStoreCoordinates(store);
+            if (!coordinates) return null;
+
+            const distance_miles =
+              shouldApplyLocalRadiusFilter &&
+              Number.isFinite(Number(locationForSearch.latitude)) &&
+              Number.isFinite(Number(locationForSearch.longitude))
+                ? calculateDistanceMiles(
+                    Number(locationForSearch.latitude),
+                    Number(locationForSearch.longitude),
+                    coordinates.latitude,
+                    coordinates.longitude
+                  )
+                : Number(store?.distance_miles);
+
+            return {
+              ...store,
+              latitude: coordinates.latitude,
+              longitude: coordinates.longitude,
+              distance_miles: Number.isFinite(distance_miles) ? distance_miles : null,
+            };
+          })
+          .filter(Boolean);
+
+        console.info("STORE NEARBY SAFE COUNT", normalizedStores.length);
 
         const safeStores = shouldApplyLocalRadiusFilter
           ? normalizedStores.filter((store) =>
@@ -10171,6 +10403,7 @@ export default function App() {
 
         setSearchResults(safeStores);
       } else {
+        console.info("STORE NEARBY SAFE COUNT", 0);
         setSearchResults([]);
       }
     } catch (err) {
@@ -20391,11 +20624,20 @@ export default function App() {
             />
 
             {storeLookupDebug.stage !== "idle" ? (
-              <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginBottom: 10 }}>
-                {storeLookupDebug.stage === "lookup_failed" && storeLookupDebug.nearbyFunctionCalled && storeLookupDebug.latitude != null
-                  ? "Store lookup: lookup_failed | Location found, nearby-stores failed"
-                  : `Store lookup: ${storeLookupDebug.stage}${Number.isFinite(Number(storeLookupDebug.accuracy)) ? ` | Accuracy: ${Math.round(Number(storeLookupDebug.accuracy))}m` : ""}`}
-              </div>
+              <>
+                <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginBottom: 4 }}>
+                  {storeLookupDebug.stage === "lookup_failed" && storeLookupDebug.nearbyFunctionCalled && storeLookupDebug.latitude != null
+                    ? "Store lookup: lookup_failed | Location found, nearby-stores failed"
+                    : `Store lookup: ${storeLookupDebug.stage}${Number.isFinite(Number(storeLookupDebug.accuracy)) ? ` | Accuracy: ${Math.round(Number(storeLookupDebug.accuracy))}m` : ""}`}
+                </div>
+                {isMvpDebugEnabled() && storeLookupDebug.debugDetail ? (
+                  <div style={{ fontSize: 10, color: "#64748b", textAlign: "center", marginBottom: 10, wordBreak: "break-word" }}>
+                    {storeLookupDebug.debugDetail}
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: 10 }} />
+                )}
+              </>
             ) : null}
 
             {isLoadingStores ? (
