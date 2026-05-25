@@ -113,6 +113,7 @@ serve(async (req: Request) => {
   const rawStore = (body?.store && typeof body.store === "object")
     ? (body.store as Record<string, unknown>)
     : null;
+  const requestedProfileId = String(body?.profile_id || "").trim();
   const storeSummary = toStoreSummary(rawStore);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -162,6 +163,16 @@ serve(async (req: Request) => {
       401,
     );
   }
+
+  const subscriptionUserId = requestedProfileId && isUuid(requestedProfileId)
+    ? requestedProfileId
+    : user.id;
+  console.info("FOLLOW_STORE_SUBSCRIPTION_USER_CONTEXT", {
+    auth_user_id: user.id,
+    requested_profile_id: requestedProfileId || null,
+    subscription_user_id: subscriptionUserId,
+    profile_matches_auth_user: Boolean(requestedProfileId && requestedProfileId === user.id),
+  });
 
   const incomingStore = {
     id: String(rawStore?.id || "").trim(),
@@ -379,8 +390,13 @@ serve(async (req: Request) => {
     }
 
     const payload = {
-      user_id: user.id,
+      user_id: subscriptionUserId,
       store_id: canonicalStoreId,
+      notify_deals: true,
+      notify_item_sales: true,
+      notify_promotions: true,
+      notify_clearance: true,
+      notify_expiring_deals: true,
     };
 
     const { error: subscriptionError } = await supabase
@@ -394,7 +410,10 @@ serve(async (req: Request) => {
     return jsonResponse({
       ok: true,
       store: canonicalStore,
-      subscription: payload,
+      subscription: {
+        user_id: subscriptionUserId,
+        store_id: canonicalStoreId,
+      },
     });
   } catch (err) {
     const stage = String((err as { stage?: string })?.stage || "unknown");

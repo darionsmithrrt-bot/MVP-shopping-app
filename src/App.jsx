@@ -13244,7 +13244,10 @@ export default function App() {
   const followStoreSubscriptionViaServer = async (store) => {
     try {
       const { data, error } = await supabase.functions.invoke("follow-store-subscription", {
-        body: { store },
+        body: {
+          store,
+          profile_id: currentUserProfile?.id,
+        },
       });
 
       if (error) {
