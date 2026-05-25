@@ -5556,7 +5556,6 @@ export default function App() {
           ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
           : "No nearby stores found from your current location. Try searching by store name, city, state, or address.";
       setNearbyStoreMessage(nextNearbyMessage);
-      setStoreDetectionMessage(nextNearbyMessage);
       if (debugError) {
         console.warn("STORE NEARBY DEBUG ERROR:", debugError, { rawPlacesCount, mappedStoreCount });
       }
@@ -5638,6 +5637,223 @@ export default function App() {
       }
 
       // Keep user-facing errors friendly; raw details stay in console and debug state.
+      setError("");
+    } finally {
+      setIsDetectingStore(false);
+      setIsFindingNearbyStores(false);
+    }
+  };
+
+  const handleProfileFindNearbyStores = async () => {
+    setIsFindingNearbyStores(true);
+    setIsDetectingStore(true);
+    setNearbyStoreMessage("");
+    setError("");
+
+    let lookupSnapshot = null;
+    let nearbyFunctionCalled = false;
+    let nearbyTransport = null;
+    const projectDetails = getStoreLookupProjectDetails();
+
+    try {
+      setStoreLookupDebug({
+        stage: "getting_location",
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+        timestamp: new Date().toISOString(),
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: "",
+        debugDetail: "",
+        transport: null,
+        ...projectDetails,
+        nearbyFunctionCalled: false,
+        nearbyFunctionReturned: false,
+        rawStoreCount: 0,
+      });
+
+      const position = await getCurrentStoreDetectionPosition();
+      const snapshot = getPositionSnapshot(position);
+      lookupSnapshot = snapshot;
+
+      if (!isValidCoordinateSnapshot(snapshot)) {
+        throw Object.assign(new Error("Invalid location returned by device."), {
+          code: "INVALID_LOCATION",
+        });
+      }
+
+      if (isLikelyGoogleDefaultTestLocation(snapshot)) {
+        throw Object.assign(
+          new Error("Your phone appears to be returning a default Android test location. Turn off mock location or test from a real device with precise location enabled."),
+          { code: "DEFAULT_TEST_LOCATION" }
+        );
+      }
+
+      const latitude = snapshot.latitude;
+      const longitude = snapshot.longitude;
+      const accuracy = snapshot.accuracy;
+      const timestamp = snapshot.timestamp;
+
+      setStoreLookupDebug({
+        stage: "location_found",
+        latitude,
+        longitude,
+        accuracy,
+        timestamp,
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: "",
+        debugDetail: "",
+        transport: null,
+        ...projectDetails,
+        nearbyFunctionCalled: false,
+        nearbyFunctionReturned: false,
+        rawStoreCount: 0,
+      });
+
+      setUserLocation({ latitude, longitude, accuracy, timestamp });
+      setNearbyStores([]);
+
+      nearbyFunctionCalled = true;
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "calling_nearby_stores",
+        nearbyFunctionCalled: true,
+        timestamp: new Date().toISOString(),
+      }));
+
+      const nearbyPayload = {
+        latitude,
+        longitude,
+      };
+
+      const { data: fnData, error: fnError, transport } =
+        await invokeNearbyStoresWithFallback(nearbyPayload);
+      nearbyTransport = transport;
+
+      const rawStores = Array.isArray(fnData)
+        ? fnData
+        : Array.isArray(fnData?.stores)
+        ? fnData.stores
+        : [];
+      const rawStoreCount = rawStores.length;
+
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        nearbyFunctionReturned: true,
+        rawStoreCount,
+        transport,
+      }));
+
+      if (fnError) {
+        throw Object.assign(new Error(fnError.message || "nearby-stores function failed"), {
+          code: "NEARBY_STORES_FUNCTION_FAILED",
+          transport,
+        });
+      }
+
+      const safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
+        latitude,
+        longitude,
+      });
+
+      setNearbyStores(safeNearbyStores);
+
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: safeNearbyStores.length > 0 ? "stores_found" : "no_safe_stores",
+        nearbyFunctionReturned: true,
+        rawStoreCount,
+        errorMessage: "",
+        debugDetail: "",
+        transport,
+        timestamp: new Date().toISOString(),
+      }));
+
+      const nextNearbyMessage =
+        safeNearbyStores.length > 0
+          ? `Showing ${safeNearbyStores.length} nearby stores.`
+          : rawStoreCount > 0
+          ? "Location found and stores were returned, but they were missing usable coordinates. Try Search Stores with city/state."
+          : fnData?.debug?.ok === true
+          ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
+          : "No nearby stores found from your current location. Try searching by store name, city, state, or address.";
+      setNearbyStoreMessage(nextNearbyMessage);
+      setStoreDetectionMessage(nextNearbyMessage);
+    } catch (err) {
+      const code = err?.code;
+      const message = String(err?.message || "").toLowerCase();
+      const hasLocation = Boolean(lookupSnapshot && isValidCoordinateSnapshot(lookupSnapshot));
+      const nearbyLookupFailed = hasLocation && nearbyFunctionCalled;
+      const transportUsed = String(err?.transport || nearbyTransport || "functions_invoke");
+      const safeErrorMessage = String(err?.message || "Unknown lookup error");
+      const debugDetail = String(
+        err?.debugDetail ||
+        err?.fallbackErrorMessage ||
+        err?.invokeErrorMessage ||
+        `transport=${transportUsed} | host=${projectDetails.supabaseUrlHost || "unknown"} | projectRef=${projectDetails.projectRef || "unknown"} | error=${safeErrorMessage}`
+      );
+
+      setStoreLookupDebug((prev) => ({
+        ...prev,
+        stage: "lookup_failed",
+        latitude: hasLocation ? lookupSnapshot.latitude : prev.latitude,
+        longitude: hasLocation ? lookupSnapshot.longitude : prev.longitude,
+        accuracy: hasLocation ? lookupSnapshot.accuracy : prev.accuracy,
+        timestamp: new Date().toISOString(),
+        nativePlatform: Capacitor.isNativePlatform(),
+        errorMessage: safeErrorMessage,
+        debugDetail,
+        transport: transportUsed,
+        ...projectDetails,
+        nearbyFunctionCalled: prev.nearbyFunctionCalled || nearbyFunctionCalled,
+      }));
+
+      const isPermissionDenied =
+        code === "PERMISSION_DENIED" ||
+        code === 1 ||
+        (message.includes("permission") && message.includes("denied"));
+
+      const isTimeout = code === 3 || message.includes("timeout");
+
+      const isServicesOff =
+        code === "LOCATION_SERVICES_DISABLED" ||
+        message.includes("location services") ||
+        message.includes("location disabled") ||
+        message.includes("no location provider") ||
+        message.includes("provider");
+
+      if (isPermissionDenied) {
+        setNearbyStoreMessage(
+          "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
+        );
+      } else if (isServicesOff) {
+        setNearbyStoreMessage(
+          "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
+        );
+      } else if (isTimeout) {
+        setNearbyStoreMessage(
+          "Location timed out. Move near a window or store entrance, then try again."
+        );
+      } else if (code === "DEFAULT_TEST_LOCATION") {
+        setNearbyStoreMessage(
+          "Your phone appears to be using a default Android test location. Turn off mock location, enable precise location, or test from a real device."
+        );
+      } else if (code === "INVALID_LOCATION") {
+        setNearbyStoreMessage(
+          "The phone returned an invalid location. Turn Location/GPS on and try again."
+        );
+      } else if (code === "GEOLOCATION_UNSUPPORTED") {
+        setNearbyStoreMessage("Geolocation is not supported by this browser.");
+      } else if (nearbyLookupFailed) {
+        setNearbyStoreMessage(
+          "Location found, but store lookup could not connect. Check signal, then try again, or use Search Stores."
+        );
+      } else {
+        setNearbyStoreMessage(
+          "Store lookup failed. Try again, or use Search Stores."
+        );
+      }
+
       setError("");
     } finally {
       setIsDetectingStore(false);
@@ -18526,7 +18742,7 @@ export default function App() {
                     <>
                       <button
                         type="button"
-                        onClick={handleDetectStore}
+                        onClick={handleProfileFindNearbyStores}
                         disabled={isDetectingStore || isFindingNearbyStores}
                         style={{ ...styles.secondaryButton, width: "100%", minHeight: 36, marginBottom: 8 }}
                       >
