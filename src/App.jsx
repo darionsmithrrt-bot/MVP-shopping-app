@@ -1510,6 +1510,8 @@ export default function App() {
   const [dealFeedMessage, setDealFeedMessage] = useState("");
   const [followedStoreIds, setFollowedStoreIds] = useState([]);
   const [followedStoreDetailsById, setFollowedStoreDetailsById] = useState({});
+  const [unresolvedFollowedStoreIds, setUnresolvedFollowedStoreIds] = useState([]);
+  const [repairingFollowedStoreId, setRepairingFollowedStoreId] = useState("");
   const [profileDealPhotoErrorById, setProfileDealPhotoErrorById] = useState({});
   const [isLoadingFollowedStores, setIsLoadingFollowedStores] = useState(false);
   const [isSavingStoreSubscription, setIsSavingStoreSubscription] = useState(false);
@@ -3249,6 +3251,8 @@ export default function App() {
     setDealPosts([]);
     setFollowedStoreIds([]);
     setFollowedStoreDetailsById({});
+    setUnresolvedFollowedStoreIds([]);
+    setRepairingFollowedStoreId("");
     setDealPostDraft(createInitialDealPostDraft());
     setDealAnalysisResult(null);
     setDealFeedMessage("");
@@ -3814,6 +3818,8 @@ export default function App() {
         setDealPosts([]);
         setFollowedStoreIds([]);
         setFollowedStoreDetailsById({});
+        setUnresolvedFollowedStoreIds([]);
+        setRepairingFollowedStoreId("");
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -3834,6 +3840,8 @@ export default function App() {
         setDealPosts([]);
         setFollowedStoreIds([]);
         setFollowedStoreDetailsById({});
+        setUnresolvedFollowedStoreIds([]);
+        setRepairingFollowedStoreId("");
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -5122,9 +5130,71 @@ export default function App() {
       setManualStoreName("");
       setSearchResults([]);
       setError("");
+
+      const activeRepairStoreId = String(repairingFollowedStoreId || "").trim();
+      if (activeRepairStoreId) {
+        const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+        if (!isVerifiedUser || !verifiedUserId) {
+          setError("Sign in to reconnect followed stores.");
+          setDealFeedMessage("Sign in to reconnect followed stores.");
+          return;
+        }
+
+        const canonicalStore = await resolveCanonicalStoreForSubscription(storeWithAddressDetails);
+        const canonicalStoreId = String(canonicalStore?.id || "").trim();
+
+        if (!canonicalStoreId || !isUuid(canonicalStoreId)) {
+          throw new Error("Could not reconnect this followed store right now.");
+        }
+
+        const { error: reconnectUpsertError } = await supabase
+          .from("store_subscriptions")
+          .upsert(
+            [{ user_id: verifiedUserId, store_id: canonicalStoreId }],
+            { onConflict: "user_id,store_id", ignoreDuplicates: false }
+          );
+
+        if (reconnectUpsertError) {
+          throw reconnectUpsertError;
+        }
+
+        const { error: reconnectDeleteError } = await supabase
+          .from("store_subscriptions")
+          .delete()
+          .eq("user_id", verifiedUserId)
+          .eq("store_id", activeRepairStoreId);
+
+        setRepairingFollowedStoreId("");
+
+        if (reconnectDeleteError) {
+          console.warn("FOLLOWED_STORE_REPAIR_DELETE_BLOCKED", {
+            stale_store_id: activeRepairStoreId,
+            replacement_store_id: canonicalStoreId,
+            user_id: verifiedUserId,
+            error_message: reconnectDeleteError?.message || null,
+            error_code: reconnectDeleteError?.code || null,
+            error_details: reconnectDeleteError?.details || null,
+          });
+          setToast({ message: "Store reconnected, but the old followed-store row could not be removed.", type: "error" });
+          setDealFeedMessage("Store reconnected, but the old followed-store row could not be removed.");
+        } else {
+          setToast({ message: "Store reconnected.", type: "success" });
+          setDealFeedMessage(`Reconnected to ${canonicalStore?.name || storeWithAddressDetails?.name || "store"}.`);
+        }
+
+        setSelectedStore(canonicalStore);
+        saveSelectedStoreForCurrentProfile(canonicalStore);
+        await loadFollowedStores();
+        await loadDealPosts();
+      }
     } catch (err) {
       console.error("Error in handlePickStore:", err);
-      setError("Failed to select store");
+      const activeRepairStoreId = String(repairingFollowedStoreId || "").trim();
+      if (activeRepairStoreId) {
+        setError(err?.message || "Could not reconnect this followed store right now.");
+      } else {
+        setError("Failed to select store");
+      }
     }
   };
 
@@ -12294,6 +12364,8 @@ export default function App() {
     if (!isVerifiedUser || !verifiedUserId) {
       setFollowedStoreIds([]);
       setFollowedStoreDetailsById({});
+      setUnresolvedFollowedStoreIds([]);
+      setRepairingFollowedStoreId("");
       return;
     }
 
@@ -12315,6 +12387,7 @@ export default function App() {
       setFollowedStoreIds(normalizedStoreIds);
 
       let hydratedStoreDetailsById = {};
+  let unresolvedStoreIds = [];
       if (normalizedStoreIds.length > 0) {
         const storesSelect = "id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id";
         const normalizeStoreDetails = (storeRow, followedStoreId, source) => ({
@@ -12436,14 +12509,56 @@ export default function App() {
             });
           }
         });
+
+        unresolvedStoreIds = normalizedStoreIds.filter((storeId) => {
+          const hydratedName = String(hydratedStoreDetailsById?.[storeId]?.name || "").trim();
+          if (hydratedName) return false;
+
+          const selectedStoreId = String(selectedStore?.id || "").trim();
+          const selectedStoreGooglePlaceId = String(selectedStore?.google_place_id || "").trim();
+          const selectedStoreName = String(selectedStore?.name || "").trim();
+          const hasSelectedStoreMatch = Boolean(
+            selectedStoreName &&
+            (selectedStoreId === storeId || selectedStoreGooglePlaceId === storeId)
+          );
+
+          const matchingKnownStoreById = (stores || []).find(
+            (knownStore) => String(knownStore?.id || "").trim() === storeId
+          );
+          const matchingKnownStoreByGooglePlaceId = (stores || []).find(
+            (knownStore) => String(knownStore?.google_place_id || "").trim() === storeId
+          );
+          const knownStoreName = String(
+            matchingKnownStoreById?.name || matchingKnownStoreByGooglePlaceId?.name || ""
+          ).trim();
+
+          const dealStoreName = String(
+            (dealPosts || []).find((deal) => String(deal?.store_id || "").trim() === storeId)?.stores?.name || ""
+          ).trim();
+
+          const isUnresolved = !hasSelectedStoreMatch && !knownStoreName && !dealStoreName;
+          if (isUnresolved) {
+            console.warn("FOLLOWED_STORE_NEEDS_REPAIR", {
+              subscription_store_id: storeId,
+              reason: "No matching stores.id, stores.google_place_id, subscription join row, selectedStore, current stores array, or dealPosts store name.",
+            });
+          }
+
+          return isUnresolved;
+        });
       }
 
       setFollowedStoreDetailsById(hydratedStoreDetailsById);
+      setUnresolvedFollowedStoreIds(unresolvedStoreIds);
+      if (repairingFollowedStoreId && !unresolvedStoreIds.includes(repairingFollowedStoreId)) {
+        setRepairingFollowedStoreId("");
+      }
       setDealFeedMessage("");
     } catch (err) {
       console.warn("LOAD_FOLLOWED_STORES_ERROR", err?.message || err);
       setDealFeedMessage("Could not load followed stores right now.");
       setFollowedStoreDetailsById({});
+      setUnresolvedFollowedStoreIds([]);
     } finally {
       setIsLoadingFollowedStores(false);
     }
@@ -12453,6 +12568,90 @@ export default function App() {
     const selectedStoreId = String(selectedStore?.id || "").trim();
     if (!selectedStoreId) return false;
     return followedStoreIds.some((storeId) => String(storeId || "").trim() === selectedStoreId);
+  };
+
+  const resolveCanonicalStoreForSubscription = async (store) => {
+    if (!store) {
+      throw new Error("Select a store first.");
+    }
+
+    const selectedStoreIdentity = {
+      id: String(store?.id || "").trim(),
+      google_place_id: String(store?.google_place_id || "").trim(),
+      name: String(store?.name || "").trim(),
+      address: String(store?.address || "").trim() || null,
+      city: String(store?.city || "").trim() || null,
+      state: String(store?.state || "").trim() || null,
+      zip: String(store?.zip || "").trim() || null,
+      postal_code: String(store?.postal_code || "").trim() || null,
+      latitude: Number.isFinite(Number(store?.latitude)) ? Number(store.latitude) : null,
+      longitude: Number.isFinite(Number(store?.longitude)) ? Number(store.longitude) : null,
+    };
+
+    const canonicalSelectedStore = await resolveSelectedStoreToCanonicalRow(store);
+    const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
+    if (canonicalSelectedStoreId && isUuid(canonicalSelectedStoreId)) {
+      return {
+        ...store,
+        ...canonicalSelectedStore,
+      };
+    }
+
+    const googlePlaceIdCandidate =
+      selectedStoreIdentity.google_place_id ||
+      (selectedStoreIdentity.id && !isUuid(selectedStoreIdentity.id) ? selectedStoreIdentity.id : "");
+
+    if (googlePlaceIdCandidate) {
+      const { data: matchedByGooglePlace, error: matchedByGooglePlaceError } = await supabase
+        .from("stores")
+        .select("id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id")
+        .eq("google_place_id", googlePlaceIdCandidate)
+        .maybeSingle();
+
+      if (matchedByGooglePlaceError) {
+        throw matchedByGooglePlaceError;
+      }
+
+      const matchedStoreId = String(matchedByGooglePlace?.id || "").trim();
+      if (matchedStoreId && isUuid(matchedStoreId)) {
+        return {
+          ...store,
+          ...matchedByGooglePlace,
+        };
+      }
+    }
+
+    const { data: insertedCanonicalStore, error: insertedCanonicalStoreError } = await supabase
+      .from("stores")
+      .insert([
+        {
+          name: selectedStoreIdentity.name || "Unknown store",
+          address: selectedStoreIdentity.address,
+          city: selectedStoreIdentity.city,
+          state: selectedStoreIdentity.state,
+          zip: selectedStoreIdentity.zip,
+          postal_code: selectedStoreIdentity.postal_code,
+          latitude: selectedStoreIdentity.latitude,
+          longitude: selectedStoreIdentity.longitude,
+          google_place_id: googlePlaceIdCandidate || null,
+        },
+      ])
+      .select("id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id")
+      .single();
+
+    if (insertedCanonicalStoreError) {
+      throw insertedCanonicalStoreError;
+    }
+
+    const insertedStoreId = String(insertedCanonicalStore?.id || "").trim();
+    if (!insertedStoreId || !isUuid(insertedStoreId)) {
+      throw new Error("Could not resolve a canonical store id.");
+    }
+
+    return {
+      ...store,
+      ...insertedCanonicalStore,
+    };
   };
 
   const handleFollowSelectedStore = async () => {
@@ -12484,10 +12683,32 @@ export default function App() {
 
     setIsSavingStoreSubscription(true);
     try {
+      const canonicalSelectedStore = await resolveCanonicalStoreForSubscription(selectedStore);
+      const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
+
+      if (!canonicalSelectedStoreId || !isUuid(canonicalSelectedStoreId)) {
+        throw new Error("Could not follow this store right now.");
+      }
+
+      const isCanonicalAlreadyFollowed = followedStoreIds.some(
+        (storeId) => String(storeId || "").trim() === canonicalSelectedStoreId
+      );
+      if (isCanonicalAlreadyFollowed) {
+        setDealFeedMessage(`Already following ${canonicalSelectedStore?.name || selectedStore?.name || "store"}.`);
+        setError("");
+        return;
+      }
+
       const payload = {
         user_id: verifiedUserId,
-        store_id: selectedStore.id,
+        store_id: canonicalSelectedStoreId,
       };
+
+      console.info("FOLLOW_STORE_CANONICAL_STORE_ID_USED", {
+        selected_store_id: String(selectedStore?.id || "").trim() || null,
+        resolved_store_id: canonicalSelectedStoreId,
+        google_place_id: String(canonicalSelectedStore?.google_place_id || selectedStore?.google_place_id || "").trim() || null,
+      });
 
       const { error: upsertError } = await supabase
         .from("store_subscriptions")
@@ -12500,9 +12721,12 @@ export default function App() {
         throw upsertError;
       }
 
+      setSelectedStore(canonicalSelectedStore);
+      saveSelectedStoreForCurrentProfile(canonicalSelectedStore);
       await loadFollowedStores();
+      await loadDealPosts();
       setToast({ message: "Store followed. You’ll see deal updates from this store.", type: "success" });
-      setDealFeedMessage(`Following ${selectedStore.name || "store"}.`);
+      setDealFeedMessage(`Following ${canonicalSelectedStore?.name || selectedStore?.name || "store"}.`);
       setError("");
     } catch (err) {
       console.warn("FOLLOW_STORE_ERROR", err?.message || err);
@@ -14467,6 +14691,8 @@ export default function App() {
 
     setFollowedStoreIds([]);
     setFollowedStoreDetailsById({});
+    setUnresolvedFollowedStoreIds([]);
+    setRepairingFollowedStoreId("");
     setIsLoadingFollowedStores(false);
   }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
 
@@ -14485,12 +14711,23 @@ export default function App() {
     const normalizedFollowedStoreIds = (followedStoreIds || [])
       .map((storeId) => String(storeId || "").trim())
       .filter(Boolean);
+    const unresolvedIdSet = new Set(
+      (unresolvedFollowedStoreIds || [])
+        .map((storeId) => String(storeId || "").trim())
+        .filter(Boolean)
+    );
 
     const selectedStoreId = String(selectedFollowedStoreForDeals || "all").trim() || "all";
     if (selectedStoreId === "all") return;
-    if (normalizedFollowedStoreIds.includes(selectedStoreId)) return;
-    setSelectedFollowedStoreForDeals("all");
-  }, [followedStoreIds, selectedFollowedStoreForDeals]);
+    if (!normalizedFollowedStoreIds.includes(selectedStoreId)) {
+      setSelectedFollowedStoreForDeals("all");
+      return;
+    }
+    if (unresolvedIdSet.has(selectedStoreId)) {
+      setSelectedFollowedStoreForDeals("all");
+      return;
+    }
+  }, [followedStoreIds, unresolvedFollowedStoreIds, selectedFollowedStoreForDeals]);
 
   useEffect(() => {
     if (activeScreen !== "profile") return;
@@ -17503,6 +17740,11 @@ export default function App() {
       .map((storeId) => String(storeId || "").trim())
       .filter(Boolean);
     const followedStoreIdSet = new Set(normalizedFollowedStoreIds);
+    const unresolvedFollowedStoreIdSet = new Set(
+      (unresolvedFollowedStoreIds || [])
+        .map((storeId) => String(storeId || "").trim())
+        .filter(Boolean)
+    );
     const getFollowedStoreDisplayName = (store, { includeLocation = false } = {}) => {
       const storeName = String(store?.name || "").trim();
       const storeCity = String(store?.city || "").trim();
@@ -17518,7 +17760,9 @@ export default function App() {
     const selectedProfileDealStoreId = (() => {
       const normalizedSelected = String(selectedFollowedStoreForDeals || "all").trim() || "all";
       if (normalizedSelected === "all") return "all";
-      return followedStoreIdSet.has(normalizedSelected) ? normalizedSelected : "all";
+      if (!followedStoreIdSet.has(normalizedSelected)) return "all";
+      if (unresolvedFollowedStoreIdSet.has(normalizedSelected)) return "all";
+      return normalizedSelected;
     })();
     const dealsFromFollowedStores = (Array.isArray(dealPosts) ? dealPosts : []).filter((deal) => {
       const storeId = String(deal?.store_id || "").trim();
@@ -17528,6 +17772,7 @@ export default function App() {
     const resolveFollowedStoreName = (storeId) => {
       const normalizedStoreId = String(storeId || "").trim();
       if (!normalizedStoreId) return "Unknown store";
+      if (unresolvedFollowedStoreIdSet.has(normalizedStoreId)) return "Store needs reconnect";
 
       const hydratedStoreName = String(followedStoreDetailsById?.[normalizedStoreId]?.name || "").trim();
       if (hydratedStoreName) {
@@ -17578,16 +17823,21 @@ export default function App() {
     };
     const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => {
       const hydratedStore = followedStoreDetailsById?.[storeId];
+      const isUnresolved = unresolvedFollowedStoreIdSet.has(storeId);
       const resolvedStoreName = resolveFollowedStoreName(storeId);
       return {
         id: storeId,
-        label: hydratedStore
-          ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
-          : resolvedStoreName,
-        name: resolvedStoreName,
+        label: isUnresolved
+          ? "Store needs reconnect"
+          : (hydratedStore
+            ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
+            : resolvedStoreName),
+        name: isUnresolved ? "Reconnect store" : resolvedStoreName,
+        isUnresolved,
+        helperText: isUnresolved ? "Tap to reconnect this followed store." : "",
         city: hydratedStore?.city || null,
         state: hydratedStore?.state || null,
-        logoIdentity: getStoreLogoForName(resolvedStoreName),
+        logoIdentity: getStoreLogoForName(isUnresolved ? "Reconnect store" : resolvedStoreName),
       };
     });
     const profileDealRows = (selectedProfileDealStoreId === "all"
@@ -17890,8 +18140,18 @@ export default function App() {
                     <button
                       key={storeOption.id}
                       type="button"
-                      style={getProfileStoreChipStyle(selectedProfileDealStoreId === storeOption.id)}
+                      style={getProfileStoreChipStyle(
+                        !storeOption.isUnresolved && selectedProfileDealStoreId === storeOption.id,
+                        storeOption.isUnresolved ? "#fecaca" : "#dbeafe"
+                      )}
                       onClick={() => {
+                        if (storeOption.isUnresolved) {
+                          setRepairingFollowedStoreId(storeOption.id);
+                          setDealFeedMessage("Tap to reconnect this followed store.");
+                          setAppScreen("store");
+                          return;
+                        }
+
                         setSelectedFollowedStoreForDeals(storeOption.id);
                         setActiveProfilePanel("deals");
                       }}
@@ -17908,6 +18168,11 @@ export default function App() {
                   Follow stores to browse deal feeds by store.
                 </div>
               )}
+              {followedStoreOptions.some((storeOption) => storeOption.isUnresolved) ? (
+                <div style={{ fontSize: 11, color: "#7c2d12", fontWeight: 700, marginBottom: 8 }}>
+                  Tap to reconnect this followed store.
+                </div>
+              ) : null}
               {selectedStore ? (
                 <div style={{ fontSize: 14, color: "#0f172a", fontWeight: 700, marginBottom: 8 }}>
                   {selectedStore.name}{selectedStore.city ? `, ${selectedStore.city}` : ""}
@@ -17956,8 +18221,20 @@ export default function App() {
                       <button
                         key={`deals-filter-${storeOption.id}`}
                         type="button"
-                        style={getProfileStoreChipStyle(selectedProfileDealStoreId === storeOption.id)}
-                        onClick={() => setSelectedFollowedStoreForDeals(storeOption.id)}
+                        style={getProfileStoreChipStyle(
+                          !storeOption.isUnresolved && selectedProfileDealStoreId === storeOption.id,
+                          storeOption.isUnresolved ? "#fecaca" : "#dbeafe"
+                        )}
+                        onClick={() => {
+                          if (storeOption.isUnresolved) {
+                            setRepairingFollowedStoreId(storeOption.id);
+                            setDealFeedMessage("Tap to reconnect this followed store.");
+                            setAppScreen("store");
+                            return;
+                          }
+
+                          setSelectedFollowedStoreForDeals(storeOption.id);
+                        }}
                       >
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           {renderStoreChipIdentity(storeOption.name)}
@@ -17989,7 +18266,11 @@ export default function App() {
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
                         const dealTitle = getDealCardTitle(deal);
                         const dealSubtitle = getDealCardSubtitle(deal);
-                        const storeText = deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id);
+                        const normalizedDealStoreId = String(deal?.store_id || "").trim();
+                        const isDealStoreUnresolved = unresolvedFollowedStoreIdSet.has(normalizedDealStoreId);
+                        const storeText = isDealStoreUnresolved
+                          ? "Store needs reconnect"
+                          : (deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id));
                         const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
                         const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealKey]);
                         const showProofPhoto = Boolean(proofPhotoUrl) && !hasBrokenProofPhoto;
@@ -21529,7 +21810,7 @@ export default function App() {
         </div>
         )}
 
-        {effectiveScreen === "store" && selectedStore ? (
+        {effectiveScreen === "store" && selectedStore && !Boolean(String(repairingFollowedStoreId || "").trim()) ? (
           <div style={{ marginBottom: 14 }}>
             <div style={styles.storeBadgeRow}>
               <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -21578,9 +21859,15 @@ export default function App() {
           </div>
         ) : null}
 
-        {!selectedStore ? (
+        {!selectedStore || Boolean(String(repairingFollowedStoreId || "").trim()) ? (
           <div style={{ ...styles.card, display: effectiveScreen === "store" ? "block" : "none" }}>
             <div style={styles.sectionTitle}>Choose Your Store</div>
+            {Boolean(String(repairingFollowedStoreId || "").trim()) ? (
+              <div style={{ ...styles.infoBox, marginBottom: 12 }}>
+                <div style={{ fontWeight: 800, marginBottom: 4 }}>Store needs reconnect</div>
+                <div style={{ fontSize: 13, color: "#475569" }}>Tap to reconnect this followed store.</div>
+              </div>
+            ) : null}
             <p style={{ fontSize: 15, color: '#475569', marginBottom: 16, lineHeight: 1.5 }}>
               Select the store before scanning so item locations stay accurate.
             </p>
