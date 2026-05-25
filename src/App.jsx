@@ -1651,12 +1651,14 @@ export default function App() {
   const [stores, setStores] = useState([]);
   const [isLoadingStores, setIsLoadingStores] = useState(false);
   const [manualStoreName, setManualStoreName] = useState("");
+  const [storeSearchQuery, setStoreSearchQuery] = useState("");
   const [suggestedStore, setSuggestedStore] = useState(null);
   const [isDetectingStore, setIsDetectingStore] = useState(false);
   const [storeDetectionMessage, setStoreDetectionMessage] = useState("");
   const [userLocation, setUserLocation] = useState(null);
   const [nearbyStores, setNearbyStores] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
+  const [activeStoreLookupPanel, setActiveStoreLookupPanel] = useState("");
   const [isFindingNearbyStores, setIsFindingNearbyStores] = useState(false);
   const [storeLookupTestResult, setStoreLookupTestResult] = useState(null);
   const [storeLookupDebug, setStoreLookupDebug] = useState({
@@ -4549,56 +4551,6 @@ export default function App() {
       );
     });
 
-  const storeSearchQuery = manualStoreName.trim().toLowerCase();
-  const setStoreSearchQuery = setManualStoreName;
-
-  const localStoreOptions = useMemo(() => {
-    const scopedStoredRows = userLocation
-      ? stores.filter((store) => {
-          const distanceMiles = getStoreDistanceMiles(store);
-          return Number.isFinite(distanceMiles) && distanceMiles <= LOCAL_STORE_RADIUS_MILES;
-        })
-      : [];
-    return dedupeStores([
-      ...nearbyStores,
-      ...scopedStoredRows,
-    ]);
-  }, [nearbyStores, stores, userLocation, getStoreDistanceMiles]);
-
-  const localFilteredStores = useMemo(() => storeSearchQuery
-    ? localStoreOptions.filter((s) =>
-        `${s.name || ""} ${s.address || ""} ${s.city || ""} ${s.state || ""} ${s.zip || ""} ${s.postal_code || ""}`
-          .toLowerCase()
-          .includes(storeSearchQuery)
-      )
-    : nearbyStores, [storeSearchQuery, localStoreOptions, nearbyStores]);
-
-  const filteredStores = useMemo(() => {
-    if (!storeSearchQuery) return nearbyStores;
-
-    const queryHasLocationClue = hasLocationClue(storeSearchQuery);
-    const combined = dedupeStores([
-      ...searchResults,
-      ...localFilteredStores,
-    ]);
-
-    if (queryHasLocationClue || !userLocation) {
-      return combined;
-    }
-
-    return combined.filter((store) => {
-      const distanceMiles = getStoreDistanceMiles(store);
-      return Number.isFinite(distanceMiles) && distanceMiles <= LOCAL_STORE_RADIUS_MILES;
-    });
-  }, [
-    storeSearchQuery,
-    searchResults,
-    localFilteredStores,
-    nearbyStores,
-    userLocation,
-    getStoreDistanceMiles,
-  ]);
-
   const getSafeResumeScreen = () => {
     if (shoppingListItems.length > 0) return "cart";
     if (selectedStore?.id) return "store";
@@ -5134,6 +5086,7 @@ export default function App() {
       setSelectedStore(storeWithAddressDetails);
       saveSelectedStoreForCurrentProfile(storeWithAddressDetails);
       setManualStoreName("");
+      setStoreSearchQuery("");
       setSearchResults([]);
       setError("");
     } catch (err) {
@@ -5164,6 +5117,7 @@ export default function App() {
       setSelectedStore(data);
       saveSelectedStoreForCurrentProfile(data);
       setManualStoreName("");
+      setStoreSearchQuery("");
       setError("");
     } catch (err) {
       setError(err.message || "Failed to add store");
@@ -10566,9 +10520,12 @@ export default function App() {
     const trimmedQuery = String(query || "").trim();
 
     if (trimmedQuery.length < 3) {
+      setIsLoadingStores(false);
       setSearchResults([]);
       return;
     }
+
+    setIsLoadingStores(true);
 
     try {
       const builtQuery = buildStoreSearchTextQuery(trimmedQuery);
@@ -10724,8 +10681,44 @@ export default function App() {
       }));
       setStoreDetectionMessage("Store search could not connect. Check signal, then try again, or use a more specific city/state query.");
       setSearchResults([]);
+    } finally {
+      setIsLoadingStores(false);
     }
   };
+
+  useEffect(() => {
+    if (activeStoreLookupPanel !== "search") {
+      if (storeSearchTimeoutRef.current) {
+        clearTimeout(storeSearchTimeoutRef.current);
+        storeSearchTimeoutRef.current = null;
+      }
+      return;
+    }
+
+    const trimmedQuery = String(storeSearchQuery || "").trim();
+
+    if (storeSearchTimeoutRef.current) {
+      clearTimeout(storeSearchTimeoutRef.current);
+      storeSearchTimeoutRef.current = null;
+    }
+
+    if (trimmedQuery.length < 3) {
+      setIsLoadingStores(false);
+      setSearchResults([]);
+      return;
+    }
+
+    storeSearchTimeoutRef.current = setTimeout(() => {
+      handleStoreSearch(trimmedQuery);
+    }, 500);
+
+    return () => {
+      if (storeSearchTimeoutRef.current) {
+        clearTimeout(storeSearchTimeoutRef.current);
+        storeSearchTimeoutRef.current = null;
+      }
+    };
+  }, [storeSearchQuery, activeStoreLookupPanel]);
 
   const searchSharedCatalogItems = async (term) => {
     const trimmedTerm = String(term || "").trim();
@@ -12643,13 +12636,33 @@ export default function App() {
     }
 
     const selectedStoreId = String(selectedStore.id || "").trim();
-    const isAlreadyFollowed = followedStoreIds.some(
-      (storeId) => String(storeId || "").trim() === selectedStoreId
-    );
+    const selectedStoreGooglePlaceId = String(selectedStore?.google_place_id || "").trim();
+    const normalizedFollowedStoreIds = [...new Set((followedStoreIds || [])
+      .map((storeId) => String(storeId || "").trim())
+      .filter(Boolean))];
+
+    const isAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
+      if (selectedStoreId && followedStoreId === selectedStoreId) return true;
+      if (selectedStoreGooglePlaceId && followedStoreId === selectedStoreGooglePlaceId) return true;
+
+      const followedDetails = followedStoreDetailsById?.[followedStoreId];
+      const canonicalId = String(followedDetails?.id || "").trim();
+      const canonicalGooglePlaceId = String(followedDetails?.google_place_id || "").trim();
+      if (selectedStoreId && canonicalId === selectedStoreId) return true;
+      if (selectedStoreGooglePlaceId && canonicalGooglePlaceId === selectedStoreGooglePlaceId) return true;
+      return false;
+    });
 
     if (isAlreadyFollowed) {
-      setDealFeedMessage(`Already following ${selectedStore.name || "store"}.`);
+      setDealFeedMessage("You already follow this store.");
       setError("");
+      return;
+    }
+
+    if (normalizedFollowedStoreIds.length >= 20) {
+      const maxStoresMessage = "You can follow up to 20 stores. Unfollow one before adding another.";
+      setDealFeedMessage(maxStoresMessage);
+      setError(maxStoresMessage);
       return;
     }
 
@@ -12662,11 +12675,13 @@ export default function App() {
         throw new Error("Could not follow this store right now.");
       }
 
-      const isCanonicalAlreadyFollowed = followedStoreIds.some(
-        (storeId) => String(storeId || "").trim() === canonicalSelectedStoreId
-      );
+      const isCanonicalAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
+        if (followedStoreId === canonicalSelectedStoreId) return true;
+        const canonicalId = String(followedStoreDetailsById?.[followedStoreId]?.id || "").trim();
+        return canonicalId === canonicalSelectedStoreId;
+      });
       if (isCanonicalAlreadyFollowed) {
-        setDealFeedMessage(`Already following ${canonicalSelectedStore?.name || selectedStore?.name || "store"}.`);
+        setDealFeedMessage("You already follow this store.");
         setError("");
         return;
       }
@@ -12693,8 +12708,6 @@ export default function App() {
         throw upsertError;
       }
 
-      setSelectedStore(canonicalSelectedStore);
-      saveSelectedStoreForCurrentProfile(canonicalSelectedStore);
       await loadFollowedStores();
       await loadDealPosts();
       setToast({ message: "Store followed. You’ll see deal updates from this store.", type: "success" });
@@ -13273,7 +13286,7 @@ export default function App() {
       const [{ data: postedDeals, error: postedDealsError }, { data: confirmations, error: confirmationsError }] = await Promise.all([
         supabase
           .from("deal_posts")
-          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, expires_at, still_active_count, ended_count, flag_count, stores(name)")
+          .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, expires_at, proof_photo_url, still_active_count, ended_count, flag_count, stores(name)")
           .eq("posted_by", userId)
           .order("created_at", { ascending: false })
           .limit(20),
@@ -18445,10 +18458,15 @@ export default function App() {
                       <div style={{ display: "grid", gap: 6 }}>
                         {myPostedDeals.slice(0, 20).map((deal) => {
                           const dealId = String(deal?.id || "");
+                          const dealPhotoKey = `posted-${dealId || String(deal?.created_at || "unknown")}`;
                           const dealStatus = String(deal?.status || "active").toLowerCase();
                           const statusLabel = profileStatusLabelByKey[dealStatus] || "Active";
                           const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
                           const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                          const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
+                          const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealPhotoKey]);
+                          const showProofPhoto = Boolean(proofPhotoUrl) && !hasBrokenProofPhoto;
+                          const proofPhotoAlt = deal?.display_title || deal?.product_name || "Deal proof photo";
                           const canRemoveExpiredDeal =
                             String(currentUserProfile?.id || "").trim() === String(deal?.posted_by || "").trim() &&
                             isDealExpiredOrEnded(deal);
@@ -18456,6 +18474,20 @@ export default function App() {
 
                           return (
                             <div key={dealId || Math.random()} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#ffffff", boxShadow: "4px 4px 0 #111827" }}>
+                              {showProofPhoto ? (
+                                <img
+                                  src={proofPhotoUrl}
+                                  alt={proofPhotoAlt}
+                                  style={{ width: "100%", maxHeight: 200, objectFit: "cover", borderRadius: 8, border: "3px solid #111827", marginBottom: 8, display: "block", background: "#ffffff" }}
+                                  onError={() => {
+                                    setProfileDealPhotoErrorById((prev) => ({ ...prev, [dealPhotoKey]: true }));
+                                  }}
+                                />
+                              ) : (
+                                <div style={{ fontSize: 11, color: "#475569", marginBottom: 8, fontWeight: 700 }}>
+                                  No proof photo available
+                                </div>
+                              )}
                               <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
                               <div style={{ fontSize: 12, color: "#475569", marginBottom: 2 }}>
                                 {String(deal?.deal_kind || "unknown")} • {statusLabel}
@@ -21958,197 +21990,281 @@ export default function App() {
               Select the store before scanning so item locations stay accurate.
             </p>
 
-            <button
-              onClick={handleDetectStore}
-              disabled={isDetectingStore || isFindingNearbyStores}
-              style={{ ...styles.secondaryButton, width: '100%', marginBottom: 16, minHeight: 48 }}
-            >
-              {isDetectingStore || isFindingNearbyStores ? 'Searching...' : 'Use My Location to Find Stores'}
-            </button>
-
-            {isDevOrDebugMode() ? (
+            <div style={styles.storeLookupActionGrid}>
               <button
                 type="button"
-                onClick={runStoreLookupTest}
-                style={{ ...styles.secondaryButton, width: "100%", marginBottom: 12, minHeight: 42 }}
+                onClick={() => {
+                  setActiveStoreLookupPanel((prev) => (prev === "nearby" ? "" : "nearby"));
+                }}
+                style={{
+                  ...styles.storeLookupActionButton,
+                  ...(activeStoreLookupPanel === "nearby" ? styles.storeLookupActionButtonActive : null),
+                }}
               >
-                Run Store Lookup Test
+                <div style={styles.storeLookupActionTitle}>Find Nearby Stores</div>
+                <div style={styles.storeLookupActionSubtitle}>Use your location to pull local store results.</div>
+                <div style={styles.storeLookupActionBadge}>{activeStoreLookupPanel === "nearby" ? "Open" : "Tap to open"}</div>
               </button>
-            ) : null}
 
-            {storeLookupTestResult ? (
-              <div style={{ ...styles.infoBox, marginBottom: 16 }}>
-                <div style={{ fontWeight: 800, marginBottom: 6 }}>Store Lookup Test</div>
-                <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
-                  <div>Status: {storeLookupTestResult.status}</div>
-                  <div>Transport: {storeLookupTestResult.transport || "n/a"}</div>
-                  <div>Project Ref: {storeLookupTestResult.projectRef || "n/a"}</div>
-                  <div>Stores: {storeLookupTestResult.storesCount}</div>
-                  <div>First store: {storeLookupTestResult.firstStoreName || "n/a"}</div>
-                  <div>Address: {storeLookupTestResult.firstStoreAddress || "n/a"}</div>
-                  <div>
-                    Coordinates: {storeLookupTestResult.firstStoreLatitude != null && storeLookupTestResult.firstStoreLongitude != null
-                      ? `${storeLookupTestResult.firstStoreLatitude}, ${storeLookupTestResult.firstStoreLongitude}`
-                      : "n/a"}
-                  </div>
-                  {storeLookupTestResult.errorMessage ? <div>Error: {storeLookupTestResult.errorMessage}</div> : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveStoreLookupPanel((prev) => (prev === "search" ? "" : "search"));
+                }}
+                style={{
+                  ...styles.storeLookupActionButton,
+                  ...(activeStoreLookupPanel === "search" ? styles.storeLookupActionButtonActive : null),
+                }}
+              >
+                <div style={styles.storeLookupActionTitle}>Search Stores</div>
+                <div style={styles.storeLookupActionSubtitle}>Search by store name, city, state, or address.</div>
+                <div style={styles.storeLookupActionBadge}>{activeStoreLookupPanel === "search" ? "Open" : "Tap to open"}</div>
+              </button>
+            </div>
+
+            {activeStoreLookupPanel === "nearby" ? (
+              <div style={{ ...styles.storeLookupPanel, ...styles.storeLookupPanelNearby }}>
+                <div style={styles.storeLookupPanelHeader}>
+                  <div style={styles.storeLookupPanelTitle}>Nearby Stores</div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveStoreLookupPanel("")}
+                    style={styles.storeLookupPanelCloseButton}
+                  >
+                    Close
+                  </button>
                 </div>
-                {storeLookupTestResult.debugDetail ? (
-                  <pre style={{ marginTop: 8, whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 10, color: "#64748b" }}>
-                    {storeLookupTestResult.debugDetail}
-                  </pre>
+
+                <button
+                  onClick={handleDetectStore}
+                  disabled={isDetectingStore || isFindingNearbyStores}
+                  style={{ ...styles.secondaryButton, width: "100%", marginBottom: 12, minHeight: 48 }}
+                >
+                  {isDetectingStore || isFindingNearbyStores ? "Searching..." : "Use My Location"}
+                </button>
+
+                {isDevOrDebugMode() ? (
+                  <button
+                    type="button"
+                    onClick={runStoreLookupTest}
+                    style={{ ...styles.secondaryButton, width: "100%", marginBottom: 12, minHeight: 42 }}
+                  >
+                    Run Store Lookup Test
+                  </button>
+                ) : null}
+
+                {storeLookupTestResult ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>
+                    <div style={{ fontWeight: 800, marginBottom: 6 }}>Store Lookup Test</div>
+                    <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
+                      <div>Status: {storeLookupTestResult.status}</div>
+                      <div>Transport: {storeLookupTestResult.transport || "n/a"}</div>
+                      <div>Project Ref: {storeLookupTestResult.projectRef || "n/a"}</div>
+                      <div>Stores: {storeLookupTestResult.storesCount}</div>
+                      <div>First store: {storeLookupTestResult.firstStoreName || "n/a"}</div>
+                      <div>Address: {storeLookupTestResult.firstStoreAddress || "n/a"}</div>
+                      <div>
+                        Coordinates: {storeLookupTestResult.firstStoreLatitude != null && storeLookupTestResult.firstStoreLongitude != null
+                          ? `${storeLookupTestResult.firstStoreLatitude}, ${storeLookupTestResult.firstStoreLongitude}`
+                          : "n/a"}
+                      </div>
+                      {storeLookupTestResult.errorMessage ? <div>Error: {storeLookupTestResult.errorMessage}</div> : null}
+                    </div>
+                    {storeLookupTestResult.debugDetail ? (
+                      <pre style={{ marginTop: 8, whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 10, color: "#64748b" }}>
+                        {storeLookupTestResult.debugDetail}
+                      </pre>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {storeDetectionMessage ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{storeDetectionMessage}</div>
+                ) : null}
+
+                {nearbyStores.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {nearbyStores.map((s, idx) => (
+                      <button
+                        key={s.google_place_id ?? s.id ?? idx}
+                        onClick={() => {
+                          const localStore = {
+                            id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
+                            name: s.name,
+                            address: s.address ?? null,
+                            city: s.city ?? null,
+                            state: s.state ?? null,
+                            zip: s.zip ?? null,
+                            postal_code: s.postal_code ?? null,
+                            latitude: s.latitude ?? null,
+                            longitude: s.longitude ?? null,
+                            google_place_id: s.google_place_id ?? null,
+                          };
+
+                          console.info("STORE NEARBY: selected without DB upsert", localStore);
+                          handlePickStore(localStore);
+                        }}
+                        style={styles.storeOptionButton}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", flex: 1, gap: 2 }}>
+                          <span style={{ fontWeight: 700 }}>{s.name}</span>
+                          <span style={{ fontSize: 12, color: "#64748b" }}>{getStoreAddressSubtitle(s)}</span>
+                        </div>
+                        {s.distance_miles != null ? (
+                          <span style={{ fontSize: 13, color: "#3b82f6", fontWeight: 700, whiteSpace: "nowrap", marginLeft: 8 }}>
+                            {s.distance_miles.toFixed(1)} mi
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>
+                    Tap Use My Location to load nearby store results.
+                  </div>
+                )}
+
+                {suggestedStore ? (
+                  <div style={{ ...styles.suggestedStoreCard, marginTop: 12, marginBottom: 0 }}>
+                    <div style={styles.suggestedStoreTitle}>Are you at {suggestedStore.name}?</div>
+                    <div style={{ fontSize: 13, color: '#64748b', marginBottom: 12 }}>
+                      {getStoreAddressSubtitle(suggestedStore)}
+                    </div>
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button
+                        onClick={() => {
+                          console.info("STORE DETECT: confirmed suggested store", suggestedStore);
+                          handlePickStore(suggestedStore);
+                          setSuggestedStore(null);
+                        }}
+                        style={{ ...styles.confirmButton, flex: 1, minHeight: 44 }}
+                      >
+                        Yes, use this store
+                      </button>
+                      <button
+                        onClick={() => setSuggestedStore(null)}
+                        style={{ ...styles.editButton, flex: 1, minHeight: 44 }}
+                      >
+                        No, choose manually
+                      </button>
+                    </div>
+                  </div>
                 ) : null}
               </div>
             ) : null}
 
-            {storeDetectionMessage ? (
-              <div style={{ ...styles.infoBox, marginBottom: 16 }}>{storeDetectionMessage}</div>
-            ) : null}
-
-            {nearbyStores.length > 0 && (
-              <>
-                <div style={{ ...styles.sectionTitle, fontSize: 15, marginBottom: 10 }}>Nearby Stores</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-                  {nearbyStores.map((s, idx) => (
-                    <button
-                      key={s.google_place_id ?? s.id ?? idx}
-                      onClick={() => {
-                        const localStore = {
-                          id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
-                          name: s.name,
-                          address: s.address ?? null,
-                          city: s.city ?? null,
-                          state: s.state ?? null,
-                          zip: s.zip ?? null,
-                          postal_code: s.postal_code ?? null,
-                          latitude: s.latitude ?? null,
-                          longitude: s.longitude ?? null,
-                          google_place_id: s.google_place_id ?? null,
-                        };
-
-                        console.info("STORE NEARBY: selected without DB upsert", localStore);
-                        handlePickStore(localStore);
-                      }}
-                      style={styles.storeOptionButton}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', flex: 1, gap: 2 }}>
-                        <span style={{ fontWeight: 700 }}>{s.name}</span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>{getStoreAddressSubtitle(s)}</span>
-                      </div>
-                      {s.distance_miles != null ? (
-                        <span style={{ fontSize: 13, color: '#3b82f6', fontWeight: 700, whiteSpace: 'nowrap', marginLeft: 8 }}>
-                          {s.distance_miles.toFixed(1)} mi
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {suggestedStore && (
-              <div style={styles.suggestedStoreCard}>
-                <div style={styles.suggestedStoreTitle}>Are you at {suggestedStore.name}?</div>
-                <div style={{ fontSize: 13, color: '#64748b', marginBottom: 12 }}>
-                  {getStoreAddressSubtitle(suggestedStore)}
-                </div>
-                <div style={{ display: 'flex', gap: 10 }}>
+            {activeStoreLookupPanel === "search" ? (
+              <div style={{ ...styles.storeLookupPanel, ...styles.storeLookupPanelSearch }}>
+                <div style={styles.storeLookupPanelHeader}>
+                  <div style={styles.storeLookupPanelTitle}>Search Stores</div>
                   <button
-                    onClick={() => {
-                      console.info("STORE DETECT: confirmed suggested store", suggestedStore);
-                      handlePickStore(suggestedStore);
-                      setSuggestedStore(null);
-                    }}
-                    style={{ ...styles.confirmButton, flex: 1, minHeight: 44 }}
+                    type="button"
+                    onClick={() => setActiveStoreLookupPanel("")}
+                    style={styles.storeLookupPanelCloseButton}
                   >
-                    Yes, use this store
-                  </button>
-                  <button
-                    onClick={() => setSuggestedStore(null)}
-                    style={{ ...styles.editButton, flex: 1, minHeight: 44 }}
-                  >
-                    No, choose manually
+                    Close
                   </button>
                 </div>
-              </div>
-            )}
+                <label style={styles.label}>Search stores</label>
+                <input
+                  type="text"
+                  value={storeSearchQuery}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setManualStoreName(value);
+                    setStoreSearchQuery(value);
+                  }}
+                  placeholder="Search store, city, state, or address — e.g. BJ’s Massachusetts"
+                  style={{ ...styles.input, marginBottom: 12 }}
+                />
 
-            <label style={styles.label}>Search stores</label>
-            <input
-              type="text"
-              value={manualStoreName}
-              onChange={(e) => {
-                const value = e.target.value;
-                setStoreSearchQuery(value);
-                setSearchResults([]);
-                if (storeSearchTimeoutRef.current) {
-                  clearTimeout(storeSearchTimeoutRef.current);
-                }
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmedQuery = String(storeSearchQuery || "").trim();
+                    if (storeSearchTimeoutRef.current) {
+                      clearTimeout(storeSearchTimeoutRef.current);
+                      storeSearchTimeoutRef.current = null;
+                    }
+                    if (trimmedQuery.length < 3) {
+                      setSearchResults([]);
+                      return;
+                    }
+                    handleStoreSearch(trimmedQuery);
+                  }}
+                  disabled={isLoadingStores || String(storeSearchQuery || "").trim().length < 3}
+                  style={{ ...styles.secondaryButton, width: "100%", minHeight: 42, marginBottom: 12 }}
+                >
+                  {isLoadingStores ? "Searching..." : "Search"}
+                </button>
 
-                storeSearchTimeoutRef.current = setTimeout(() => {
-                  handleStoreSearch(value);
-                }, 500);
-              }}
-              placeholder="Search store, city, state, or address — e.g. BJ’s Massachusetts"
-              style={{ ...styles.input, marginBottom: 12 }}
-            />
+                {storeDetectionMessage ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{storeDetectionMessage}</div>
+                ) : null}
 
-            {isLoadingStores ? (
-              <div style={styles.infoBox}>Loading stores...</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
-                {filteredStores.map((s, idx) => (
-                  <button
-                    key={s.google_place_id ?? s.id ?? `${s.name}-${idx}`}
-                    onClick={() => {
-                      const localStore = {
-                        id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
-                        name: s.name,
-                        address: s.address ?? null,
-                        city: s.city ?? null,
-                        state: s.state ?? null,
-                        zip: s.zip ?? null,
-                        postal_code: s.postal_code ?? null,
-                        latitude: s.latitude ?? null,
-                        longitude: s.longitude ?? null,
-                        google_place_id: s.google_place_id ?? null,
-                      };
+                {isLoadingStores ? (
+                  <div style={styles.infoBox}>Loading stores...</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {searchResults.map((s, idx) => (
+                      <button
+                        key={s.google_place_id ?? s.id ?? `${s.name}-${idx}`}
+                        onClick={() => {
+                          const localStore = {
+                            id: s.id ?? s.google_place_id ?? `${s.name}-${s.latitude}-${s.longitude}`,
+                            name: s.name,
+                            address: s.address ?? null,
+                            city: s.city ?? null,
+                            state: s.state ?? null,
+                            zip: s.zip ?? null,
+                            postal_code: s.postal_code ?? null,
+                            latitude: s.latitude ?? null,
+                            longitude: s.longitude ?? null,
+                            google_place_id: s.google_place_id ?? null,
+                          };
 
-                      console.info("STORE SEARCH: selected store option", localStore);
-                      handlePickStore(localStore);
-                    }}
-                    style={styles.storeOptionButton}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
-                      <span style={{ fontWeight: 700 }}>{s.name}</span>
-                      <span style={{ fontSize: 13, color: '#64748b' }}>
-                        {getStoreAddressSubtitle(s)}
-                      </span>
-                    </div>
-                    {s.distance_miles != null ? (
-                      <span style={{ fontSize: 13, color: '#3b82f6', fontWeight: 700, marginLeft: "auto" }}>
-                        {s.distance_miles.toFixed(1)} mi
-                      </span>
+                          console.info("STORE SEARCH: selected store option", localStore);
+                          handlePickStore(localStore);
+                        }}
+                        style={styles.storeOptionButton}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+                          <span style={{ fontWeight: 700 }}>{s.name}</span>
+                          <span style={{ fontSize: 13, color: "#64748b" }}>
+                            {getStoreAddressSubtitle(s)}
+                          </span>
+                        </div>
+                        {s.distance_miles != null ? (
+                          <span style={{ fontSize: 13, color: "#3b82f6", fontWeight: 700, marginLeft: "auto" }}>
+                            {s.distance_miles.toFixed(1)} mi
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+
+                    {String(storeSearchQuery || "").trim() && searchResults.length === 0 && storeLookupDebug.stage !== "search_lookup_failed" ? (
+                      <>
+                        <button
+                          onClick={handleCreateManualStore}
+                          style={{ ...styles.storeOptionButton, borderStyle: "dashed", color: "#2563eb" }}
+                        >
+                          <span style={{ fontWeight: 700 }}>Use "{manualStoreName.trim()}" as my store</span>
+                        </button>
+                        <div style={{ fontSize: 14, color: "#94a3b8", marginTop: 4 }}>
+                          No matching stores found. Try adding a city/state, such as “BJ’s Massachusetts,” or use the option above to add it manually.
+                        </div>
+                      </>
                     ) : null}
-                  </button>
-                ))}
 
-                {storeSearchQuery && filteredStores.length === 0 && storeLookupDebug.stage !== "search_lookup_failed" && (
-                  <button
-                    onClick={handleCreateManualStore}
-                    style={{ ...styles.storeOptionButton, borderStyle: 'dashed', color: '#2563eb' }}
-                  >
-                    <span style={{ fontWeight: 700 }}>Use "{manualStoreName.trim()}" as my store</span>
-                  </button>
-                )}
-
-                {storeSearchQuery && filteredStores.length === 0 && storeLookupDebug.stage !== "search_lookup_failed" && (
-                  <div style={{ fontSize: 14, color: '#94a3b8', marginTop: 4 }}>
-                    No matching stores found. Try adding a city/state, such as “BJ’s Massachusetts,” or use the option above to add it manually.
+                    {!String(storeSearchQuery || "").trim() ? (
+                      <div style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>
+                        Enter a store, city, state, or address to search.
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             {error ? <div style={styles.errorBox}>{error}</div> : null}
           </div>
@@ -25636,6 +25752,94 @@ const styles = {
     padding: "6px 14px",
     cursor: "pointer",
     boxShadow: NEO_SHADOW_SM,
+    textTransform: "uppercase",
+  },
+  storeLookupActionGrid: {
+    display: "grid",
+    gap: 10,
+    marginBottom: 14,
+  },
+  storeLookupActionButton: {
+    width: "100%",
+    borderRadius: 10,
+    border: NEO_BORDER,
+    background: "#ffffff",
+    color: "#111827",
+    cursor: "pointer",
+    boxShadow: NEO_SHADOW_SM,
+    textAlign: "left",
+    padding: "12px 14px",
+    minHeight: 88,
+    display: "flex",
+    flexDirection: "column",
+    gap: 5,
+  },
+  storeLookupActionButtonActive: {
+    background: "#f8fafc",
+    border: NEO_BORDER,
+  },
+  storeLookupActionTitle: {
+    fontSize: 15,
+    fontWeight: 900,
+    color: "#111827",
+    textTransform: "uppercase",
+    letterSpacing: "0.02em",
+  },
+  storeLookupActionSubtitle: {
+    fontSize: 13,
+    color: "#475569",
+    fontWeight: 700,
+    lineHeight: 1.4,
+  },
+  storeLookupActionBadge: {
+    alignSelf: "flex-start",
+    border: NEO_BORDER_SM,
+    background: "#ffffff",
+    color: "#111827",
+    borderRadius: 999,
+    padding: "3px 10px",
+    fontSize: 11,
+    fontWeight: 900,
+    textTransform: "uppercase",
+    letterSpacing: "0.04em",
+    marginTop: 2,
+  },
+  storeLookupPanel: {
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  storeLookupPanelNearby: {
+    border: "2px solid #dbeafe",
+    background: "#f8fbff",
+  },
+  storeLookupPanelSearch: {
+    border: "2px solid #dcfce7",
+    background: "#f8fff9",
+  },
+  storeLookupPanelHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 8,
+  },
+  storeLookupPanelTitle: {
+    fontSize: 14,
+    fontWeight: 800,
+    color: "#111827",
+    textTransform: "uppercase",
+  },
+  storeLookupPanelCloseButton: {
+    border: NEO_BORDER_SM,
+    borderRadius: 6,
+    background: "#ffffff",
+    color: "#111827",
+    minHeight: 30,
+    padding: "0 10px",
+    fontSize: 12,
+    fontWeight: 900,
+    cursor: "pointer",
     textTransform: "uppercase",
   },
   storeOptionButton: {
