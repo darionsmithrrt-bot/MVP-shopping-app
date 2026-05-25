@@ -22093,30 +22093,6 @@ export default function App() {
               style={{ ...styles.input, marginBottom: 12 }}
             />
 
-            {storeLookupDebug.stage !== "idle" ? (
-              <div style={{ ...styles.infoBox, marginBottom: 16, fontSize: 11, color: "#475569" }}>
-                <div style={{ fontWeight: 800, marginBottom: 6 }}>
-                  {storeLookupDebug.stage === "lookup_failed" && storeLookupDebug.nearbyFunctionCalled && storeLookupDebug.latitude != null
-                    ? "Store lookup: lookup_failed | Location found, nearby-stores failed"
-                    : `Store lookup: ${storeLookupDebug.stage}${Number.isFinite(Number(storeLookupDebug.accuracy)) ? ` | Accuracy: ${Math.round(Number(storeLookupDebug.accuracy))}m` : ""}`}
-                </div>
-                {[
-                  ["supabaseUrlHost", storeLookupDebug.supabaseUrlHost],
-                  ["projectRef", storeLookupDebug.projectRef],
-                  ["transport", storeLookupDebug.transport],
-                  ["nearbyFunctionCalled", String(storeLookupDebug.nearbyFunctionCalled)],
-                  ["nearbyFunctionReturned", String(storeLookupDebug.nearbyFunctionReturned)],
-                  ["rawStoreCount", String(storeLookupDebug.rawStoreCount ?? 0)],
-                  ["errorMessage", storeLookupDebug.errorMessage || ""],
-                  ["debugDetail", storeLookupDebug.debugDetail || ""],
-                ].map(([label, value]) => (
-                  <div key={label} style={{ wordBreak: "break-word" }}>
-                    <strong>{label}:</strong> {value || "n/a"}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
             {isLoadingStores ? (
               <div style={styles.infoBox}>Loading stores...</div>
             ) : (
