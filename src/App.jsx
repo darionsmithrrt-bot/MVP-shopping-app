@@ -1323,6 +1323,7 @@ export default function App() {
   const aiAutoAddGuardRef = useRef({ fingerprint: "", timestamp: 0 });
   const transitionTimeoutRef = useRef(null);
   const storeSearchTimeoutRef = useRef(null);
+  const profileStoreSearchTimeoutRef = useRef(null);
   const priceInputRef = useRef(null);
   const priceConfirmationCardRef = useRef(null);
   const aisleInputRef = useRef(null);
@@ -1583,6 +1584,9 @@ export default function App() {
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
   const [showContributorIdentityPicker, setShowContributorIdentityPicker] = useState(false);
   const [activeProfilePanel, setActiveProfilePanel] = useState("");
+  const [showProfileAddStorePanel, setShowProfileAddStorePanel] = useState(false);
+  const [profileAddStoreMode, setProfileAddStoreMode] = useState("");
+  const [profileStoreSearchQuery, setProfileStoreSearchQuery] = useState("");
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
   const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
@@ -3627,6 +3631,9 @@ export default function App() {
       }
       if (storeSearchTimeoutRef.current) {
         clearTimeout(storeSearchTimeoutRef.current);
+      }
+      if (profileStoreSearchTimeoutRef.current) {
+        clearTimeout(profileStoreSearchTimeoutRef.current);
       }
       stopScanner();
     };
@@ -10732,6 +10739,58 @@ export default function App() {
     };
   }, [storeSearchQuery, activeStoreLookupPanel]);
 
+  useEffect(() => {
+    if (
+      activeScreen !== "profile" ||
+      activeProfilePanel !== "stores" ||
+      !showProfileAddStorePanel ||
+      profileAddStoreMode !== "search"
+    ) {
+      if (profileStoreSearchTimeoutRef.current) {
+        clearTimeout(profileStoreSearchTimeoutRef.current);
+        profileStoreSearchTimeoutRef.current = null;
+      }
+      return;
+    }
+
+    const trimmedQuery = String(profileStoreSearchQuery || "").trim();
+
+    if (profileStoreSearchTimeoutRef.current) {
+      clearTimeout(profileStoreSearchTimeoutRef.current);
+      profileStoreSearchTimeoutRef.current = null;
+    }
+
+    if (trimmedQuery.length < 3) {
+      setIsLoadingStores(false);
+      setSearchResults([]);
+      setSearchStoreMessage("");
+      return;
+    }
+
+    profileStoreSearchTimeoutRef.current = setTimeout(() => {
+      handleStoreSearch(trimmedQuery);
+    }, 500);
+
+    return () => {
+      if (profileStoreSearchTimeoutRef.current) {
+        clearTimeout(profileStoreSearchTimeoutRef.current);
+        profileStoreSearchTimeoutRef.current = null;
+      }
+    };
+  }, [
+    activeScreen,
+    activeProfilePanel,
+    showProfileAddStorePanel,
+    profileAddStoreMode,
+    profileStoreSearchQuery,
+  ]);
+
+  useEffect(() => {
+    if (activeScreen === "profile" && activeProfilePanel === "stores") return;
+    setShowProfileAddStorePanel(false);
+    setProfileAddStoreMode("");
+  }, [activeScreen, activeProfilePanel]);
+
   const searchSharedCatalogItems = async (term) => {
     const trimmedTerm = String(term || "").trim();
     if (trimmedTerm.length < 2) {
@@ -12728,6 +12787,136 @@ export default function App() {
     } catch (err) {
       console.warn("FOLLOW_STORE_ERROR", err?.message || err);
       setDealFeedMessage("Could not follow this store right now.");
+    } finally {
+      setIsSavingStoreSubscription(false);
+    }
+  };
+
+  const handleFollowStoreFromProfile = async (store) => {
+    const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!isVerifiedUser || !verifiedUserId) {
+      const message = "Sign in to follow stores and receive deal updates.";
+      setDealFeedMessage(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    const candidateStoreId = String(store?.id || "").trim();
+    const candidateGooglePlaceId = String(store?.google_place_id || "").trim();
+    if (!candidateStoreId && !candidateGooglePlaceId) {
+      const message = "Select a store first.";
+      setDealFeedMessage(message);
+      setError(message);
+      return;
+    }
+
+    const normalizedFollowedStoreIds = [...new Set((followedStoreIds || [])
+      .map((storeId) => String(storeId || "").trim())
+      .filter(Boolean))];
+
+    const isAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
+      if (candidateStoreId && followedStoreId === candidateStoreId) return true;
+      if (candidateGooglePlaceId && followedStoreId === candidateGooglePlaceId) return true;
+
+      const followedDetails = followedStoreDetailsById?.[followedStoreId];
+      const canonicalId = String(followedDetails?.id || "").trim();
+      const canonicalGooglePlaceId = String(followedDetails?.google_place_id || "").trim();
+      if (candidateStoreId && canonicalId === candidateStoreId) return true;
+      if (candidateGooglePlaceId && canonicalGooglePlaceId === candidateGooglePlaceId) return true;
+      return false;
+    });
+
+    if (isAlreadyFollowed) {
+      const alreadyFollowedMessage = "You already follow this store.";
+      if (profileAddStoreMode === "nearby") {
+        setNearbyStoreMessage(alreadyFollowedMessage);
+      } else {
+        setSearchStoreMessage(alreadyFollowedMessage);
+      }
+      setDealFeedMessage(alreadyFollowedMessage);
+      setError("");
+      return;
+    }
+
+    if (normalizedFollowedStoreIds.length >= 20) {
+      const maxStoresMessage = "You can follow up to 20 stores. Unfollow one before adding another.";
+      if (profileAddStoreMode === "nearby") {
+        setNearbyStoreMessage(maxStoresMessage);
+      } else {
+        setSearchStoreMessage(maxStoresMessage);
+      }
+      setDealFeedMessage(maxStoresMessage);
+      setError(maxStoresMessage);
+      return;
+    }
+
+    setIsSavingStoreSubscription(true);
+    try {
+      const canonicalSelectedStore = await resolveCanonicalStoreForSubscription(store);
+      const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
+
+      if (!canonicalSelectedStoreId || !isUuid(canonicalSelectedStoreId)) {
+        throw new Error("Could not follow this store right now.");
+      }
+
+      const isCanonicalAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
+        if (followedStoreId === canonicalSelectedStoreId) return true;
+        const canonicalId = String(followedStoreDetailsById?.[followedStoreId]?.id || "").trim();
+        return canonicalId === canonicalSelectedStoreId;
+      });
+      if (isCanonicalAlreadyFollowed) {
+        const alreadyFollowedMessage = "You already follow this store.";
+        if (profileAddStoreMode === "nearby") {
+          setNearbyStoreMessage(alreadyFollowedMessage);
+        } else {
+          setSearchStoreMessage(alreadyFollowedMessage);
+        }
+        setDealFeedMessage(alreadyFollowedMessage);
+        setError("");
+        return;
+      }
+
+      const payload = {
+        user_id: verifiedUserId,
+        store_id: canonicalSelectedStoreId,
+      };
+
+      const { error: upsertError } = await supabase
+        .from("store_subscriptions")
+        .upsert([payload], {
+          onConflict: "user_id,store_id",
+          ignoreDuplicates: false,
+        });
+
+      if (upsertError) {
+        throw upsertError;
+      }
+
+      await loadFollowedStores();
+      await loadDealPosts();
+
+      const addedStoreMessage = `Added ${canonicalSelectedStore?.name || store?.name || "store"} to My Stores.`;
+      if (profileAddStoreMode === "nearby") {
+        setNearbyStoreMessage(addedStoreMessage);
+      } else {
+        setSearchStoreMessage(addedStoreMessage);
+      }
+      setToast({ message: addedStoreMessage, type: "success" });
+      setDealFeedMessage(addedStoreMessage);
+      setError("");
+      setShowProfileAddStorePanel(false);
+      setProfileAddStoreMode("");
+    } catch (err) {
+      const failureMessage = "Could not follow this store right now.";
+      console.warn("FOLLOW_STORE_FROM_PROFILE_ERROR", err?.message || err);
+      if (profileAddStoreMode === "nearby") {
+        setNearbyStoreMessage(failureMessage);
+      } else {
+        setSearchStoreMessage(failureMessage);
+      }
+      setDealFeedMessage(failureMessage);
+      setError("");
     } finally {
       setIsSavingStoreSubscription(false);
     }
@@ -18198,10 +18387,199 @@ export default function App() {
 
           {activeProfilePanel === "stores" ? (
             <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", marginBottom: 6, textTransform: "uppercase" }}>My Stores</div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: "#1e40af", textTransform: "uppercase" }}>My Stores</div>
+                <button
+                  type="button"
+                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 32, padding: "4px 12px", marginBottom: 0 }}
+                  onClick={() => {
+                    setShowProfileAddStorePanel((prev) => !prev);
+                    setProfileAddStoreMode((prev) => (prev ? prev : "search"));
+                  }}
+                >
+                  {showProfileAddStorePanel ? "Close Add Store" : "Add Store"}
+                </button>
+              </div>
               <div style={{ fontSize: 12, color: "#334155", fontWeight: 700, marginBottom: 8 }}>
                 Followed stores: {followedStoresCount}
               </div>
+
+              {showProfileAddStorePanel ? (
+                <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "10px 12px", marginBottom: 10 }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        ...styles.secondaryButton,
+                        width: "auto",
+                        minHeight: 34,
+                        padding: "4px 12px",
+                        marginBottom: 0,
+                        background: profileAddStoreMode === "search" ? "#dcfce7" : "#ffffff",
+                      }}
+                      onClick={() => setProfileAddStoreMode("search")}
+                    >
+                      Search Stores
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...styles.secondaryButton,
+                        width: "auto",
+                        minHeight: 34,
+                        padding: "4px 12px",
+                        marginBottom: 0,
+                        background: profileAddStoreMode === "nearby" ? "#dbeafe" : "#ffffff",
+                      }}
+                      onClick={() => setProfileAddStoreMode("nearby")}
+                    >
+                      Nearby Stores
+                    </button>
+                  </div>
+
+                  {profileAddStoreMode === "search" ? (
+                    <>
+                      <input
+                        type="text"
+                        value={profileStoreSearchQuery}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setProfileStoreSearchQuery(value);
+                          if (!String(value || "").trim()) {
+                            setSearchResults([]);
+                            setSearchStoreMessage("");
+                          }
+                        }}
+                        placeholder="Search store, city, state, or address"
+                        style={{ ...styles.input, marginBottom: 8 }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmedQuery = String(profileStoreSearchQuery || "").trim();
+                          if (profileStoreSearchTimeoutRef.current) {
+                            clearTimeout(profileStoreSearchTimeoutRef.current);
+                            profileStoreSearchTimeoutRef.current = null;
+                          }
+                          if (trimmedQuery.length < 3) {
+                            setSearchResults([]);
+                            setSearchStoreMessage("");
+                            return;
+                          }
+                          handleStoreSearch(trimmedQuery);
+                        }}
+                        disabled={isLoadingStores || String(profileStoreSearchQuery || "").trim().length < 3}
+                        style={{ ...styles.secondaryButton, width: "100%", minHeight: 34, marginBottom: 8 }}
+                      >
+                        {isLoadingStores ? "Searching..." : "Search"}
+                      </button>
+                      {searchStoreMessage ? (
+                        <div style={{ ...styles.infoBox, marginBottom: 8 }}>{searchStoreMessage}</div>
+                      ) : null}
+                      {isLoadingStores ? (
+                        <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginBottom: 8 }}>Loading stores...</div>
+                      ) : null}
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {searchResults.map((storeResult, idx) => {
+                          const localStore = {
+                            id: storeResult.id ?? storeResult.google_place_id ?? `${storeResult.name}-${storeResult.latitude}-${storeResult.longitude}`,
+                            name: storeResult.name,
+                            address: storeResult.address ?? null,
+                            city: storeResult.city ?? null,
+                            state: storeResult.state ?? null,
+                            zip: storeResult.zip ?? null,
+                            postal_code: storeResult.postal_code ?? null,
+                            latitude: storeResult.latitude ?? null,
+                            longitude: storeResult.longitude ?? null,
+                            google_place_id: storeResult.google_place_id ?? null,
+                          };
+
+                          return (
+                            <div key={storeResult.google_place_id ?? storeResult.id ?? `${storeResult.name}-${idx}`} style={{ border: "2px solid #111827", borderRadius: 8, background: "#f8fafc", padding: "8px 10px" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: 13, fontWeight: 900, color: "#111827" }}>{storeResult.name}</div>
+                                  <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
+                                    {getStoreAddressSubtitle(storeResult)}
+                                  </div>
+                                  {storeResult.distance_miles != null ? (
+                                    <div style={{ fontSize: 11, color: "#2563eb", fontWeight: 800 }}>{storeResult.distance_miles.toFixed(1)} mi</div>
+                                  ) : null}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleFollowStoreFromProfile(localStore)}
+                                  disabled={isSavingStoreSubscription}
+                                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 30, padding: "4px 10px", marginBottom: 0 }}
+                                >
+                                  {isSavingStoreSubscription ? "Adding..." : "Add"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : null}
+
+                  {profileAddStoreMode === "nearby" ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleDetectStore}
+                        disabled={isDetectingStore || isFindingNearbyStores}
+                        style={{ ...styles.secondaryButton, width: "100%", minHeight: 36, marginBottom: 8 }}
+                      >
+                        {isDetectingStore || isFindingNearbyStores ? "Searching..." : "Use My Location"}
+                      </button>
+                      {nearbyStoreMessage ? (
+                        <div style={{ ...styles.infoBox, marginBottom: 8 }}>{nearbyStoreMessage}</div>
+                      ) : null}
+                      <div style={{ display: "grid", gap: 6 }}>
+                        {nearbyStores.map((storeResult, idx) => {
+                          const localStore = {
+                            id: storeResult.id ?? storeResult.google_place_id ?? `${storeResult.name}-${storeResult.latitude}-${storeResult.longitude}`,
+                            name: storeResult.name,
+                            address: storeResult.address ?? null,
+                            city: storeResult.city ?? null,
+                            state: storeResult.state ?? null,
+                            zip: storeResult.zip ?? null,
+                            postal_code: storeResult.postal_code ?? null,
+                            latitude: storeResult.latitude ?? null,
+                            longitude: storeResult.longitude ?? null,
+                            google_place_id: storeResult.google_place_id ?? null,
+                          };
+
+                          return (
+                            <div key={storeResult.google_place_id ?? storeResult.id ?? idx} style={{ border: "2px solid #111827", borderRadius: 8, background: "#f8fafc", padding: "8px 10px" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: 13, fontWeight: 900, color: "#111827" }}>{storeResult.name}</div>
+                                  <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>
+                                    {getStoreAddressSubtitle(storeResult)}
+                                  </div>
+                                  {storeResult.distance_miles != null ? (
+                                    <div style={{ fontSize: 11, color: "#2563eb", fontWeight: 800 }}>{storeResult.distance_miles.toFixed(1)} mi</div>
+                                  ) : null}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleFollowStoreFromProfile(localStore)}
+                                  disabled={isSavingStoreSubscription}
+                                  style={{ ...styles.secondaryButton, width: "auto", minHeight: 30, padding: "4px 10px", marginBottom: 0 }}
+                                >
+                                  {isSavingStoreSubscription ? "Adding..." : "Add"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+
               {followedStoreOptions.length > 0 ? (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                   <button
