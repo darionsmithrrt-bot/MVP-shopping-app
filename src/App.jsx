@@ -13317,6 +13317,7 @@ export default function App() {
           ...(data?.store || {}),
         },
         subscription: data?.subscription || null,
+        diagnostics: data?.diagnostics || null,
       };
     } catch (err) {
       if (err && typeof err === "object" && ("stage" in err || "message" in err)) {
@@ -13414,11 +13415,53 @@ export default function App() {
         google_place_id: String(canonicalSelectedStore?.google_place_id || selectedStore?.google_place_id || "").trim() || null,
       });
 
-      await loadFollowedStores();
-      await loadDealPosts();
+      setFollowedStoreIds((prev) => {
+        const normalizedPrev = (prev || [])
+          .map((storeId) => String(storeId || "").trim())
+          .filter(Boolean);
+        return [...new Set([...normalizedPrev, canonicalSelectedStoreId])];
+      });
+
+      setFollowedStoreDetailsById((prev) => ({
+        ...prev,
+        [canonicalSelectedStoreId]: {
+          id: canonicalSelectedStoreId,
+          name: String(canonicalSelectedStore?.name || selectedStore?.name || "").trim() || null,
+          address: String(canonicalSelectedStore?.address || selectedStore?.address || "").trim() || null,
+          city: String(canonicalSelectedStore?.city || selectedStore?.city || "").trim() || null,
+          state: String(canonicalSelectedStore?.state || selectedStore?.state || "").trim() || null,
+          zip: String(canonicalSelectedStore?.zip || selectedStore?.zip || "").trim() || null,
+          postal_code: String(canonicalSelectedStore?.postal_code || selectedStore?.postal_code || "").trim() || null,
+          latitude: Number.isFinite(Number(canonicalSelectedStore?.latitude))
+            ? Number(canonicalSelectedStore.latitude)
+            : (Number.isFinite(Number(selectedStore?.latitude)) ? Number(selectedStore.latitude) : null),
+          longitude: Number.isFinite(Number(canonicalSelectedStore?.longitude))
+            ? Number(canonicalSelectedStore.longitude)
+            : (Number.isFinite(Number(selectedStore?.longitude)) ? Number(selectedStore.longitude) : null),
+          google_place_id: String(canonicalSelectedStore?.google_place_id || selectedStore?.google_place_id || "").trim() || null,
+          subscription_store_id: canonicalSelectedStoreId,
+          resolution_source: "selected_store_follow_optimistic",
+        },
+      }));
+
       setToast({ message: "Store followed. You’ll see deal updates from this store.", type: "success" });
       setDealFeedMessage(`Following ${canonicalSelectedStore?.name || selectedStore?.name || "store"}.`);
       setError("");
+
+      void (async () => {
+        try {
+          await Promise.all([loadFollowedStores(), loadDealPosts()]);
+        } catch (refreshError) {
+          const refreshWarningMessage = "Store followed, but the store list refresh had an issue.";
+          console.warn("FOLLOW_STORE_POST_REFRESH_WARNING", {
+            context: "selected_store_follow",
+            error: refreshError,
+            canonical_store_id: canonicalSelectedStoreId,
+          });
+          setToast({ message: refreshWarningMessage, type: "warning" });
+          setDealFeedMessage(refreshWarningMessage);
+        }
+      })();
     } catch (err) {
       console.warn("FOLLOW_STORE_SERVER_ERROR", err);
       setDealFeedMessage("Could not follow this store right now.");
@@ -13546,6 +13589,13 @@ export default function App() {
         subscribed_store_id: canonicalSelectedStoreId,
       });
 
+      setFollowedStoreIds((prev) => {
+        const normalizedPrev = (prev || [])
+          .map((storeId) => String(storeId || "").trim())
+          .filter(Boolean);
+        return [...new Set([...normalizedPrev, canonicalSelectedStoreId])];
+      });
+
       setFollowedStoreDetailsById((prev) => ({
         ...prev,
         [canonicalSelectedStoreId]: {
@@ -13568,9 +13618,6 @@ export default function App() {
         },
       }));
 
-      await loadFollowedStores();
-      await loadDealPosts();
-
       const addedStoreMessage = `Added ${canonicalSelectedStore?.name || store?.name || "store"} to My Stores.`;
       if (profileAddStoreMode === "nearby") {
         setNearbyStoreMessage(addedStoreMessage);
@@ -13582,10 +13629,31 @@ export default function App() {
       setError("");
       setShowProfileAddStorePanel(false);
       setProfileAddStoreMode("");
+
+      void (async () => {
+        try {
+          await Promise.all([loadFollowedStores(), loadDealPosts()]);
+        } catch (refreshError) {
+          const refreshWarningMessage = "Store followed, but the store list refresh had an issue.";
+          console.warn("FOLLOW_STORE_POST_REFRESH_WARNING", {
+            context: "profile_add_store_follow",
+            error: refreshError,
+            canonical_store_id: canonicalSelectedStoreId,
+            profile_add_store_mode: profileAddStoreMode || null,
+          });
+          if (profileAddStoreMode === "nearby") {
+            setNearbyStoreMessage(refreshWarningMessage);
+          } else {
+            setSearchStoreMessage(refreshWarningMessage);
+          }
+          setToast({ message: refreshWarningMessage, type: "warning" });
+          setDealFeedMessage(refreshWarningMessage);
+        }
+      })();
     } catch (err) {
       const failureMessage = "Could not follow this store right now.";
 
-      console.warn("FOLLOW_STORE_FROM_PROFILE_SERVER_ERROR", {
+      console.warn("FOLLOW_STORE_FROM_PROFILE_SERVER_ERROR_FULL", {
         structured_error: err,
         store,
         profileAddStoreMode,
