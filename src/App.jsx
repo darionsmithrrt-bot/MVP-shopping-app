@@ -1508,6 +1508,7 @@ export default function App() {
   const [isLoadingDealPosts, setIsLoadingDealPosts] = useState(false);
   const [dealFeedMessage, setDealFeedMessage] = useState("");
   const [followedStoreIds, setFollowedStoreIds] = useState([]);
+  const [followedStoreDetailsById, setFollowedStoreDetailsById] = useState({});
   const [isLoadingFollowedStores, setIsLoadingFollowedStores] = useState(false);
   const [isSavingStoreSubscription, setIsSavingStoreSubscription] = useState(false);
   const [dealPostDraft, setDealPostDraft] = useState(createInitialDealPostDraft);
@@ -3245,6 +3246,7 @@ export default function App() {
     setCurrentUserProfile(null);
     setDealPosts([]);
     setFollowedStoreIds([]);
+    setFollowedStoreDetailsById({});
     setDealPostDraft(createInitialDealPostDraft());
     setDealAnalysisResult(null);
     setDealFeedMessage("");
@@ -3809,6 +3811,7 @@ export default function App() {
         clearSelectedStoreForCurrentProfile();
         setDealPosts([]);
         setFollowedStoreIds([]);
+        setFollowedStoreDetailsById({});
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -3828,6 +3831,7 @@ export default function App() {
         clearSelectedStoreForCurrentProfile();
         setDealPosts([]);
         setFollowedStoreIds([]);
+        setFollowedStoreDetailsById({});
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -12286,6 +12290,7 @@ export default function App() {
     const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
     if (!isVerifiedUser || !verifiedUserId) {
       setFollowedStoreIds([]);
+      setFollowedStoreDetailsById({});
       return;
     }
 
@@ -12305,10 +12310,42 @@ export default function App() {
         .filter(Boolean))];
 
       setFollowedStoreIds(normalizedStoreIds);
+
+      let hydratedStoreDetailsById = {};
+      if (normalizedStoreIds.length > 0) {
+        const { data: storeRows, error: storeDetailsError } = await supabase
+          .from("stores")
+          .select("id, name, address, city, state, zip, postal_code, google_place_id")
+          .in("id", normalizedStoreIds);
+
+        if (storeDetailsError) {
+          console.warn("LOAD_FOLLOWED_STORE_DETAILS_ERROR", storeDetailsError?.message || storeDetailsError);
+        } else {
+          hydratedStoreDetailsById = (storeRows || []).reduce((acc, storeRow) => {
+            const storeId = String(storeRow?.id || "").trim();
+            if (!storeId) return acc;
+
+            acc[storeId] = {
+              id: storeId,
+              name: String(storeRow?.name || "").trim() || null,
+              address: String(storeRow?.address || "").trim() || null,
+              city: String(storeRow?.city || "").trim() || null,
+              state: String(storeRow?.state || "").trim() || null,
+              zip: String(storeRow?.zip || "").trim() || null,
+              postal_code: String(storeRow?.postal_code || "").trim() || null,
+              google_place_id: String(storeRow?.google_place_id || "").trim() || null,
+            };
+            return acc;
+          }, {});
+        }
+      }
+
+      setFollowedStoreDetailsById(hydratedStoreDetailsById);
       setDealFeedMessage("");
     } catch (err) {
       console.warn("LOAD_FOLLOWED_STORES_ERROR", err?.message || err);
       setDealFeedMessage("Could not load followed stores right now.");
+      setFollowedStoreDetailsById({});
     } finally {
       setIsLoadingFollowedStores(false);
     }
@@ -14331,6 +14368,7 @@ export default function App() {
     }
 
     setFollowedStoreIds([]);
+    setFollowedStoreDetailsById({});
     setIsLoadingFollowedStores(false);
   }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
 
@@ -17367,6 +17405,18 @@ export default function App() {
       .map((storeId) => String(storeId || "").trim())
       .filter(Boolean);
     const followedStoreIdSet = new Set(normalizedFollowedStoreIds);
+    const getFollowedStoreDisplayName = (store) => {
+      const storeName = String(store?.name || "").trim();
+      const storeCity = String(store?.city || "").trim();
+      const storeState = String(store?.state || "").trim();
+      const cityState = [storeCity, storeState].filter(Boolean).join(", ");
+
+      if (storeName && cityState) return `${storeName} - ${cityState}`;
+      if (storeName) return storeName;
+      if (cityState) return cityState;
+
+      return "Store unavailable";
+    };
     const selectedProfileDealStoreId = (() => {
       const normalizedSelected = String(selectedFollowedStoreForDeals || "all").trim() || "all";
       if (normalizedSelected === "all") return "all";
@@ -17379,27 +17429,42 @@ export default function App() {
     });
     const resolveFollowedStoreName = (storeId) => {
       const normalizedStoreId = String(storeId || "").trim();
-      if (!normalizedStoreId) return "Unknown store";
+      if (!normalizedStoreId) return "Store unavailable";
+
+      const hydratedStore = followedStoreDetailsById?.[normalizedStoreId];
+      if (hydratedStore) {
+        const hydratedStoreName = getFollowedStoreDisplayName(hydratedStore);
+        if (hydratedStoreName !== "Store unavailable") {
+          return hydratedStoreName;
+        }
+      }
 
       if (String(selectedStore?.id || "").trim() === normalizedStoreId) {
-        return selectedStore?.name || `Store ${normalizedStoreId.slice(0, 8)}`;
+        return getFollowedStoreDisplayName(selectedStore);
       }
 
       const matchingKnownStore = (stores || []).find(
         (store) => String(store?.id || "").trim() === normalizedStoreId
       );
-      if (matchingKnownStore?.name) return matchingKnownStore.name;
+      if (matchingKnownStore) {
+        const matchingKnownStoreName = getFollowedStoreDisplayName(matchingKnownStore);
+        if (matchingKnownStoreName !== "Store unavailable") return matchingKnownStoreName;
+      }
 
       const matchingDealStoreName = dealsFromFollowedStores.find(
         (deal) => String(deal?.store_id || "").trim() === normalizedStoreId
       )?.stores?.name;
       if (matchingDealStoreName) return matchingDealStoreName;
 
-      return `Store ${normalizedStoreId.slice(0, 8)}`;
+      return "Store unavailable";
     };
     const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => ({
       id: storeId,
       label: resolveFollowedStoreName(storeId),
+      name: resolveFollowedStoreName(storeId),
+      city: followedStoreDetailsById?.[storeId]?.city || null,
+      state: followedStoreDetailsById?.[storeId]?.state || null,
+      logoIdentity: getStoreLogoForName(resolveFollowedStoreName(storeId)),
     }));
     const profileDealRows = (selectedProfileDealStoreId === "all"
       ? dealsFromFollowedStores
@@ -17708,7 +17773,7 @@ export default function App() {
                       }}
                     >
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {renderStoreChipIdentity(storeOption.label)}
+                        {renderStoreChipIdentity(storeOption.name)}
                         <span>{storeOption.label}</span>
                       </span>
                     </button>
@@ -17771,7 +17836,7 @@ export default function App() {
                         onClick={() => setSelectedFollowedStoreForDeals(storeOption.id)}
                       >
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          {renderStoreChipIdentity(storeOption.label)}
+                          {renderStoreChipIdentity(storeOption.name)}
                           <span>{storeOption.label}</span>
                         </span>
                       </button>
@@ -17799,7 +17864,7 @@ export default function App() {
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
                         const dealTitle = getDealCardTitle(deal);
                         const dealSubtitle = getDealCardSubtitle(deal);
-                        const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                        const storeText = deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id);
                         const stillActiveCount = Number(deal?.still_active_count || 0);
                         const endedCount = Number(deal?.ended_count || 0);
                         const flagCount = Number(deal?.flag_count || 0);
