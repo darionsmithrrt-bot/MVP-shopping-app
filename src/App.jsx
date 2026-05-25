@@ -1339,7 +1339,8 @@ export default function App() {
   const shoppingListRehydrateSignatureRef = useRef("");
   const selectedStoreLookupOtherStoreOnlyRef = useRef(false);
   const secondGateLocationPanelGuardRef = useRef("");
-    const secondGateLockRef = useRef(false);
+  const secondGateLockRef = useRef(false);
+  const followedStoreNameUnresolvedRef = useRef(new Set());
 
   // ============================================================================
   // STATE - Scanner & Camera
@@ -12289,6 +12290,7 @@ export default function App() {
 
   const loadFollowedStores = async () => {
     const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    followedStoreNameUnresolvedRef.current = new Set();
     if (!isVerifiedUser || !verifiedUserId) {
       setFollowedStoreIds([]);
       setFollowedStoreDetailsById({});
@@ -12314,38 +12316,126 @@ export default function App() {
 
       let hydratedStoreDetailsById = {};
       if (normalizedStoreIds.length > 0) {
+        const storesSelect = "id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id";
+        const normalizeStoreDetails = (storeRow, followedStoreId, source) => ({
+          id: String(storeRow?.id || "").trim() || null,
+          name: String(storeRow?.name || "").trim() || null,
+          address: String(storeRow?.address || "").trim() || null,
+          city: String(storeRow?.city || "").trim() || null,
+          state: String(storeRow?.state || "").trim() || null,
+          zip: String(storeRow?.zip || "").trim() || null,
+          postal_code: String(storeRow?.postal_code || "").trim() || null,
+          latitude: Number.isFinite(Number(storeRow?.latitude)) ? Number(storeRow.latitude) : null,
+          longitude: Number.isFinite(Number(storeRow?.longitude)) ? Number(storeRow.longitude) : null,
+          google_place_id: String(storeRow?.google_place_id || "").trim() || null,
+          subscription_store_id: String(followedStoreId || "").trim() || null,
+          resolution_source: source,
+        });
+
         const { data: storeRows, error: storeDetailsError } = await supabase
           .from("stores")
-          .select("id, name, address, city, state, zip, postal_code, google_place_id")
+          .select(storesSelect)
           .in("id", normalizedStoreIds);
 
         if (storeDetailsError) {
           console.warn("LOAD_FOLLOWED_STORE_DETAILS_ERROR", storeDetailsError?.message || storeDetailsError);
         } else {
-          hydratedStoreDetailsById = (storeRows || []).reduce((acc, storeRow) => {
+          const storeRowsById = (storeRows || []).reduce((acc, storeRow) => {
             const storeId = String(storeRow?.id || "").trim();
             if (!storeId) return acc;
-
-            acc[storeId] = {
-              id: storeId,
-              name: String(storeRow?.name || "").trim() || null,
-              address: String(storeRow?.address || "").trim() || null,
-              city: String(storeRow?.city || "").trim() || null,
-              state: String(storeRow?.state || "").trim() || null,
-              zip: String(storeRow?.zip || "").trim() || null,
-              postal_code: String(storeRow?.postal_code || "").trim() || null,
-              google_place_id: String(storeRow?.google_place_id || "").trim() || null,
-            };
+            acc[storeId] = storeRow;
             return acc;
           }, {});
 
-          const hydratedStoreIdSet = new Set(Object.keys(hydratedStoreDetailsById));
-          normalizedStoreIds.forEach((storeId) => {
-            if (!hydratedStoreIdSet.has(storeId)) {
-              console.warn("FOLLOWED_STORE_ROW_NOT_FOUND", { store_id: storeId, user_id: verifiedUserId });
+          normalizedStoreIds.forEach((followedStoreId) => {
+            const directMatchRow = storeRowsById[followedStoreId];
+            if (!directMatchRow) return;
+            hydratedStoreDetailsById[followedStoreId] = normalizeStoreDetails(directMatchRow, followedStoreId, "id");
+          });
+
+          const unresolvedStoreIds = normalizedStoreIds.filter((storeId) => !hydratedStoreDetailsById[storeId]);
+
+          if (unresolvedStoreIds.length > 0) {
+            const { data: googlePlaceRows, error: googlePlaceError } = await supabase
+              .from("stores")
+              .select(storesSelect)
+              .in("google_place_id", unresolvedStoreIds);
+
+            if (googlePlaceError) {
+              console.warn("LOAD_FOLLOWED_STORE_DETAILS_BY_GOOGLE_PLACE_ID_ERROR", googlePlaceError?.message || googlePlaceError);
+            } else {
+              const storeRowsByGooglePlaceId = (googlePlaceRows || []).reduce((acc, storeRow) => {
+                const googlePlaceId = String(storeRow?.google_place_id || "").trim();
+                if (!googlePlaceId) return acc;
+                if (!acc[googlePlaceId]) {
+                  acc[googlePlaceId] = storeRow;
+                }
+                return acc;
+              }, {});
+
+              unresolvedStoreIds.forEach((followedStoreId) => {
+                const googlePlaceMatchRow = storeRowsByGooglePlaceId[followedStoreId];
+                if (!googlePlaceMatchRow) return;
+
+                hydratedStoreDetailsById[followedStoreId] = normalizeStoreDetails(googlePlaceMatchRow, followedStoreId, "google_place_id");
+                console.warn("FOLLOWED_STORE_NON_CANONICAL_ID", {
+                  followed_store_id: followedStoreId,
+                  canonical_store_id: String(googlePlaceMatchRow?.id || "").trim() || null,
+                  google_place_id: String(googlePlaceMatchRow?.google_place_id || "").trim() || null,
+                  recommendation: "Consider repairing store_subscriptions.store_id to canonical stores.id in a future migration.",
+                });
+              });
+            }
+          }
+        }
+
+        const { data: joinedSubscriptionRows, error: joinedSubscriptionError } = await supabase
+          .from("store_subscriptions")
+          .select(`store_id, stores(${storesSelect})`)
+          .eq("user_id", verifiedUserId);
+
+        if (joinedSubscriptionError) {
+          console.warn("LOAD_FOLLOWED_STORE_DETAILS_JOIN_FALLBACK_ERROR", joinedSubscriptionError?.message || joinedSubscriptionError);
+        } else {
+          (joinedSubscriptionRows || []).forEach((subscriptionRow) => {
+            const followedStoreId = String(subscriptionRow?.store_id || "").trim();
+            if (!followedStoreId) return;
+
+            const joinedStore = Array.isArray(subscriptionRow?.stores)
+              ? subscriptionRow?.stores[0]
+              : subscriptionRow?.stores;
+
+            if (!joinedStore) return;
+
+            const existingName = String(hydratedStoreDetailsById[followedStoreId]?.name || "").trim();
+            if (!existingName) {
+              hydratedStoreDetailsById[followedStoreId] = normalizeStoreDetails(joinedStore, followedStoreId, "subscription_join");
+            }
+
+            const canonicalStoreId = String(joinedStore?.id || "").trim();
+            if (canonicalStoreId && canonicalStoreId !== followedStoreId) {
+              console.warn("FOLLOWED_STORE_NON_CANONICAL_ID", {
+                followed_store_id: followedStoreId,
+                canonical_store_id: canonicalStoreId,
+                google_place_id: String(joinedStore?.google_place_id || "").trim() || null,
+                recommendation: "Consider repairing store_subscriptions.store_id to canonical stores.id in a future migration.",
+              });
             }
           });
         }
+
+        normalizedStoreIds.forEach((storeId) => {
+          const resolvedName = String(hydratedStoreDetailsById?.[storeId]?.name || "").trim();
+          if (!resolvedName) {
+            console.warn("FOLLOWED_STORE_ROW_NOT_FOUND", {
+              store_id: storeId,
+              user_id: verifiedUserId,
+              checked_by_id: true,
+              checked_by_google_place_id: true,
+              checked_subscription_join: true,
+            });
+          }
+        });
       }
 
       setFollowedStoreDetailsById(hydratedStoreDetailsById);
@@ -17439,25 +17529,33 @@ export default function App() {
       const normalizedStoreId = String(storeId || "").trim();
       if (!normalizedStoreId) return "Unknown store";
 
-      const hydratedStore = followedStoreDetailsById?.[normalizedStoreId];
-      if (hydratedStore) {
-        const hydratedStoreName = getFollowedStoreDisplayName(hydratedStore);
-        if (hydratedStoreName) {
-          return hydratedStoreName;
-        }
+      const hydratedStoreName = String(followedStoreDetailsById?.[normalizedStoreId]?.name || "").trim();
+      if (hydratedStoreName) {
+        return hydratedStoreName;
       }
 
-      if (String(selectedStore?.id || "").trim() === normalizedStoreId) {
+      const selectedStoreId = String(selectedStore?.id || "").trim();
+      const selectedStoreGooglePlaceId = String(selectedStore?.google_place_id || "").trim();
+      const hasSelectedStoreMatch = selectedStoreId === normalizedStoreId || selectedStoreGooglePlaceId === normalizedStoreId;
+      if (hasSelectedStoreMatch) {
         const selectedStoreName = getFollowedStoreDisplayName(selectedStore);
         if (selectedStoreName) return selectedStoreName;
       }
 
-      const matchingKnownStore = (stores || []).find(
+      const matchingKnownStoreById = (stores || []).find(
         (store) => String(store?.id || "").trim() === normalizedStoreId
       );
-      if (matchingKnownStore) {
-        const matchingKnownStoreName = getFollowedStoreDisplayName(matchingKnownStore);
+      if (matchingKnownStoreById) {
+        const matchingKnownStoreName = getFollowedStoreDisplayName(matchingKnownStoreById);
         if (matchingKnownStoreName) return matchingKnownStoreName;
+      }
+
+      const matchingKnownStoreByGooglePlaceId = (stores || []).find(
+        (store) => String(store?.google_place_id || "").trim() === normalizedStoreId
+      );
+      if (matchingKnownStoreByGooglePlaceId) {
+        const matchingKnownStoreByGooglePlaceIdName = getFollowedStoreDisplayName(matchingKnownStoreByGooglePlaceId);
+        if (matchingKnownStoreByGooglePlaceIdName) return matchingKnownStoreByGooglePlaceIdName;
       }
 
       const matchingDealStoreName = dealsFromFollowedStores.find(
@@ -17465,9 +17563,15 @@ export default function App() {
       )?.stores?.name;
       if (matchingDealStoreName) return matchingDealStoreName;
 
-      const hasHydratedRow = Boolean(hydratedStore);
-      if (!hasHydratedRow && followedStoreIdSet.has(normalizedStoreId)) {
-        return "Store unavailable";
+      if (!followedStoreNameUnresolvedRef.current.has(normalizedStoreId)) {
+        followedStoreNameUnresolvedRef.current.add(normalizedStoreId);
+        console.warn("FOLLOWED_STORE_NAME_UNRESOLVED", {
+          followed_store_id: normalizedStoreId,
+          checked_by_id: true,
+          checked_by_google_place_id: true,
+          has_selected_store_match: Boolean(hasSelectedStoreMatch),
+          has_deal_store_match: Boolean(matchingDealStoreName),
+        });
       }
 
       return "Unknown store";
