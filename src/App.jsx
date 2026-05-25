@@ -1509,6 +1509,7 @@ export default function App() {
   const [dealFeedMessage, setDealFeedMessage] = useState("");
   const [followedStoreIds, setFollowedStoreIds] = useState([]);
   const [followedStoreDetailsById, setFollowedStoreDetailsById] = useState({});
+  const [profileDealPhotoErrorById, setProfileDealPhotoErrorById] = useState({});
   const [isLoadingFollowedStores, setIsLoadingFollowedStores] = useState(false);
   const [isSavingStoreSubscription, setIsSavingStoreSubscription] = useState(false);
   const [dealPostDraft, setDealPostDraft] = useState(createInitialDealPostDraft);
@@ -12337,6 +12338,13 @@ export default function App() {
             };
             return acc;
           }, {});
+
+          const hydratedStoreIdSet = new Set(Object.keys(hydratedStoreDetailsById));
+          normalizedStoreIds.forEach((storeId) => {
+            if (!hydratedStoreIdSet.has(storeId)) {
+              console.warn("FOLLOWED_STORE_ROW_NOT_FOUND", { store_id: storeId, user_id: verifiedUserId });
+            }
+          });
         }
       }
 
@@ -17405,17 +17413,17 @@ export default function App() {
       .map((storeId) => String(storeId || "").trim())
       .filter(Boolean);
     const followedStoreIdSet = new Set(normalizedFollowedStoreIds);
-    const getFollowedStoreDisplayName = (store) => {
+    const getFollowedStoreDisplayName = (store, { includeLocation = false } = {}) => {
       const storeName = String(store?.name || "").trim();
       const storeCity = String(store?.city || "").trim();
       const storeState = String(store?.state || "").trim();
       const cityState = [storeCity, storeState].filter(Boolean).join(", ");
 
-      if (storeName && cityState) return `${storeName} - ${cityState}`;
+      if (storeName && cityState && includeLocation) return `${storeName} - ${cityState}`;
       if (storeName) return storeName;
       if (cityState) return cityState;
 
-      return "Store unavailable";
+      return "";
     };
     const selectedProfileDealStoreId = (() => {
       const normalizedSelected = String(selectedFollowedStoreForDeals || "all").trim() || "all";
@@ -17429,18 +17437,19 @@ export default function App() {
     });
     const resolveFollowedStoreName = (storeId) => {
       const normalizedStoreId = String(storeId || "").trim();
-      if (!normalizedStoreId) return "Store unavailable";
+      if (!normalizedStoreId) return "Unknown store";
 
       const hydratedStore = followedStoreDetailsById?.[normalizedStoreId];
       if (hydratedStore) {
         const hydratedStoreName = getFollowedStoreDisplayName(hydratedStore);
-        if (hydratedStoreName !== "Store unavailable") {
+        if (hydratedStoreName) {
           return hydratedStoreName;
         }
       }
 
       if (String(selectedStore?.id || "").trim() === normalizedStoreId) {
-        return getFollowedStoreDisplayName(selectedStore);
+        const selectedStoreName = getFollowedStoreDisplayName(selectedStore);
+        if (selectedStoreName) return selectedStoreName;
       }
 
       const matchingKnownStore = (stores || []).find(
@@ -17448,7 +17457,7 @@ export default function App() {
       );
       if (matchingKnownStore) {
         const matchingKnownStoreName = getFollowedStoreDisplayName(matchingKnownStore);
-        if (matchingKnownStoreName !== "Store unavailable") return matchingKnownStoreName;
+        if (matchingKnownStoreName) return matchingKnownStoreName;
       }
 
       const matchingDealStoreName = dealsFromFollowedStores.find(
@@ -17456,16 +17465,27 @@ export default function App() {
       )?.stores?.name;
       if (matchingDealStoreName) return matchingDealStoreName;
 
-      return "Store unavailable";
+      const hasHydratedRow = Boolean(hydratedStore);
+      if (!hasHydratedRow && followedStoreIdSet.has(normalizedStoreId)) {
+        return "Store unavailable";
+      }
+
+      return "Unknown store";
     };
-    const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => ({
-      id: storeId,
-      label: resolveFollowedStoreName(storeId),
-      name: resolveFollowedStoreName(storeId),
-      city: followedStoreDetailsById?.[storeId]?.city || null,
-      state: followedStoreDetailsById?.[storeId]?.state || null,
-      logoIdentity: getStoreLogoForName(resolveFollowedStoreName(storeId)),
-    }));
+    const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => {
+      const hydratedStore = followedStoreDetailsById?.[storeId];
+      const resolvedStoreName = resolveFollowedStoreName(storeId);
+      return {
+        id: storeId,
+        label: hydratedStore
+          ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
+          : resolvedStoreName,
+        name: resolvedStoreName,
+        city: hydratedStore?.city || null,
+        state: hydratedStore?.state || null,
+        logoIdentity: getStoreLogoForName(resolvedStoreName),
+      };
+    });
     const profileDealRows = (selectedProfileDealStoreId === "all"
       ? dealsFromFollowedStores
       : dealsFromFollowedStores.filter(
@@ -17860,16 +17880,35 @@ export default function App() {
                   ) : (
                     <div style={{ display: "grid", gap: 6 }}>
                       {profileVisibleDeals.slice(0, 20).map((deal) => {
+                        const dealKey = String(deal?.id || `${deal?.store_id || "store"}-${deal?.created_at || "unknown"}`);
                         const statusKey = String(deal?.status || "active").toLowerCase();
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
                         const dealTitle = getDealCardTitle(deal);
                         const dealSubtitle = getDealCardSubtitle(deal);
                         const storeText = deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id);
+                        const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
+                        const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealKey]);
+                        const showProofPhoto = Boolean(proofPhotoUrl) && !hasBrokenProofPhoto;
+                        const proofPhotoAlt = deal?.display_title || deal?.product_name || "Deal proof photo";
                         const stillActiveCount = Number(deal?.still_active_count || 0);
                         const endedCount = Number(deal?.ended_count || 0);
                         const flagCount = Number(deal?.flag_count || 0);
                         return (
-                          <div key={String(deal?.id || Math.random())} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#fde047", boxShadow: "4px 4px 0 #111827" }}>
+                          <div key={dealKey} style={{ border: "3px solid #111827", borderRadius: 10, padding: 8, background: "#fde047", boxShadow: "4px 4px 0 #111827" }}>
+                            {showProofPhoto ? (
+                              <img
+                                src={proofPhotoUrl}
+                                alt={proofPhotoAlt}
+                                style={{ width: "100%", maxHeight: 200, objectFit: "cover", borderRadius: 8, border: "3px solid #111827", marginBottom: 8, display: "block", background: "#ffffff" }}
+                                onError={() => {
+                                  setProfileDealPhotoErrorById((prev) => ({ ...prev, [dealKey]: true }));
+                                }}
+                              />
+                            ) : (
+                              <div style={{ fontSize: 11, color: "#475569", marginBottom: 8, fontWeight: 700 }}>
+                                No proof photo available
+                              </div>
+                            )}
                             <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
                             <div style={{ fontSize: 12, color: "#475569" }}>
                               {String(deal?.deal_kind || "unknown")} • {statusLabel}
