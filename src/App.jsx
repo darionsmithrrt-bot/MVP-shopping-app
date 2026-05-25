@@ -1652,9 +1652,11 @@ export default function App() {
   const [isLoadingStores, setIsLoadingStores] = useState(false);
   const [manualStoreName, setManualStoreName] = useState("");
   const [storeSearchQuery, setStoreSearchQuery] = useState("");
+  const [nearbyStoreMessage, setNearbyStoreMessage] = useState("");
+  const [searchStoreMessage, setSearchStoreMessage] = useState("");
   const [suggestedStore, setSuggestedStore] = useState(null);
   const [isDetectingStore, setIsDetectingStore] = useState(false);
-  const [storeDetectionMessage, setStoreDetectionMessage] = useState("");
+  const [, setStoreDetectionMessage] = useState("");
   const [userLocation, setUserLocation] = useState(null);
   const [nearbyStores, setNearbyStores] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
@@ -5088,6 +5090,7 @@ export default function App() {
       setManualStoreName("");
       setStoreSearchQuery("");
       setSearchResults([]);
+      setSearchStoreMessage("");
       setError("");
     } catch (err) {
       console.error("Error in handlePickStore:", err);
@@ -5118,6 +5121,7 @@ export default function App() {
       saveSelectedStoreForCurrentProfile(data);
       setManualStoreName("");
       setStoreSearchQuery("");
+      setSearchStoreMessage("");
       setError("");
     } catch (err) {
       setError(err.message || "Failed to add store");
@@ -5346,6 +5350,7 @@ export default function App() {
     setIsFindingNearbyStores(true);
     setIsDetectingStore(true);
     setStoreDetectionMessage("");
+    setNearbyStoreMessage("");
     setSuggestedStore(null);
     setNearbyStores([]);
     setError("");
@@ -5425,7 +5430,6 @@ export default function App() {
 
       setUserLocation({ latitude, longitude, accuracy, timestamp });
       setNearbyStores([]);
-      setSearchResults([]);
 
       const selectedStoreLatitude = Number(selectedStore?.latitude);
       const selectedStoreLongitude = Number(selectedStore?.longitude);
@@ -5515,7 +5519,6 @@ export default function App() {
       console.info("STORE NEARBY SAFE COUNT", safeNearbyStores.length);
 
       setNearbyStores(safeNearbyStores);
-      setSearchResults([]);
 
       setStoreLookupDebug((prev) => ({
         ...prev,
@@ -5537,15 +5540,16 @@ export default function App() {
         fnData?.debug?.mappedStoreCount ??
         safeNearbyStores.length;
 
-      setStoreDetectionMessage(
+      const nextNearbyMessage =
         safeNearbyStores.length > 0
           ? `Showing ${safeNearbyStores.length} nearby stores.`
           : rawStoreCount > 0
           ? "Location found and stores were returned, but they were missing usable coordinates. Try Search Stores with city/state."
           : fnData?.debug?.ok === true
           ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
-          : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
-      );
+          : "No nearby stores found from your current location. Try searching by store name, city, state, or address.";
+      setNearbyStoreMessage(nextNearbyMessage);
+      setStoreDetectionMessage(nextNearbyMessage);
       if (debugError) {
         console.warn("STORE NEARBY DEBUG ERROR:", debugError, { rawPlacesCount, mappedStoreCount });
       }
@@ -5595,33 +5599,33 @@ export default function App() {
         message.includes("provider");
 
       if (isPermissionDenied) {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
         );
       } else if (isServicesOff) {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
         );
       } else if (isTimeout) {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Location timed out. Move near a window or store entrance, then try again."
         );
       } else if (code === "DEFAULT_TEST_LOCATION") {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Your phone appears to be using a default Android test location. Turn off mock location, enable precise location, or test from a real device."
         );
       } else if (code === "INVALID_LOCATION") {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "The phone returned an invalid location. Turn Location/GPS on and try again."
         );
       } else if (code === "GEOLOCATION_UNSUPPORTED") {
-        setStoreDetectionMessage("Geolocation is not supported by this browser.");
+        setNearbyStoreMessage("Geolocation is not supported by this browser.");
       } else if (nearbyLookupFailed) {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Location found, but store lookup could not connect. Check signal, then try again, or use Search Stores."
         );
       } else {
-        setStoreDetectionMessage(
+        setNearbyStoreMessage(
           "Store lookup failed. Try again, or use Search Stores."
         );
       }
@@ -10522,6 +10526,7 @@ export default function App() {
     if (trimmedQuery.length < 3) {
       setIsLoadingStores(false);
       setSearchResults([]);
+      setSearchStoreMessage("");
       return;
     }
 
@@ -10567,7 +10572,9 @@ export default function App() {
           ...getStoreLookupProjectDetails(),
           timestamp: new Date().toISOString(),
         }));
-        setStoreDetectionMessage("Store search could not connect. Check signal, then try again, or use a more specific city/state query.");
+        const nextSearchMessage = "Store search could not connect. Check signal, then try again, or use a more specific city/state query.";
+        setSearchStoreMessage(nextSearchMessage);
+        setStoreDetectionMessage(nextSearchMessage);
         console.info("STORE NEARBY TRANSPORT", transport);
         setSearchResults([]);
         return;
@@ -10633,15 +10640,16 @@ export default function App() {
           ...getStoreLookupProjectDetails(),
           timestamp: new Date().toISOString(),
         }));
-        setStoreDetectionMessage(
+        const nextSearchMessage =
           safeStores.length > 0
-            ? `Showing ${safeStores.length} nearby stores.`
+            ? `Showing ${safeStores.length} matching stores.`
             : rawStores.length > 0
             ? "Location found and stores were returned, but they were missing usable coordinates. Try Search Stores with city/state."
             : data?.debug?.ok === true
             ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
-            : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
-        );
+            : "No matching stores found. Try searching by store name, city, state, or address.";
+        setSearchStoreMessage(nextSearchMessage);
+        setStoreDetectionMessage(nextSearchMessage);
       } else {
         console.info("STORE SEARCH RESPONSE COUNT", 0);
         console.info("STORE SEARCH SAFE COUNT", 0);
@@ -10659,11 +10667,12 @@ export default function App() {
           ...getStoreLookupProjectDetails(),
           timestamp: new Date().toISOString(),
         }));
-        setStoreDetectionMessage(
+        const nextSearchMessage =
           data?.debug?.ok === true
             ? "Location found, but no nearby stores were returned. Try Search Stores with a city/state."
-            : "No nearby stores found from your current location. Try searching by store name, city, state, or address."
-        );
+            : "No matching stores found. Try searching by store name, city, state, or address.";
+        setSearchStoreMessage(nextSearchMessage);
+        setStoreDetectionMessage(nextSearchMessage);
       }
     } catch (err) {
       console.error("STORE SEARCH EXCEPTION:", err);
@@ -10679,7 +10688,9 @@ export default function App() {
         ...getStoreLookupProjectDetails(),
         timestamp: new Date().toISOString(),
       }));
-      setStoreDetectionMessage("Store search could not connect. Check signal, then try again, or use a more specific city/state query.");
+      const nextSearchMessage = "Store search could not connect. Check signal, then try again, or use a more specific city/state query.";
+      setSearchStoreMessage(nextSearchMessage);
+      setStoreDetectionMessage(nextSearchMessage);
       setSearchResults([]);
     } finally {
       setIsLoadingStores(false);
@@ -10705,6 +10716,7 @@ export default function App() {
     if (trimmedQuery.length < 3) {
       setIsLoadingStores(false);
       setSearchResults([]);
+      setSearchStoreMessage("");
       return;
     }
 
@@ -22053,7 +22065,7 @@ export default function App() {
                   </button>
                 ) : null}
 
-                {storeLookupTestResult ? (
+                {isDevOrDebugMode() && storeLookupTestResult ? (
                   <div style={{ ...styles.infoBox, marginBottom: 12 }}>
                     <div style={{ fontWeight: 800, marginBottom: 6 }}>Store Lookup Test</div>
                     <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
@@ -22078,8 +22090,8 @@ export default function App() {
                   </div>
                 ) : null}
 
-                {storeDetectionMessage ? (
-                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{storeDetectionMessage}</div>
+                {nearbyStoreMessage ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{nearbyStoreMessage}</div>
                 ) : null}
 
                 {nearbyStores.length > 0 ? (
@@ -22188,6 +22200,7 @@ export default function App() {
                     }
                     if (trimmedQuery.length < 3) {
                       setSearchResults([]);
+                      setSearchStoreMessage("");
                       return;
                     }
                     handleStoreSearch(trimmedQuery);
@@ -22198,8 +22211,8 @@ export default function App() {
                   {isLoadingStores ? "Searching..." : "Search"}
                 </button>
 
-                {storeDetectionMessage ? (
-                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{storeDetectionMessage}</div>
+                {searchStoreMessage ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 12 }}>{searchStoreMessage}</div>
                 ) : null}
 
                 {isLoadingStores ? (
