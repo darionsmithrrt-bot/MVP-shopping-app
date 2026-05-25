@@ -91,6 +91,47 @@ type StoreRow = {
   google_place_id: string | null;
 };
 
+type SubscriptionAttempt = {
+  user_id: string;
+  payload_mode: "full" | "minimal";
+  action: "upsert" | "exists_check" | "insert";
+  ok: boolean;
+  stage: string;
+  error_message: string | null;
+  error_code: string | null;
+  error_details: unknown;
+};
+
+const toErrorMessage = (error: unknown) => {
+  if (!error || typeof error !== "object") return "Unknown error";
+  const maybeError = error as Record<string, unknown>;
+  return String(maybeError.message || "Unknown error");
+};
+
+const toErrorCode = (error: unknown) => {
+  if (!error || typeof error !== "object") return null;
+  const maybeError = error as Record<string, unknown>;
+  return maybeError.code ? String(maybeError.code) : null;
+};
+
+const isOnConflictConstraintError = (error: unknown) => {
+  const message = toErrorMessage(error).toLowerCase();
+  const details = String(
+    (error && typeof error === "object" && "details" in error
+      ? (error as Record<string, unknown>).details
+      : "") || "",
+  ).toLowerCase();
+  const code = (toErrorCode(error) || "").toLowerCase();
+
+  return (
+    code === "42p10" ||
+    message.includes("on conflict") ||
+    details.includes("on conflict") ||
+    message.includes("unique or exclusion constraint") ||
+    details.includes("unique or exclusion constraint")
+  );
+};
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeaders });
@@ -163,16 +204,6 @@ serve(async (req: Request) => {
       401,
     );
   }
-
-  const subscriptionUserId = requestedProfileId && isUuid(requestedProfileId)
-    ? requestedProfileId
-    : user.id;
-  console.info("FOLLOW_STORE_SUBSCRIPTION_USER_CONTEXT", {
-    auth_user_id: user.id,
-    requested_profile_id: requestedProfileId || null,
-    subscription_user_id: subscriptionUserId,
-    profile_matches_auth_user: Boolean(requestedProfileId && requestedProfileId === user.id),
-  });
 
   const incomingStore = {
     id: String(rawStore?.id || "").trim(),
@@ -317,22 +348,47 @@ serve(async (req: Request) => {
   };
 
   try {
+    const storeResolution = {
+      matched_by: null as string | null,
+      inserted_store: false,
+      recovered_after_insert_conflict: false,
+    };
+
     let canonicalStore = await findByUuidId();
+    if (canonicalStore) {
+      storeResolution.matched_by = "uuid_id";
+    }
+
     if (!canonicalStore) {
       canonicalStore = await findByGooglePlaceId();
+      if (canonicalStore) {
+        storeResolution.matched_by = "google_place_id";
+      }
     }
 
     if (!canonicalStore) {
       const candidates = await findByNameCandidates();
       canonicalStore = toCanonicalStore(candidates.find(matchesNameAddressCityState));
+      if (canonicalStore) {
+        storeResolution.matched_by = "name_address_city_state";
+      }
       if (!canonicalStore) {
         canonicalStore = toCanonicalStore(candidates.find(matchesNameAddress));
+        if (canonicalStore) {
+          storeResolution.matched_by = "name_address";
+        }
       }
       if (!canonicalStore) {
         canonicalStore = toCanonicalStore(candidates.find(matchesNameCityState));
+        if (canonicalStore) {
+          storeResolution.matched_by = "name_city_state";
+        }
       }
       if (!canonicalStore) {
         canonicalStore = toCanonicalStore(candidates.find(matchesCoordinateProximity));
+        if (canonicalStore) {
+          storeResolution.matched_by = "name_coordinate_proximity";
+        }
       }
     }
 
@@ -357,15 +413,20 @@ serve(async (req: Request) => {
         .single<StoreRow>();
 
       if (insertError) {
-        // Retry lookups after insert conflict/race.
         const fallbackByGooglePlaceId = await findByGooglePlaceId();
         if (fallbackByGooglePlaceId) {
           canonicalStore = fallbackByGooglePlaceId;
+          storeResolution.matched_by = "post_insert_google_place_id";
+          storeResolution.recovered_after_insert_conflict = true;
         } else {
           const candidates = await findByNameCandidates();
           canonicalStore =
             toCanonicalStore(candidates.find(matchesNameAddress)) ||
             toCanonicalStore(candidates.find(matchesNameCityState));
+          if (canonicalStore) {
+            storeResolution.matched_by = "post_insert_name_fallback";
+            storeResolution.recovered_after_insert_conflict = true;
+          }
         }
 
         if (!canonicalStore) {
@@ -373,6 +434,8 @@ serve(async (req: Request) => {
         }
       } else {
         canonicalStore = toCanonicalStore(inserted);
+        storeResolution.matched_by = "inserted";
+        storeResolution.inserted_store = true;
       }
     }
 
@@ -389,35 +452,201 @@ serve(async (req: Request) => {
       };
     }
 
-    const payload = {
-      user_id: subscriptionUserId,
-      store_id: canonicalStoreId,
-      notify_deals: true,
-      notify_item_sales: true,
-      notify_promotions: true,
-      notify_clearance: true,
-      notify_expiring_deals: true,
+    const candidateUserIds = Array.from(
+      new Set([
+        isUuid(requestedProfileId) ? requestedProfileId : null,
+        isUuid(user.id) ? user.id : null,
+      ].filter((value): value is string => Boolean(value))),
+    );
+
+    if (candidateUserIds.length === 0) {
+      throw {
+        stage: "resolve_subscription_user",
+        error: {
+          message: "No valid subscription user id candidates were available.",
+          details: {
+            requested_profile_id: requestedProfileId || null,
+            auth_user_id: user.id || null,
+          },
+          code: "SUBSCRIPTION_USER_ID_INVALID",
+          hint: "Send a valid profile_id UUID or authenticate with a valid Supabase user.",
+        },
+      };
+    }
+
+    const attempts: SubscriptionAttempt[] = [];
+
+    const createAttempt = (
+      userId: string,
+      payloadMode: "full" | "minimal",
+      action: "upsert" | "exists_check" | "insert",
+      ok: boolean,
+      stage: string,
+      error: unknown,
+    ): SubscriptionAttempt => ({
+      user_id: userId,
+      payload_mode: payloadMode,
+      action,
+      ok,
+      stage,
+      error_message: ok ? null : toErrorMessage(error),
+      error_code: ok ? null : toErrorCode(error),
+      error_details: ok
+        ? null
+        : (error && typeof error === "object" && "details" in (error as Record<string, unknown>)
+          ? (error as Record<string, unknown>).details
+          : null),
+    });
+
+    let successfulSubscription:
+      | {
+        user_id: string;
+        store_id: string;
+        method: "upsert" | "insert" | "existing";
+        payload_mode: "full" | "minimal";
+      }
+      | null = null;
+
+    for (const candidateUserId of candidateUserIds) {
+      const fullPayload = {
+        user_id: candidateUserId,
+        store_id: canonicalStoreId,
+        notify_deals: true,
+        notify_item_sales: true,
+        notify_promotions: true,
+        notify_clearance: true,
+        notify_expiring_deals: true,
+      };
+
+      const minimalPayload = {
+        user_id: candidateUserId,
+        store_id: canonicalStoreId,
+      };
+
+      const payloads: Array<{ mode: "full" | "minimal"; value: Record<string, unknown> }> = [
+        { mode: "full", value: fullPayload },
+        { mode: "minimal", value: minimalPayload },
+      ];
+
+      for (const payloadOption of payloads) {
+        const { error: upsertError } = await supabase
+          .from("store_subscriptions")
+          .upsert([payloadOption.value], { onConflict: "user_id,store_id", ignoreDuplicates: false });
+
+        if (!upsertError) {
+          attempts.push(createAttempt(candidateUserId, payloadOption.mode, "upsert", true, "upsert_subscription", null));
+          successfulSubscription = {
+            user_id: candidateUserId,
+            store_id: canonicalStoreId,
+            method: "upsert",
+            payload_mode: payloadOption.mode,
+          };
+          break;
+        }
+
+        attempts.push(createAttempt(candidateUserId, payloadOption.mode, "upsert", false, "upsert_subscription", upsertError));
+
+        if (!isOnConflictConstraintError(upsertError)) {
+          continue;
+        }
+
+        const { data: existingSubscription, error: existingError } = await supabase
+          .from("store_subscriptions")
+          .select("user_id, store_id")
+          .eq("user_id", candidateUserId)
+          .eq("store_id", canonicalStoreId)
+          .maybeSingle();
+
+        if (!existingError && existingSubscription) {
+          attempts.push(createAttempt(candidateUserId, payloadOption.mode, "exists_check", true, "check_existing_subscription", null));
+          successfulSubscription = {
+            user_id: candidateUserId,
+            store_id: canonicalStoreId,
+            method: "existing",
+            payload_mode: payloadOption.mode,
+          };
+          break;
+        }
+
+        attempts.push(
+          createAttempt(
+            candidateUserId,
+            payloadOption.mode,
+            "exists_check",
+            false,
+            "check_existing_subscription",
+            existingError || { message: "No existing subscription found." },
+          ),
+        );
+
+        const { error: insertError } = await supabase
+          .from("store_subscriptions")
+          .insert([payloadOption.value]);
+
+        if (!insertError) {
+          attempts.push(createAttempt(candidateUserId, payloadOption.mode, "insert", true, "insert_subscription_fallback", null));
+          successfulSubscription = {
+            user_id: candidateUserId,
+            store_id: canonicalStoreId,
+            method: "insert",
+            payload_mode: payloadOption.mode,
+          };
+          break;
+        }
+
+        attempts.push(
+          createAttempt(candidateUserId, payloadOption.mode, "insert", false, "insert_subscription_fallback", insertError),
+        );
+      }
+
+      if (successfulSubscription) {
+        break;
+      }
+    }
+
+    const diagnostics = {
+      auth_user_id: user.id,
+      requested_profile_id: requestedProfileId || null,
+      candidate_user_ids: candidateUserIds,
+      canonical_store_id: canonicalStoreId,
+      store_resolution: storeResolution,
     };
 
-    const { error: subscriptionError } = await supabase
-      .from("store_subscriptions")
-      .upsert([payload], { onConflict: "user_id,store_id", ignoreDuplicates: false });
-
-    if (subscriptionError) {
-      throw { stage: "upsert_subscription", error: subscriptionError };
+    if (!successfulSubscription) {
+      throw {
+        stage: "subscription_write_failed",
+        error: {
+          message: "Could not follow this store right now.",
+          details: null,
+          code: "SUBSCRIPTION_WRITE_FAILED",
+          hint: "All candidate subscription write attempts failed.",
+        },
+        attempts,
+        diagnostics,
+      };
     }
 
     return jsonResponse({
       ok: true,
       store: canonicalStore,
-      subscription: {
-        user_id: subscriptionUserId,
-        store_id: canonicalStoreId,
+      subscription: successfulSubscription,
+      diagnostics: {
+        ...diagnostics,
+        attempts,
       },
     });
   } catch (err) {
     const stage = String((err as { stage?: string })?.stage || "unknown");
     const error = (err as { error?: Record<string, unknown> })?.error || {};
+    const attempts = (err as { attempts?: SubscriptionAttempt[] })?.attempts || [];
+    const diagnostics = (err as { diagnostics?: Record<string, unknown> })?.diagnostics || {
+      auth_user_id: null,
+      requested_profile_id: requestedProfileId || null,
+      candidate_user_ids: [],
+      canonical_store_id: null,
+      store_resolution: null,
+    };
+
     const message =
       String(error?.message || (err as Error)?.message || "Could not follow this store right now.") ||
       "Could not follow this store right now.";
@@ -431,8 +660,26 @@ serve(async (req: Request) => {
       details,
       code,
       hint,
+      attempts,
+      diagnostics,
       store_summary: storeSummary,
     });
+
+    if (stage === "subscription_write_failed") {
+      return jsonResponse(
+        {
+          ok: false,
+          error: {
+            stage,
+            message,
+            attempts,
+            diagnostics,
+            store_summary: storeSummary,
+          },
+        },
+        500,
+      );
+    }
 
     return jsonResponse(safeError(stage, message, details, code, hint, storeSummary), 500);
   }
