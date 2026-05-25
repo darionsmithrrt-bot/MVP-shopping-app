@@ -12818,7 +12818,7 @@ export default function App() {
     });
   };
 
-  const resolveCanonicalStoreForSubscription = async (store) => {
+  const _resolveCanonicalStoreForSubscription = async (store) => {
     if (!store) {
       throw new Error("Select a store first.");
     }
@@ -13241,6 +13241,103 @@ export default function App() {
     };
   };
 
+  const followStoreSubscriptionViaServer = async (store) => {
+    try {
+      const { data, error } = await supabase.functions.invoke("follow-store-subscription", {
+        body: { store },
+      });
+
+      if (error) {
+        let invokeResponse = null;
+        try {
+          invokeResponse = await error?.context?.json?.();
+        } catch {
+          invokeResponse = null;
+        }
+
+        const structuredError = {
+          stage: String(invokeResponse?.error?.stage || "invoke").trim() || "invoke",
+          message:
+            String(invokeResponse?.error?.message || error?.message || "Could not follow this store right now.").trim() ||
+            "Could not follow this store right now.",
+          details: invokeResponse?.error?.details ?? error?.details ?? null,
+          code: invokeResponse?.error?.code ?? error?.code ?? null,
+          hint: invokeResponse?.error?.hint ?? error?.hint ?? null,
+          store_summary: invokeResponse?.error?.store_summary || {
+            id: String(store?.id || "").trim() || null,
+            google_place_id: String(store?.google_place_id || "").trim() || null,
+            name: String(store?.name || "").trim() || null,
+            address: String(store?.address || "").trim() || null,
+            city: String(store?.city || "").trim() || null,
+            state: String(store?.state || "").trim() || null,
+          },
+        };
+
+        throw structuredError;
+      }
+
+      if (!data?.ok) {
+        throw {
+          stage: String(data?.error?.stage || "server_response").trim() || "server_response",
+          message:
+            String(data?.error?.message || "Could not follow this store right now.").trim() ||
+            "Could not follow this store right now.",
+          details: data?.error?.details ?? null,
+          code: data?.error?.code ?? null,
+          hint: data?.error?.hint ?? null,
+          store_summary: data?.error?.store_summary || null,
+        };
+      }
+
+      const canonicalStoreId = String(data?.store?.id || "").trim();
+      if (!canonicalStoreId || !isUuid(canonicalStoreId)) {
+        throw {
+          stage: "server_response",
+          message: "Could not follow this store right now.",
+          details: "Missing canonical store id from follow-store-subscription response.",
+          code: "MISSING_CANONICAL_STORE_ID",
+          hint: null,
+          store_summary: {
+            id: String(data?.store?.id || "").trim() || null,
+            google_place_id: String(data?.store?.google_place_id || "").trim() || null,
+            name: String(data?.store?.name || store?.name || "").trim() || null,
+            address: String(data?.store?.address || store?.address || "").trim() || null,
+            city: String(data?.store?.city || store?.city || "").trim() || null,
+            state: String(data?.store?.state || store?.state || "").trim() || null,
+          },
+        };
+      }
+
+      return {
+        canonicalStore: {
+          ...store,
+          ...(data?.store || {}),
+        },
+        subscription: data?.subscription || null,
+      };
+    } catch (err) {
+      if (err && typeof err === "object" && ("stage" in err || "message" in err)) {
+        throw err;
+      }
+
+      throw {
+        stage: "invoke",
+        message: String(err?.message || "Could not follow this store right now.").trim() || "Could not follow this store right now.",
+        details: err?.details ?? null,
+        code: err?.code ?? null,
+        hint: err?.hint ?? null,
+        store_summary: {
+          id: String(store?.id || "").trim() || null,
+          google_place_id: String(store?.google_place_id || "").trim() || null,
+          name: String(store?.name || "").trim() || null,
+          address: String(store?.address || "").trim() || null,
+          city: String(store?.city || "").trim() || null,
+          state: String(store?.state || "").trim() || null,
+        },
+      };
+    }
+  };
+
   const handleFollowSelectedStore = async () => {
     const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
     if (!isVerifiedUser || !verifiedUserId) {
@@ -13290,7 +13387,7 @@ export default function App() {
 
     setIsSavingStoreSubscription(true);
     try {
-      const canonicalSelectedStore = await resolveCanonicalStoreForSubscription(selectedStore);
+      const { canonicalStore: canonicalSelectedStore } = await followStoreSubscriptionViaServer(selectedStore);
       const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
 
       if (!canonicalSelectedStoreId || !isUuid(canonicalSelectedStoreId)) {
@@ -13308,27 +13405,11 @@ export default function App() {
         return;
       }
 
-      const payload = {
-        user_id: verifiedUserId,
-        store_id: canonicalSelectedStoreId,
-      };
-
       console.info("FOLLOW_STORE_CANONICAL_STORE_ID_USED", {
         selected_store_id: String(selectedStore?.id || "").trim() || null,
         resolved_store_id: canonicalSelectedStoreId,
         google_place_id: String(canonicalSelectedStore?.google_place_id || selectedStore?.google_place_id || "").trim() || null,
       });
-
-      const { error: upsertError } = await supabase
-        .from("store_subscriptions")
-        .upsert([payload], {
-          onConflict: "user_id,store_id",
-          ignoreDuplicates: false,
-        });
-
-      if (upsertError) {
-        throw upsertError;
-      }
 
       await loadFollowedStores();
       await loadDealPosts();
@@ -13336,7 +13417,7 @@ export default function App() {
       setDealFeedMessage(`Following ${canonicalSelectedStore?.name || selectedStore?.name || "store"}.`);
       setError("");
     } catch (err) {
-      console.warn("FOLLOW_STORE_ERROR", err?.message || err);
+      console.warn("FOLLOW_STORE_SERVER_ERROR", err);
       setDealFeedMessage("Could not follow this store right now.");
     } finally {
       setIsSavingStoreSubscription(false);
@@ -13426,24 +13507,18 @@ export default function App() {
     }
 
     setIsSavingStoreSubscription(true);
-    let followFailureStage = "none";
     try {
-      followFailureStage = "canonical_resolve";
-      console.info("PROFILE_FOLLOW_STORE_CANONICAL_RESOLVE_START", profileFollowDiagnostics);
-      const canonicalSelectedStore = await resolveCanonicalStoreForSubscription(store);
+      const { canonicalStore: canonicalSelectedStore } = await followStoreSubscriptionViaServer(store);
       const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
 
-      console.info("PROFILE_FOLLOW_STORE_CANONICAL_RESOLVE_SUCCESS", {
-        ...profileFollowDiagnostics,
-        canonical_store_id: canonicalSelectedStoreId || null,
-        canonical_google_place_id: String(canonicalSelectedStore?.google_place_id || "").trim() || null,
-        canonical_store_name: String(canonicalSelectedStore?.name || "").trim() || null,
-      });
-
       if (!canonicalSelectedStoreId || !isUuid(canonicalSelectedStoreId)) {
-        const canonicalIdError = new Error("Could not resolve a canonical store id.");
-        canonicalIdError.code = "CANONICAL_RESOLVE_FAILED";
-        throw canonicalIdError;
+        throw {
+          stage: "server_response",
+          message: "Could not follow this store right now.",
+          details: "Missing canonical store id from follow-store-subscription response.",
+          code: "MISSING_CANONICAL_STORE_ID",
+          hint: null,
+        };
       }
 
       const isCanonicalAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
@@ -13461,28 +13536,6 @@ export default function App() {
         setDealFeedMessage(alreadyFollowedMessage);
         setError("");
         return;
-      }
-
-      const payload = {
-        user_id: verifiedUserId,
-        store_id: canonicalSelectedStoreId,
-      };
-
-      followFailureStage = "subscription_upsert";
-      console.info("PROFILE_FOLLOW_STORE_SUBSCRIPTION_UPSERT_START", {
-        ...profileFollowDiagnostics,
-        payload,
-      });
-
-      const { error: upsertError } = await supabase
-        .from("store_subscriptions")
-        .upsert([payload], {
-          onConflict: "user_id,store_id",
-          ignoreDuplicates: false,
-        });
-
-      if (upsertError) {
-        throw upsertError;
       }
 
       console.info("PROFILE_FOLLOW_STORE_SUBSCRIPTION_UPSERT_SUCCESS", {
@@ -13527,25 +13580,15 @@ export default function App() {
       setShowProfileAddStorePanel(false);
       setProfileAddStoreMode("");
     } catch (err) {
-      const canonicalResolverFailed =
-        followFailureStage === "canonical_resolve" ||
-        String(err?.code || "").trim() === "CANONICAL_RESOLVE_FAILED";
-      const failureMessage = canonicalResolverFailed
-        ? "Could not save this store yet. Please try another result or try again."
-        : "Could not follow this store right now.";
+      const failureMessage = "Could not follow this store right now.";
 
-      console.warn("FOLLOW_STORE_FROM_PROFILE_ERROR", {
-        message: err?.message,
-        details: err?.details,
-        code: err?.code,
-        hint: err?.hint,
-        name: err?.name,
+      console.warn("FOLLOW_STORE_FROM_PROFILE_SERVER_ERROR", {
+        structured_error: err,
         store,
         profileAddStoreMode,
         followedStoreIds,
         authUserId: authUser?.id,
         currentUserProfileId: currentUserProfile?.id,
-        failure_stage: followFailureStage,
       });
       if (profileAddStoreMode === "nearby") {
         setNearbyStoreMessage(failureMessage);
