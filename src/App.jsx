@@ -1511,7 +1511,6 @@ export default function App() {
   const [followedStoreIds, setFollowedStoreIds] = useState([]);
   const [followedStoreDetailsById, setFollowedStoreDetailsById] = useState({});
   const [unresolvedFollowedStoreIds, setUnresolvedFollowedStoreIds] = useState([]);
-  const [repairingFollowedStoreId, setRepairingFollowedStoreId] = useState("");
   const [profileDealPhotoErrorById, setProfileDealPhotoErrorById] = useState({});
   const [isLoadingFollowedStores, setIsLoadingFollowedStores] = useState(false);
   const [isSavingStoreSubscription, setIsSavingStoreSubscription] = useState(false);
@@ -3252,7 +3251,6 @@ export default function App() {
     setFollowedStoreIds([]);
     setFollowedStoreDetailsById({});
     setUnresolvedFollowedStoreIds([]);
-    setRepairingFollowedStoreId("");
     setDealPostDraft(createInitialDealPostDraft());
     setDealAnalysisResult(null);
     setDealFeedMessage("");
@@ -3819,7 +3817,6 @@ export default function App() {
         setFollowedStoreIds([]);
         setFollowedStoreDetailsById({});
         setUnresolvedFollowedStoreIds([]);
-        setRepairingFollowedStoreId("");
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -3841,7 +3838,6 @@ export default function App() {
         setFollowedStoreIds([]);
         setFollowedStoreDetailsById({});
         setUnresolvedFollowedStoreIds([]);
-        setRepairingFollowedStoreId("");
         setDealPostDraft(createInitialDealPostDraft());
         setDealAnalysisResult(null);
         setDealFeedMessage("");
@@ -4970,7 +4966,6 @@ export default function App() {
       : activePanel === "location"
         ? "location"
         : activeScreen;
-  const hasRepairingFollowedStoreId = String(repairingFollowedStoreId || "").trim().length > 0;
   const shouldShowPhotoAnalysisControls =
     !storeVerificationReview &&
     !showLocationConfirmedScreen &&
@@ -5141,71 +5136,9 @@ export default function App() {
       setManualStoreName("");
       setSearchResults([]);
       setError("");
-
-      const activeRepairStoreId = String(repairingFollowedStoreId || "").trim();
-      if (activeRepairStoreId) {
-        const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
-        if (!isVerifiedUser || !verifiedUserId) {
-          setError("Sign in to reconnect followed stores.");
-          setDealFeedMessage("Sign in to reconnect followed stores.");
-          return;
-        }
-
-        const canonicalStore = await resolveCanonicalStoreForSubscription(storeWithAddressDetails);
-        const canonicalStoreId = String(canonicalStore?.id || "").trim();
-
-        if (!canonicalStoreId || !isUuid(canonicalStoreId)) {
-          throw new Error("Could not reconnect this followed store right now.");
-        }
-
-        const { error: reconnectUpsertError } = await supabase
-          .from("store_subscriptions")
-          .upsert(
-            [{ user_id: verifiedUserId, store_id: canonicalStoreId }],
-            { onConflict: "user_id,store_id", ignoreDuplicates: false }
-          );
-
-        if (reconnectUpsertError) {
-          throw reconnectUpsertError;
-        }
-
-        const { error: reconnectDeleteError } = await supabase
-          .from("store_subscriptions")
-          .delete()
-          .eq("user_id", verifiedUserId)
-          .eq("store_id", activeRepairStoreId);
-
-        setRepairingFollowedStoreId("");
-
-        if (reconnectDeleteError) {
-          console.warn("FOLLOWED_STORE_REPAIR_DELETE_BLOCKED", {
-            stale_store_id: activeRepairStoreId,
-            replacement_store_id: canonicalStoreId,
-            user_id: verifiedUserId,
-            error_message: reconnectDeleteError?.message || null,
-            error_code: reconnectDeleteError?.code || null,
-            error_details: reconnectDeleteError?.details || null,
-          });
-          setToast({ message: "Store reconnected, but the old followed-store row could not be removed.", type: "error" });
-          setDealFeedMessage("Store reconnected, but the old followed-store row could not be removed.");
-        } else {
-          setToast({ message: "Store reconnected.", type: "success" });
-          setDealFeedMessage(`Reconnected to ${canonicalStore?.name || storeWithAddressDetails?.name || "store"}.`);
-        }
-
-        setSelectedStore(canonicalStore);
-        saveSelectedStoreForCurrentProfile(canonicalStore);
-        await loadFollowedStores();
-        await loadDealPosts();
-      }
     } catch (err) {
       console.error("Error in handlePickStore:", err);
-      const activeRepairStoreId = String(repairingFollowedStoreId || "").trim();
-      if (activeRepairStoreId) {
-        setError(err?.message || "Could not reconnect this followed store right now.");
-      } else {
-        setError("Failed to select store");
-      }
+      setError("Failed to select store");
     }
   };
 
@@ -12376,7 +12309,6 @@ export default function App() {
       setFollowedStoreIds([]);
       setFollowedStoreDetailsById({});
       setUnresolvedFollowedStoreIds([]);
-      setRepairingFollowedStoreId("");
       return;
     }
 
@@ -12572,9 +12504,6 @@ export default function App() {
 
       setFollowedStoreDetailsById(hydratedStoreDetailsById);
       setUnresolvedFollowedStoreIds(unresolvedStoreIds);
-      if (repairingFollowedStoreId && !unresolvedStoreIds.includes(repairingFollowedStoreId)) {
-        setRepairingFollowedStoreId("");
-      }
       setDealFeedMessage("");
     } catch (err) {
       console.warn("LOAD_FOLLOWED_STORES_ERROR", err?.message || err);
@@ -12661,7 +12590,7 @@ export default function App() {
     }
 
     if (!selectedStoreIdentity.name) {
-      throw new Error("Could not reconnect this store because the selected store name is missing. Please choose the store again from search results.");
+      throw new Error("Could not follow this store because the selected store name is missing. Please choose the store again from search results.");
     }
 
     const { data: insertedCanonicalStore, error: insertedCanonicalStoreError } = await supabase
@@ -12789,9 +12718,35 @@ export default function App() {
       return;
     }
 
-    if (!selectedStore?.id) {
+    const selectedStoreId = String(selectedStore?.id || "").trim();
+    const selectedStoreGooglePlaceId = String(selectedStore?.google_place_id || "").trim();
+    const selectedStoreLabel = String(selectedStore?.name || "").trim() || "store";
+    if (!selectedStoreId && !selectedStoreGooglePlaceId) {
       setError("Select a store first.");
       setDealFeedMessage("Select a store first.");
+      return;
+    }
+
+    const candidateStoreIds = [...new Set((followedStoreIds || [])
+      .map((followedStoreId) => String(followedStoreId || "").trim())
+      .filter((normalizedFollowedStoreId) => {
+        if (!normalizedFollowedStoreId) return false;
+
+        if (selectedStoreId && normalizedFollowedStoreId === selectedStoreId) return true;
+        if (selectedStoreGooglePlaceId && normalizedFollowedStoreId === selectedStoreGooglePlaceId) return true;
+
+        const followedDetails = followedStoreDetailsById?.[normalizedFollowedStoreId];
+        const canonicalId = String(followedDetails?.id || "").trim();
+        const canonicalGooglePlaceId = String(followedDetails?.google_place_id || "").trim();
+        if (selectedStoreId && canonicalId === selectedStoreId) return true;
+        if (selectedStoreGooglePlaceId && canonicalGooglePlaceId === selectedStoreGooglePlaceId) return true;
+
+        return false;
+      }))];
+
+    if (candidateStoreIds.length === 0) {
+      setDealFeedMessage("This store is not currently followed.");
+      setError("");
       return;
     }
 
@@ -12801,18 +12756,74 @@ export default function App() {
         .from("store_subscriptions")
         .delete()
         .eq("user_id", verifiedUserId)
-        .eq("store_id", selectedStore.id);
+        .in("store_id", candidateStoreIds);
 
       if (deleteError) {
         throw deleteError;
       }
 
+      if (candidateStoreIds.includes(String(selectedFollowedStoreForDeals || "all").trim())) {
+        setSelectedFollowedStoreForDeals("all");
+      }
+
       await loadFollowedStores();
-      setToast({ message: "Store unfollowed.", type: "success" });
-      setDealFeedMessage(`Unfollowed ${selectedStore.name || "store"}.`);
+      await loadDealPosts();
+      setToast({ message: `Unfollowed ${selectedStoreLabel}.`, type: "success" });
+      setDealFeedMessage(`Unfollowed ${selectedStoreLabel}.`);
       setError("");
     } catch (err) {
-      console.warn("UNFOLLOW_STORE_ERROR", err?.message || err);
+      console.warn("UNFOLLOW_SELECTED_STORE_ERROR", {
+        candidate_store_ids: candidateStoreIds,
+        error_message: err?.message || err,
+      });
+      setToast({ message: "Could not unfollow this store right now.", type: "error" });
+      setDealFeedMessage("Could not unfollow this store right now.");
+    } finally {
+      setIsSavingStoreSubscription(false);
+    }
+  };
+
+  const handleUnfollowStoreById = async (storeId, storeLabel = "") => {
+    const verifiedUserId = String(authUser?.id || currentUserProfile?.id || "").trim();
+    if (!isVerifiedUser || !verifiedUserId) {
+      const message = "Sign in to follow stores and receive deal updates.";
+      setDealFeedMessage(message);
+      setError(message);
+      setShowLoginModal(true);
+      return;
+    }
+
+    const normalizedStoreId = String(storeId || "").trim();
+    if (!normalizedStoreId) return;
+    const displayLabel = String(storeLabel || "").trim() || "store";
+
+    setIsSavingStoreSubscription(true);
+    try {
+      const { error: deleteError } = await supabase
+        .from("store_subscriptions")
+        .delete()
+        .eq("user_id", verifiedUserId)
+        .eq("store_id", normalizedStoreId);
+
+      if (deleteError) {
+        throw deleteError;
+      }
+
+      if (String(selectedFollowedStoreForDeals || "all").trim() === normalizedStoreId) {
+        setSelectedFollowedStoreForDeals("all");
+      }
+
+      await loadFollowedStores();
+      await loadDealPosts();
+      setToast({ message: `Unfollowed ${displayLabel}.`, type: "success" });
+      setDealFeedMessage(`Unfollowed ${displayLabel}.`);
+      setError("");
+    } catch (err) {
+      console.warn("UNFOLLOW_STORE_BY_ID_ERROR", {
+        store_id: normalizedStoreId,
+        error_message: err?.message || err,
+      });
+      setToast({ message: "Could not unfollow this store right now.", type: "error" });
       setDealFeedMessage("Could not unfollow this store right now.");
     } finally {
       setIsSavingStoreSubscription(false);
@@ -14735,7 +14746,6 @@ export default function App() {
     setFollowedStoreIds([]);
     setFollowedStoreDetailsById({});
     setUnresolvedFollowedStoreIds([]);
-    setRepairingFollowedStoreId("");
     setIsLoadingFollowedStores(false);
   }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
 
@@ -17815,7 +17825,7 @@ export default function App() {
     const resolveFollowedStoreName = (storeId) => {
       const normalizedStoreId = String(storeId || "").trim();
       if (!normalizedStoreId) return "Unknown store";
-      if (unresolvedFollowedStoreIdSet.has(normalizedStoreId)) return "Store needs reconnect";
+      if (unresolvedFollowedStoreIdSet.has(normalizedStoreId)) return "Followed store issue";
 
       const hydratedStoreName = String(followedStoreDetailsById?.[normalizedStoreId]?.name || "").trim();
       if (hydratedStoreName) {
@@ -17863,7 +17873,7 @@ export default function App() {
       }
 
       if (followedStoreIdSet.has(normalizedStoreId)) {
-        return "Store needs reconnect";
+        return "Followed store issue";
       }
       return "Unknown store";
     };
@@ -17874,16 +17884,16 @@ export default function App() {
       return {
         id: storeId,
         label: isUnresolved
-          ? "Store needs reconnect"
+          ? "Followed store issue"
           : (hydratedStore
             ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
             : resolvedStoreName),
-        name: isUnresolved ? "Reconnect store" : resolvedStoreName,
+        name: isUnresolved ? "Followed store issue" : resolvedStoreName,
         isUnresolved,
-        helperText: isUnresolved ? "Tap to reconnect this followed store." : "",
+        helperText: isUnresolved ? "Unfollow and follow this store again to refresh it." : "",
         city: hydratedStore?.city || null,
         state: hydratedStore?.state || null,
-        logoIdentity: getStoreLogoForName(isUnresolved ? "Reconnect store" : resolvedStoreName),
+        logoIdentity: getStoreLogoForName(isUnresolved ? "Followed store issue" : resolvedStoreName),
       };
     });
     const profileDealRows = (selectedProfileDealStoreId === "all"
@@ -18183,30 +18193,68 @@ export default function App() {
                     </span>
                   </button>
                   {followedStoreOptions.map((storeOption) => (
-                    <button
+                    <div
                       key={storeOption.id}
-                      type="button"
-                      style={getProfileStoreChipStyle(
-                        !storeOption.isUnresolved && selectedProfileDealStoreId === storeOption.id,
-                        storeOption.isUnresolved ? "#fecaca" : "#dbeafe"
-                      )}
-                      onClick={() => {
-                        if (storeOption.isUnresolved) {
-                          setRepairingFollowedStoreId(storeOption.id);
-                          setDealFeedMessage("Tap to reconnect this followed store.");
-                          setAppScreen("store");
-                          return;
-                        }
-
-                        setSelectedFollowedStoreForDeals(storeOption.id);
-                        setActiveProfilePanel("deals");
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: "2.5px solid #111827",
+                        borderRadius: 999,
+                        padding: "4px 6px 4px 8px",
+                        background: storeOption.isUnresolved ? "#fecaca" : "#dbeafe",
+                        boxShadow: "2px 2px 0 #111827",
                       }}
                     >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          padding: 0,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 11,
+                          fontWeight: 900,
+                          color: "#111827",
+                          cursor: "pointer",
+                        }}
+                        onClick={() => {
+                          if (storeOption.isUnresolved) {
+                            setDealFeedMessage("Unfollow and follow this store again to refresh it.");
+                            return;
+                          }
+
+                          setSelectedFollowedStoreForDeals(storeOption.id);
+                          setActiveProfilePanel("deals");
+                        }}
+                      >
                         {renderStoreChipIdentity(storeOption.name)}
                         <span>{storeOption.label}</span>
-                      </span>
-                    </button>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Unfollow ${storeOption.label}`}
+                        title={`Unfollow ${storeOption.label}`}
+                        onClick={() => handleUnfollowStoreById(storeOption.id, storeOption.label)}
+                        style={{
+                          border: "2px solid #111827",
+                          borderRadius: 999,
+                          background: "#ffffff",
+                          color: "#111827",
+                          fontSize: 10,
+                          fontWeight: 900,
+                          width: 22,
+                          height: 22,
+                          lineHeight: 1,
+                          padding: 0,
+                          cursor: "pointer",
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -18216,7 +18264,7 @@ export default function App() {
               )}
               {followedStoreOptions.some((storeOption) => storeOption.isUnresolved) ? (
                 <div style={{ fontSize: 11, color: "#7c2d12", fontWeight: 700, marginBottom: 8 }}>
-                  Tap to reconnect this followed store.
+                  Unfollow and follow this store again to refresh it.
                 </div>
               ) : null}
               {selectedStore ? (
@@ -18273,9 +18321,7 @@ export default function App() {
                         )}
                         onClick={() => {
                           if (storeOption.isUnresolved) {
-                            setRepairingFollowedStoreId(storeOption.id);
-                            setDealFeedMessage("Tap to reconnect this followed store.");
-                            setAppScreen("store");
+                            setDealFeedMessage("Unfollow and follow this store again to refresh it.");
                             return;
                           }
 
@@ -18315,7 +18361,7 @@ export default function App() {
                         const normalizedDealStoreId = String(deal?.store_id || "").trim();
                         const isDealStoreUnresolved = unresolvedFollowedStoreIdSet.has(normalizedDealStoreId);
                         const storeText = isDealStoreUnresolved
-                          ? "Store needs reconnect"
+                          ? "Followed store issue"
                           : (deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id));
                         const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
                         const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealKey]);
@@ -21856,7 +21902,7 @@ export default function App() {
         </div>
         )}
 
-        {effectiveScreen === "store" && selectedStore && !hasRepairingFollowedStoreId ? (
+        {effectiveScreen === "store" && selectedStore ? (
           <div style={{ marginBottom: 14 }}>
             <div style={styles.storeBadgeRow}>
               <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -21905,15 +21951,9 @@ export default function App() {
           </div>
         ) : null}
 
-        {!selectedStore || hasRepairingFollowedStoreId ? (
+        {!selectedStore ? (
           <div style={{ ...styles.card, display: effectiveScreen === "store" ? "block" : "none" }}>
             <div style={styles.sectionTitle}>Choose Your Store</div>
-            {hasRepairingFollowedStoreId ? (
-              <div style={{ ...styles.infoBox, marginBottom: 12 }}>
-                <div style={{ fontWeight: 800, marginBottom: 4 }}>Store needs reconnect</div>
-                <div style={{ fontSize: 13, color: "#475569" }}>Tap to reconnect this followed store.</div>
-              </div>
-            ) : null}
             <p style={{ fontSize: 15, color: '#475569', marginBottom: 16, lineHeight: 1.5 }}>
               Select the store before scanning so item locations stay accurate.
             </p>
