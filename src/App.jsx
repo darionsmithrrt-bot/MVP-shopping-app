@@ -12835,6 +12835,162 @@ export default function App() {
       latitude: Number.isFinite(Number(store?.latitude)) ? Number(store.latitude) : null,
       longitude: Number.isFinite(Number(store?.longitude)) ? Number(store.longitude) : null,
     };
+    const storesSelect = "id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id";
+    const normalizedName = normalizeComparableText(selectedStoreIdentity.name);
+    const normalizedAddress = normalizeComparableText(selectedStoreIdentity.address);
+    const normalizedCity = normalizeComparableText(selectedStoreIdentity.city);
+    const normalizedState = normalizeComparableText(selectedStoreIdentity.state);
+    const hasCoordinates =
+      Number.isFinite(Number(selectedStoreIdentity.latitude)) &&
+      Number.isFinite(Number(selectedStoreIdentity.longitude));
+    const COORDINATE_PROXIMITY_MILES = 0.2;
+
+    const toCanonicalStoreRow = (candidate) => {
+      const candidateId = String(candidate?.id || "").trim();
+      if (!candidateId || !isUuid(candidateId)) return null;
+      return {
+        ...store,
+        ...candidate,
+      };
+    };
+
+    const matchesNormalizedNameAddressCityState = (candidate) => {
+      const candidateName = normalizeComparableText(candidate?.name);
+      const candidateAddress = normalizeComparableText(candidate?.address);
+      const candidateCity = normalizeComparableText(candidate?.city);
+      const candidateState = normalizeComparableText(candidate?.state);
+      return Boolean(
+        normalizedName &&
+        normalizedAddress &&
+        normalizedCity &&
+        normalizedState &&
+        candidateName === normalizedName &&
+        candidateAddress === normalizedAddress &&
+        candidateCity === normalizedCity &&
+        candidateState === normalizedState
+      );
+    };
+
+    const matchesNormalizedNameAddress = (candidate) => {
+      const candidateName = normalizeComparableText(candidate?.name);
+      const candidateAddress = normalizeComparableText(candidate?.address);
+      return Boolean(
+        normalizedName &&
+        normalizedAddress &&
+        candidateName === normalizedName &&
+        candidateAddress === normalizedAddress
+      );
+    };
+
+    const matchesNormalizedNameCityState = (candidate) => {
+      const candidateName = normalizeComparableText(candidate?.name);
+      const candidateCity = normalizeComparableText(candidate?.city);
+      const candidateState = normalizeComparableText(candidate?.state);
+      return Boolean(
+        normalizedName &&
+        normalizedCity &&
+        normalizedState &&
+        candidateName === normalizedName &&
+        candidateCity === normalizedCity &&
+        candidateState === normalizedState
+      );
+    };
+
+    const isWithinCoordinateProximity = (candidate) => {
+      if (!hasCoordinates) return false;
+      const candidateLatitude = Number(candidate?.latitude);
+      const candidateLongitude = Number(candidate?.longitude);
+      if (!Number.isFinite(candidateLatitude) || !Number.isFinite(candidateLongitude)) return false;
+      const distanceMiles = calculateDistanceMiles(
+        selectedStoreIdentity.latitude,
+        selectedStoreIdentity.longitude,
+        candidateLatitude,
+        candidateLongitude
+      );
+      return Number.isFinite(distanceMiles) && distanceMiles <= COORDINATE_PROXIMITY_MILES;
+    };
+
+    const findByUuidId = async () => {
+      const selectedId = String(selectedStoreIdentity.id || "").trim();
+      if (!selectedId || !isUuid(selectedId)) return null;
+      const { data, error } = await supabase
+        .from("stores")
+        .select(storesSelect)
+        .eq("id", selectedId)
+        .maybeSingle();
+      if (error) throw error;
+      return toCanonicalStoreRow(data);
+    };
+
+    const findByGooglePlaceId = async () => {
+      const googlePlaceIdCandidate =
+        selectedStoreIdentity.google_place_id ||
+        (selectedStoreIdentity.id && !isUuid(selectedStoreIdentity.id) ? selectedStoreIdentity.id : "");
+      if (!googlePlaceIdCandidate) return null;
+
+      const { data, error } = await supabase
+        .from("stores")
+        .select(storesSelect)
+        .eq("google_place_id", googlePlaceIdCandidate)
+        .maybeSingle();
+
+      if (error) throw error;
+      return toCanonicalStoreRow(data);
+    };
+
+    const findByNameAddressCityState = async () => {
+      if (!normalizedName || !normalizedAddress || !normalizedCity || !normalizedState) return null;
+      const { data, error } = await supabase
+        .from("stores")
+        .select(storesSelect)
+        .eq("name", selectedStoreIdentity.name)
+        .limit(50);
+      if (error) throw error;
+      const matched = (data || []).find(matchesNormalizedNameAddressCityState);
+      return toCanonicalStoreRow(matched);
+    };
+
+    const findByNameWithCoordinateProximity = async () => {
+      if (!normalizedName || !hasCoordinates) return null;
+      const { data, error } = await supabase
+        .from("stores")
+        .select(storesSelect)
+        .eq("name", selectedStoreIdentity.name)
+        .limit(100);
+      if (error) throw error;
+      const matched = (data || []).find((candidate) => {
+        const candidateName = normalizeComparableText(candidate?.name);
+        if (!candidateName || candidateName !== normalizedName) return false;
+        return isWithinCoordinateProximity(candidate);
+      });
+      return toCanonicalStoreRow(matched);
+    };
+
+    const findByPostInsertFallback = async () => {
+      const byGooglePlaceId = await findByGooglePlaceId();
+      if (byGooglePlaceId) return byGooglePlaceId;
+
+      if (normalizedName) {
+        const { data, error } = await supabase
+          .from("stores")
+          .select(storesSelect)
+          .eq("name", selectedStoreIdentity.name)
+          .limit(100);
+        if (error) throw error;
+
+        const matchedByNameAddress = (data || []).find(matchesNormalizedNameAddress);
+        if (matchedByNameAddress) {
+          return toCanonicalStoreRow(matchedByNameAddress);
+        }
+
+        const matchedByNameCityState = (data || []).find(matchesNormalizedNameCityState);
+        if (matchedByNameCityState) {
+          return toCanonicalStoreRow(matchedByNameCityState);
+        }
+      }
+
+      return null;
+    };
 
     const canonicalSelectedStore = await resolveSelectedStoreToCanonicalRow(store);
     const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
@@ -12845,29 +13001,21 @@ export default function App() {
       };
     }
 
+    const matchedById = await findByUuidId();
+    if (matchedById) return matchedById;
+
+    const matchedByGooglePlaceId = await findByGooglePlaceId();
+    if (matchedByGooglePlaceId) return matchedByGooglePlaceId;
+
+    const matchedByNameAddressCityState = await findByNameAddressCityState();
+    if (matchedByNameAddressCityState) return matchedByNameAddressCityState;
+
+    const matchedByCoordinates = await findByNameWithCoordinateProximity();
+    if (matchedByCoordinates) return matchedByCoordinates;
+
     const googlePlaceIdCandidate =
       selectedStoreIdentity.google_place_id ||
       (selectedStoreIdentity.id && !isUuid(selectedStoreIdentity.id) ? selectedStoreIdentity.id : "");
-
-    if (googlePlaceIdCandidate) {
-      const { data: matchedByGooglePlace, error: matchedByGooglePlaceError } = await supabase
-        .from("stores")
-        .select("id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id")
-        .eq("google_place_id", googlePlaceIdCandidate)
-        .maybeSingle();
-
-      if (matchedByGooglePlaceError) {
-        throw matchedByGooglePlaceError;
-      }
-
-      const matchedStoreId = String(matchedByGooglePlace?.id || "").trim();
-      if (matchedStoreId && isUuid(matchedStoreId)) {
-        return {
-          ...store,
-          ...matchedByGooglePlace,
-        };
-      }
-    }
 
     if (!selectedStoreIdentity.name) {
       throw new Error("Could not follow this store because the selected store name is missing. Please choose the store again from search results.");
@@ -12888,10 +13036,12 @@ export default function App() {
           google_place_id: googlePlaceIdCandidate || null,
         },
       ])
-      .select("id, name, address, city, state, zip, postal_code, latitude, longitude, google_place_id")
+      .select(storesSelect)
       .single();
 
     if (insertedCanonicalStoreError) {
+      const fallbackStore = await findByPostInsertFallback();
+      if (fallbackStore) return fallbackStore;
       throw insertedCanonicalStoreError;
     }
 
@@ -13109,6 +13259,28 @@ export default function App() {
         throw upsertError;
       }
 
+      setFollowedStoreDetailsById((prev) => ({
+        ...prev,
+        [canonicalSelectedStoreId]: {
+          id: canonicalSelectedStoreId,
+          name: String(canonicalSelectedStore?.name || store?.name || "").trim() || null,
+          address: String(canonicalSelectedStore?.address || store?.address || "").trim() || null,
+          city: String(canonicalSelectedStore?.city || store?.city || "").trim() || null,
+          state: String(canonicalSelectedStore?.state || store?.state || "").trim() || null,
+          zip: String(canonicalSelectedStore?.zip || store?.zip || "").trim() || null,
+          postal_code: String(canonicalSelectedStore?.postal_code || store?.postal_code || "").trim() || null,
+          latitude: Number.isFinite(Number(canonicalSelectedStore?.latitude))
+            ? Number(canonicalSelectedStore.latitude)
+            : (Number.isFinite(Number(store?.latitude)) ? Number(store.latitude) : null),
+          longitude: Number.isFinite(Number(canonicalSelectedStore?.longitude))
+            ? Number(canonicalSelectedStore.longitude)
+            : (Number.isFinite(Number(store?.longitude)) ? Number(store.longitude) : null),
+          google_place_id: String(canonicalSelectedStore?.google_place_id || store?.google_place_id || "").trim() || null,
+          subscription_store_id: canonicalSelectedStoreId,
+          resolution_source: "profile_follow_optimistic",
+        },
+      }));
+
       await loadFollowedStores();
       await loadDealPosts();
 
@@ -13125,7 +13297,13 @@ export default function App() {
       setProfileAddStoreMode("");
     } catch (err) {
       const failureMessage = "Could not follow this store right now.";
-      console.warn("FOLLOW_STORE_FROM_PROFILE_ERROR", err?.message || err);
+      console.warn("FOLLOW_STORE_FROM_PROFILE_ERROR", {
+        message: err?.message,
+        details: err?.details,
+        code: err?.code,
+        hint: err?.hint,
+        store,
+      });
       if (profileAddStoreMode === "nearby") {
         setNearbyStoreMessage(failureMessage);
       } else {
@@ -18194,7 +18372,7 @@ export default function App() {
     const profileEmail = String(currentUserProfile?.email || "").trim();
     const points = Number(userPoints || currentUserProfile?.total_points || 0);
     const trustScore = Number(currentUserProfile?.trust_score || 0);
-    const followedStoresCount = Number(followedStoreIds?.length || 0);
+    const rawFollowedStoresCount = Number(followedStoreIds?.length || 0);
     const activeAvatar = SHELFPROOF_AVATAR_LIBRARY.find((option) => option.key === selectedAvatarKey) || null;
     const activeContributorIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
     const availableRewardsCount = Array.isArray(rewards) ? rewards.length : 0;
@@ -18244,7 +18422,6 @@ export default function App() {
       const normalizedSelected = String(selectedFollowedStoreForDeals || "all").trim() || "all";
       if (normalizedSelected === "all") return "all";
       if (!followedStoreIdSet.has(normalizedSelected)) return "all";
-      if (unresolvedFollowedStoreIdSet.has(normalizedSelected)) return "all";
       return normalizedSelected;
     })();
     const dealsFromFollowedStores = (Array.isArray(dealPosts) ? dealPosts : []).filter((deal) => {
@@ -18254,8 +18431,7 @@ export default function App() {
     });
     const resolveFollowedStoreName = (storeId) => {
       const normalizedStoreId = String(storeId || "").trim();
-      if (!normalizedStoreId) return "Unknown store";
-      if (unresolvedFollowedStoreIdSet.has(normalizedStoreId)) return "Followed store issue";
+      if (!normalizedStoreId) return "";
 
       const hydratedStoreName = String(followedStoreDetailsById?.[normalizedStoreId]?.name || "").trim();
       if (hydratedStoreName) {
@@ -18286,10 +18462,52 @@ export default function App() {
         if (matchingKnownStoreByGooglePlaceIdName) return matchingKnownStoreByGooglePlaceIdName;
       }
 
+      const matchingSearchStoreById = (searchResults || []).find(
+        (store) => String(store?.id || "").trim() === normalizedStoreId
+      );
+      if (matchingSearchStoreById) {
+        const matchingSearchStoreByIdName = getFollowedStoreDisplayName(matchingSearchStoreById);
+        if (matchingSearchStoreByIdName) return matchingSearchStoreByIdName;
+      }
+
+      const matchingSearchStoreByGooglePlaceId = (searchResults || []).find(
+        (store) => String(store?.google_place_id || "").trim() === normalizedStoreId
+      );
+      if (matchingSearchStoreByGooglePlaceId) {
+        const matchingSearchStoreByGooglePlaceIdName = getFollowedStoreDisplayName(matchingSearchStoreByGooglePlaceId);
+        if (matchingSearchStoreByGooglePlaceIdName) return matchingSearchStoreByGooglePlaceIdName;
+      }
+
+      const matchingNearbyStoreById = (nearbyStores || []).find(
+        (store) => String(store?.id || "").trim() === normalizedStoreId
+      );
+      if (matchingNearbyStoreById) {
+        const matchingNearbyStoreByIdName = getFollowedStoreDisplayName(matchingNearbyStoreById);
+        if (matchingNearbyStoreByIdName) return matchingNearbyStoreByIdName;
+      }
+
+      const matchingNearbyStoreByGooglePlaceId = (nearbyStores || []).find(
+        (store) => String(store?.google_place_id || "").trim() === normalizedStoreId
+      );
+      if (matchingNearbyStoreByGooglePlaceId) {
+        const matchingNearbyStoreByGooglePlaceIdName = getFollowedStoreDisplayName(matchingNearbyStoreByGooglePlaceId);
+        if (matchingNearbyStoreByGooglePlaceIdName) return matchingNearbyStoreByGooglePlaceIdName;
+      }
+
       const matchingDealStoreName = dealsFromFollowedStores.find(
         (deal) => String(deal?.store_id || "").trim() === normalizedStoreId
       )?.stores?.name;
       if (matchingDealStoreName) return matchingDealStoreName;
+
+      const matchingDealStoreByRelation = (dealPosts || []).find((deal) => {
+        const relatedStoreId = String(deal?.stores?.id || "").trim();
+        const relatedGooglePlaceId = String(deal?.stores?.google_place_id || "").trim();
+        return relatedStoreId === normalizedStoreId || relatedGooglePlaceId === normalizedStoreId;
+      });
+      const matchingDealStoreByRelationName = String(
+        matchingDealStoreByRelation?.stores?.name || matchingDealStoreByRelation?.store_name || ""
+      ).trim();
+      if (matchingDealStoreByRelationName) return matchingDealStoreByRelationName;
 
       if (!followedStoreNameUnresolvedRef.current.has(normalizedStoreId)) {
         followedStoreNameUnresolvedRef.current.add(normalizedStoreId);
@@ -18302,30 +18520,32 @@ export default function App() {
         });
       }
 
-      if (followedStoreIdSet.has(normalizedStoreId)) {
-        return "Followed store issue";
-      }
-      return "Unknown store";
+      return "";
     };
     const followedStoreOptions = normalizedFollowedStoreIds.map((storeId) => {
       const hydratedStore = followedStoreDetailsById?.[storeId];
       const isUnresolved = unresolvedFollowedStoreIdSet.has(storeId);
       const resolvedStoreName = resolveFollowedStoreName(storeId);
+      const label = hydratedStore
+        ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
+        : resolvedStoreName;
+
+      if (!String(resolvedStoreName || "").trim() && isUnresolved) {
+        return null;
+      }
+
       return {
         id: storeId,
-        label: isUnresolved
-          ? "Followed store issue"
-          : (hydratedStore
-            ? getFollowedStoreDisplayName(hydratedStore, { includeLocation: true }) || resolvedStoreName
-            : resolvedStoreName),
-        name: isUnresolved ? "Followed store issue" : resolvedStoreName,
+        label,
+        name: resolvedStoreName,
         isUnresolved,
-        helperText: isUnresolved ? "Unfollow and follow this store again to refresh it." : "",
+        helperText: "",
         city: hydratedStore?.city || null,
         state: hydratedStore?.state || null,
-        logoIdentity: getStoreLogoForName(isUnresolved ? "Followed store issue" : resolvedStoreName),
+        logoIdentity: getStoreLogoForName(resolvedStoreName),
       };
-    });
+    }).filter(Boolean);
+    const followedStoresCount = Number(followedStoreOptions.length || 0);
     const profileDealRows = (selectedProfileDealStoreId === "all"
       ? dealsFromFollowedStores
       : dealsFromFollowedStores.filter(
@@ -18840,11 +19060,6 @@ export default function App() {
                           cursor: "pointer",
                         }}
                         onClick={() => {
-                          if (storeOption.isUnresolved) {
-                            setDealFeedMessage("Unfollow and follow this store again to refresh it.");
-                            return;
-                          }
-
                           setSelectedFollowedStoreForDeals(storeOption.id);
                           setActiveProfilePanel("deals");
                         }}
@@ -18878,12 +19093,12 @@ export default function App() {
                 </div>
               ) : (
                 <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10 }}>
-                  Follow stores to browse deal feeds by store.
+                  No followed stores yet. Add a store to see deals.
                 </div>
               )}
-              {followedStoreOptions.some((storeOption) => storeOption.isUnresolved) ? (
-                <div style={{ fontSize: 11, color: "#7c2d12", fontWeight: 700, marginBottom: 8 }}>
-                  Unfollow and follow this store again to refresh it.
+              {isDevOrDebugMode() && rawFollowedStoresCount > followedStoresCount ? (
+                <div style={{ fontSize: 11, color: "#475569", fontWeight: 700, marginBottom: 8 }}>
+                  Some followed store rows are hidden because they are unresolved.
                 </div>
               ) : null}
               {selectedStore ? (
@@ -18935,15 +19150,10 @@ export default function App() {
                         key={`deals-filter-${storeOption.id}`}
                         type="button"
                         style={getProfileStoreChipStyle(
-                          !storeOption.isUnresolved && selectedProfileDealStoreId === storeOption.id,
-                          storeOption.isUnresolved ? "#fecaca" : "#dbeafe"
+                          selectedProfileDealStoreId === storeOption.id,
+                          "#dbeafe"
                         )}
                         onClick={() => {
-                          if (storeOption.isUnresolved) {
-                            setDealFeedMessage("Unfollow and follow this store again to refresh it.");
-                            return;
-                          }
-
                           setSelectedFollowedStoreForDeals(storeOption.id);
                         }}
                       >
@@ -18977,11 +19187,12 @@ export default function App() {
                         const statusLabel = profileStatusLabelByKey[statusKey] || "Active";
                         const dealTitle = getDealCardTitle(deal);
                         const dealSubtitle = getDealCardSubtitle(deal);
-                        const normalizedDealStoreId = String(deal?.store_id || "").trim();
-                        const isDealStoreUnresolved = unresolvedFollowedStoreIdSet.has(normalizedDealStoreId);
-                        const storeText = isDealStoreUnresolved
-                          ? "Followed store issue"
-                          : (deal?.stores?.name || deal?.store_name || resolveFollowedStoreName(deal?.store_id));
+                        const storeText = String(
+                          deal?.stores?.name ||
+                          deal?.store_name ||
+                          resolveFollowedStoreName(deal?.store_id) ||
+                          "Unknown store"
+                        ).trim();
                         const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
                         const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealKey]);
                         const showProofPhoto = Boolean(proofPhotoUrl) && !hasBrokenProofPhoto;
