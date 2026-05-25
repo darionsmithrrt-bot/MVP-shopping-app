@@ -12845,6 +12845,18 @@ export default function App() {
       Number.isFinite(Number(selectedStoreIdentity.longitude));
     const COORDINATE_PROXIMITY_MILES = 0.2;
 
+    console.info("RESOLVE_STORE_CANONICAL_INPUT", {
+      store_name: selectedStoreIdentity.name || null,
+      store_id: selectedStoreIdentity.id || null,
+      google_place_id: selectedStoreIdentity.google_place_id || null,
+      address: selectedStoreIdentity.address || null,
+      city: selectedStoreIdentity.city || null,
+      state: selectedStoreIdentity.state || null,
+      latitude: selectedStoreIdentity.latitude,
+      longitude: selectedStoreIdentity.longitude,
+      has_coordinates: hasCoordinates,
+    });
+
     const toCanonicalStoreRow = (candidate) => {
       const candidateId = String(candidate?.id || "").trim();
       if (!candidateId || !isUuid(candidateId)) return null;
@@ -12912,21 +12924,63 @@ export default function App() {
 
     const findByUuidId = async () => {
       const selectedId = String(selectedStoreIdentity.id || "").trim();
-      if (!selectedId || !isUuid(selectedId)) return null;
+      if (!selectedId || !isUuid(selectedId)) {
+        console.info("RESOLVE_STORE_BY_UUID_ID", {
+          attempted: false,
+          reason: "missing_or_non_uuid_store_id",
+          store_id: selectedId || null,
+        });
+        return null;
+      }
+
+      console.info("RESOLVE_STORE_BY_UUID_ID", {
+        attempted: true,
+        store_id: selectedId,
+      });
+
       const { data, error } = await supabase
         .from("stores")
         .select(storesSelect)
         .eq("id", selectedId)
         .maybeSingle();
-      if (error) throw error;
-      return toCanonicalStoreRow(data);
+      if (error) {
+        console.warn("RESOLVE_STORE_BY_UUID_ID", {
+          attempted: true,
+          store_id: selectedId,
+          message: error?.message,
+          details: error?.details,
+          code: error?.code,
+          hint: error?.hint,
+        });
+        throw error;
+      }
+
+      const resolved = toCanonicalStoreRow(data);
+      console.info("RESOLVE_STORE_BY_UUID_ID", {
+        attempted: true,
+        store_id: selectedId,
+        matched: Boolean(resolved),
+        resolved_store_id: String(resolved?.id || "").trim() || null,
+      });
+      return resolved;
     };
 
     const findByGooglePlaceId = async () => {
       const googlePlaceIdCandidate =
         selectedStoreIdentity.google_place_id ||
         (selectedStoreIdentity.id && !isUuid(selectedStoreIdentity.id) ? selectedStoreIdentity.id : "");
-      if (!googlePlaceIdCandidate) return null;
+      if (!googlePlaceIdCandidate) {
+        console.info("RESOLVE_STORE_BY_GOOGLE_PLACE_ID", {
+          attempted: false,
+          reason: "missing_google_place_id_candidate",
+        });
+        return null;
+      }
+
+      console.info("RESOLVE_STORE_BY_GOOGLE_PLACE_ID", {
+        attempted: true,
+        google_place_id: googlePlaceIdCandidate,
+      });
 
       const { data, error } = await supabase
         .from("stores")
@@ -12934,36 +12988,117 @@ export default function App() {
         .eq("google_place_id", googlePlaceIdCandidate)
         .maybeSingle();
 
-      if (error) throw error;
-      return toCanonicalStoreRow(data);
+      if (error) {
+        console.warn("RESOLVE_STORE_BY_GOOGLE_PLACE_ID", {
+          attempted: true,
+          google_place_id: googlePlaceIdCandidate,
+          message: error?.message,
+          details: error?.details,
+          code: error?.code,
+          hint: error?.hint,
+        });
+        throw error;
+      }
+
+      const resolved = toCanonicalStoreRow(data);
+      console.info("RESOLVE_STORE_BY_GOOGLE_PLACE_ID", {
+        attempted: true,
+        google_place_id: googlePlaceIdCandidate,
+        matched: Boolean(resolved),
+        resolved_store_id: String(resolved?.id || "").trim() || null,
+      });
+      return resolved;
     };
 
     const findByNameAddressCityState = async () => {
-      if (!normalizedName || !normalizedAddress || !normalizedCity || !normalizedState) return null;
+      if (!normalizedName || !normalizedAddress || !normalizedCity || !normalizedState) {
+        console.info("RESOLVE_STORE_BY_NAME_ADDRESS_CITY_STATE", {
+          attempted: false,
+          reason: "missing_name_or_address_or_city_or_state",
+        });
+        return null;
+      }
+
+      console.info("RESOLVE_STORE_BY_NAME_ADDRESS_CITY_STATE", {
+        attempted: true,
+        name: selectedStoreIdentity.name || null,
+        address: selectedStoreIdentity.address || null,
+        city: selectedStoreIdentity.city || null,
+        state: selectedStoreIdentity.state || null,
+      });
+
       const { data, error } = await supabase
         .from("stores")
         .select(storesSelect)
         .eq("name", selectedStoreIdentity.name)
         .limit(50);
-      if (error) throw error;
+      if (error) {
+        console.warn("RESOLVE_STORE_BY_NAME_ADDRESS_CITY_STATE", {
+          attempted: true,
+          message: error?.message,
+          details: error?.details,
+          code: error?.code,
+          hint: error?.hint,
+        });
+        throw error;
+      }
+
       const matched = (data || []).find(matchesNormalizedNameAddressCityState);
-      return toCanonicalStoreRow(matched);
+      const resolved = toCanonicalStoreRow(matched);
+      console.info("RESOLVE_STORE_BY_NAME_ADDRESS_CITY_STATE", {
+        attempted: true,
+        matched: Boolean(resolved),
+        resolved_store_id: String(resolved?.id || "").trim() || null,
+      });
+      return resolved;
     };
 
     const findByNameWithCoordinateProximity = async () => {
-      if (!normalizedName || !hasCoordinates) return null;
+      if (!normalizedName || !hasCoordinates) {
+        console.info("RESOLVE_STORE_BY_COORDINATE_PROXIMITY", {
+          attempted: false,
+          reason: "missing_name_or_coordinates",
+          has_coordinates: hasCoordinates,
+        });
+        return null;
+      }
+
+      console.info("RESOLVE_STORE_BY_COORDINATE_PROXIMITY", {
+        attempted: true,
+        name: selectedStoreIdentity.name || null,
+        latitude: selectedStoreIdentity.latitude,
+        longitude: selectedStoreIdentity.longitude,
+        proximity_miles: COORDINATE_PROXIMITY_MILES,
+      });
+
       const { data, error } = await supabase
         .from("stores")
         .select(storesSelect)
         .eq("name", selectedStoreIdentity.name)
         .limit(100);
-      if (error) throw error;
+      if (error) {
+        console.warn("RESOLVE_STORE_BY_COORDINATE_PROXIMITY", {
+          attempted: true,
+          message: error?.message,
+          details: error?.details,
+          code: error?.code,
+          hint: error?.hint,
+        });
+        throw error;
+      }
+
       const matched = (data || []).find((candidate) => {
         const candidateName = normalizeComparableText(candidate?.name);
         if (!candidateName || candidateName !== normalizedName) return false;
         return isWithinCoordinateProximity(candidate);
       });
-      return toCanonicalStoreRow(matched);
+      const resolved = toCanonicalStoreRow(matched);
+      console.info("RESOLVE_STORE_BY_COORDINATE_PROXIMITY", {
+        attempted: true,
+        matched: Boolean(resolved),
+        resolved_store_id: String(resolved?.id || "").trim() || null,
+      });
+      return resolved;
     };
 
     const findByPostInsertFallback = async () => {
@@ -12994,6 +13129,11 @@ export default function App() {
 
     const canonicalSelectedStore = await resolveSelectedStoreToCanonicalRow(store);
     const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
+    console.info("RESOLVE_STORE_BY_EXISTING_CANONICAL_ROW", {
+      matched: Boolean(canonicalSelectedStoreId && isUuid(canonicalSelectedStoreId)),
+      resolved_store_id: canonicalSelectedStoreId || null,
+      google_place_id: String(canonicalSelectedStore?.google_place_id || "").trim() || null,
+    });
     if (canonicalSelectedStoreId && isUuid(canonicalSelectedStoreId)) {
       return {
         ...store,
@@ -13018,8 +13158,22 @@ export default function App() {
       (selectedStoreIdentity.id && !isUuid(selectedStoreIdentity.id) ? selectedStoreIdentity.id : "");
 
     if (!selectedStoreIdentity.name) {
+      console.warn("RESOLVE_STORE_FINAL_FAILURE", {
+        reason: "missing_store_name_before_insert",
+        store,
+      });
       throw new Error("Could not follow this store because the selected store name is missing. Please choose the store again from search results.");
     }
+
+    console.info("RESOLVE_STORE_INSERT_ATTEMPT", {
+      name: selectedStoreIdentity.name || null,
+      address: selectedStoreIdentity.address || null,
+      city: selectedStoreIdentity.city || null,
+      state: selectedStoreIdentity.state || null,
+      latitude: selectedStoreIdentity.latitude,
+      longitude: selectedStoreIdentity.longitude,
+      google_place_id: googlePlaceIdCandidate || null,
+    });
 
     const { data: insertedCanonicalStore, error: insertedCanonicalStoreError } = await supabase
       .from("stores")
@@ -13040,15 +13194,46 @@ export default function App() {
       .single();
 
     if (insertedCanonicalStoreError) {
+      console.warn("RESOLVE_STORE_INSERT_ERROR", {
+        message: insertedCanonicalStoreError?.message,
+        details: insertedCanonicalStoreError?.details,
+        code: insertedCanonicalStoreError?.code,
+        hint: insertedCanonicalStoreError?.hint,
+      });
       const fallbackStore = await findByPostInsertFallback();
-      if (fallbackStore) return fallbackStore;
+      if (fallbackStore) {
+        console.info("RESOLVE_STORE_POST_INSERT_FALLBACK_SUCCESS", {
+          resolved_store_id: String(fallbackStore?.id || "").trim() || null,
+          google_place_id: String(fallbackStore?.google_place_id || "").trim() || null,
+        });
+        return fallbackStore;
+      }
+
+      console.warn("RESOLVE_STORE_FINAL_FAILURE", {
+        reason: "insert_failed_and_no_post_insert_fallback",
+        message: insertedCanonicalStoreError?.message,
+        details: insertedCanonicalStoreError?.details,
+        code: insertedCanonicalStoreError?.code,
+        hint: insertedCanonicalStoreError?.hint,
+        store,
+      });
       throw insertedCanonicalStoreError;
     }
 
     const insertedStoreId = String(insertedCanonicalStore?.id || "").trim();
     if (!insertedStoreId || !isUuid(insertedStoreId)) {
+      console.warn("RESOLVE_STORE_FINAL_FAILURE", {
+        reason: "inserted_store_missing_uuid",
+        inserted_store_id: insertedStoreId || null,
+        store,
+      });
       throw new Error("Could not resolve a canonical store id.");
     }
+
+    console.info("RESOLVE_STORE_INSERT_SUCCESS", {
+      resolved_store_id: insertedStoreId,
+      google_place_id: String(insertedCanonicalStore?.google_place_id || "").trim() || null,
+    });
 
     return {
       ...store,
@@ -13181,6 +13366,24 @@ export default function App() {
       .map((storeId) => String(storeId || "").trim())
       .filter(Boolean))];
 
+    const profileFollowDiagnostics = {
+      store_name: String(store?.name || "").trim() || null,
+      store_id: candidateStoreId || null,
+      google_place_id: candidateGooglePlaceId || null,
+      address: String(store?.address || "").trim() || null,
+      city: String(store?.city || "").trim() || null,
+      state: String(store?.state || "").trim() || null,
+      latitude: Number.isFinite(Number(store?.latitude)) ? Number(store.latitude) : null,
+      longitude: Number.isFinite(Number(store?.longitude)) ? Number(store.longitude) : null,
+      profile_add_store_mode: profileAddStoreMode || null,
+      followed_store_count: Number(normalizedFollowedStoreIds.length || 0),
+      verified_user_id: verifiedUserId || null,
+      current_user_profile_id: String(currentUserProfile?.id || "").trim() || null,
+      auth_user_id: String(authUser?.id || "").trim() || null,
+    };
+
+    console.info("PROFILE_FOLLOW_STORE_ATTEMPT", profileFollowDiagnostics);
+
     const isAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
       if (candidateStoreId && followedStoreId === candidateStoreId) return true;
       if (candidateGooglePlaceId && followedStoreId === candidateGooglePlaceId) return true;
@@ -13191,6 +13394,11 @@ export default function App() {
       if (candidateStoreId && canonicalId === candidateStoreId) return true;
       if (candidateGooglePlaceId && canonicalGooglePlaceId === candidateGooglePlaceId) return true;
       return false;
+    });
+
+    console.info("PROFILE_FOLLOW_STORE_DUPLICATE_CHECK", {
+      ...profileFollowDiagnostics,
+      is_already_followed: isAlreadyFollowed,
     });
 
     if (isAlreadyFollowed) {
@@ -13218,12 +13426,24 @@ export default function App() {
     }
 
     setIsSavingStoreSubscription(true);
+    let followFailureStage = "none";
     try {
+      followFailureStage = "canonical_resolve";
+      console.info("PROFILE_FOLLOW_STORE_CANONICAL_RESOLVE_START", profileFollowDiagnostics);
       const canonicalSelectedStore = await resolveCanonicalStoreForSubscription(store);
       const canonicalSelectedStoreId = String(canonicalSelectedStore?.id || "").trim();
 
+      console.info("PROFILE_FOLLOW_STORE_CANONICAL_RESOLVE_SUCCESS", {
+        ...profileFollowDiagnostics,
+        canonical_store_id: canonicalSelectedStoreId || null,
+        canonical_google_place_id: String(canonicalSelectedStore?.google_place_id || "").trim() || null,
+        canonical_store_name: String(canonicalSelectedStore?.name || "").trim() || null,
+      });
+
       if (!canonicalSelectedStoreId || !isUuid(canonicalSelectedStoreId)) {
-        throw new Error("Could not follow this store right now.");
+        const canonicalIdError = new Error("Could not resolve a canonical store id.");
+        canonicalIdError.code = "CANONICAL_RESOLVE_FAILED";
+        throw canonicalIdError;
       }
 
       const isCanonicalAlreadyFollowed = normalizedFollowedStoreIds.some((followedStoreId) => {
@@ -13248,6 +13468,12 @@ export default function App() {
         store_id: canonicalSelectedStoreId,
       };
 
+      followFailureStage = "subscription_upsert";
+      console.info("PROFILE_FOLLOW_STORE_SUBSCRIPTION_UPSERT_START", {
+        ...profileFollowDiagnostics,
+        payload,
+      });
+
       const { error: upsertError } = await supabase
         .from("store_subscriptions")
         .upsert([payload], {
@@ -13258,6 +13484,11 @@ export default function App() {
       if (upsertError) {
         throw upsertError;
       }
+
+      console.info("PROFILE_FOLLOW_STORE_SUBSCRIPTION_UPSERT_SUCCESS", {
+        ...profileFollowDiagnostics,
+        subscribed_store_id: canonicalSelectedStoreId,
+      });
 
       setFollowedStoreDetailsById((prev) => ({
         ...prev,
@@ -13296,13 +13527,25 @@ export default function App() {
       setShowProfileAddStorePanel(false);
       setProfileAddStoreMode("");
     } catch (err) {
-      const failureMessage = "Could not follow this store right now.";
+      const canonicalResolverFailed =
+        followFailureStage === "canonical_resolve" ||
+        String(err?.code || "").trim() === "CANONICAL_RESOLVE_FAILED";
+      const failureMessage = canonicalResolverFailed
+        ? "Could not save this store yet. Please try another result or try again."
+        : "Could not follow this store right now.";
+
       console.warn("FOLLOW_STORE_FROM_PROFILE_ERROR", {
         message: err?.message,
         details: err?.details,
         code: err?.code,
         hint: err?.hint,
+        name: err?.name,
         store,
+        profileAddStoreMode,
+        followedStoreIds,
+        authUserId: authUser?.id,
+        currentUserProfileId: currentUserProfile?.id,
+        failure_stage: followFailureStage,
       });
       if (profileAddStoreMode === "nearby") {
         setNearbyStoreMessage(failureMessage);
