@@ -19206,6 +19206,48 @@ export default function App() {
     hasLocationFixForHome &&
     !homeLocationError;
   const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : rankedHomeDeals;
+  const homeSummaryMonthLabel = monthStart.toLocaleString("en-US", { month: "short", year: "numeric" });
+  const followedStoresForHomeStrip = (followedStoreIds || [])
+    .map((storeId) => {
+      const normalizedStoreId = String(storeId || "").trim();
+      if (!normalizedStoreId) return null;
+      const hydratedStore = followedStoreDetailsById?.[normalizedStoreId] || null;
+      const storeName = String(hydratedStore?.name || "").trim();
+      if (!storeName) return null;
+      return { id: normalizedStoreId, name: storeName };
+    })
+    .filter(Boolean)
+    .slice(0, 12);
+  const nearbyStoresForHomeStrip = (homeNearbyStoresInRadius || []).map((store, index) => ({
+    id: String(store?.id || store?.google_place_id || `nearby-${index}`).trim() || `nearby-${index}`,
+    name: String(store?.name || "Store").trim() || "Store",
+    distanceMiles: getStoreDistanceMiles(store),
+  }));
+  const useFollowedStoresOnHome = nearbyStoresForHomeStrip.length === 0 && followedStoresForHomeStrip.length > 0;
+  const homeStoreStripRows = nearbyStoresForHomeStrip.length > 0
+    ? nearbyStoresForHomeStrip
+    : followedStoresForHomeStrip;
+  const primaryHomeDealAction = HOME_DEAL_CARD_ACTIONS.find((action) => action?.key === "used_this_deal") || HOME_DEAL_CARD_ACTIONS[0] || null;
+  const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
+    const title = getDealCardTitle(deal);
+    const storeName = String(deal?.stores?.name || deal?.store_name || "Store").trim() || "Store";
+    const explicitDiscount = Number(deal?.discount_amount || 0);
+    const saleValue = Number(deal?.sale_price);
+    const regularValue = Number(deal?.regular_price);
+    const savingsAmount = Number.isFinite(explicitDiscount) && explicitDiscount > 0
+      ? explicitDiscount
+      : (Number.isFinite(regularValue) && Number.isFinite(saleValue) && regularValue > saleValue
+        ? regularValue - saleValue
+        : 0);
+
+    return {
+      id: String(deal?.id || `activity-${index}`).trim() || `activity-${index}`,
+      title,
+      storeName,
+      postedAtLabel: formatDealPostedTime(deal?.created_at),
+      savingsAmount,
+    };
+  });
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
@@ -19233,6 +19275,41 @@ export default function App() {
       app_identified_count: homeDeals.filter((deal) => String(deal?.deal_feed_source || "") === "app_identified").length,
     });
   }, [activeScreen, hasRealHomeDeals, homeDeals.length]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("SHELFPROOF_PRO_HOME_RENDER", {
+      has_location: Boolean(userLocation?.latitude && userLocation?.longitude),
+      nearby_store_count: homeNearbyStoresInRadius.length,
+      deal_count: homeDealsToRender.length,
+      using_placeholder_preview: useHomePlaceholderDeals,
+    });
+  }, [
+    activeScreen,
+    userLocation?.latitude,
+    userLocation?.longitude,
+    homeNearbyStoresInRadius.length,
+    homeDealsToRender.length,
+    useHomePlaceholderDeals,
+  ]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+    console.info("SHELFPROOF_PRO_HOME_BOTTOM_NAV_RENDER", {
+      active_tab: "home",
+      has_profile: Boolean(currentUserProfile?.id),
+    });
+  }, [activeScreen, currentUserProfile?.id]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+    console.info("SHELFPROOF_PRO_HOME_COMPACT_DEALS_RENDER", {
+      rendered_count: Math.min(homeDealsToRender.length, 8),
+      sort: homeDealsSort,
+      using_placeholder_preview: useHomePlaceholderDeals,
+    });
+  }, [activeScreen, homeDealsToRender.length, homeDealsSort, useHomePlaceholderDeals]);
 
   if (showSplashScreen) return <ShelfProofSplashScreen />;
 
@@ -21059,160 +21136,135 @@ export default function App() {
       <div
         style={{
           ...styles.introPage,
-          background: shelfProofTheme.colors.background,
+          background: "linear-gradient(180deg, #f6faf7 0%, #f2f7f4 100%)",
         }}
       >
         <div
           style={{
             ...styles.introHeroCard,
             ...cleanCard,
-            maxWidth: 460,
-            padding: 16,
+            maxWidth: 468,
+            padding: 18,
+            paddingBottom: 112,
+            background: "#f8faf9",
           }}
         >
-          <div style={{ ...styles.introHeaderRow, marginBottom: 12, alignItems: "flex-start" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <img
-                src={shelfProofSplash}
-                alt="ShelfProof"
-                style={{
-                  ...styles.introHeaderLogo,
-                  width: 48,
-                  height: 48,
-                  borderRadius: 12,
-                  border: `1px solid ${shelfProofTheme.colors.border}`,
-                  boxShadow: shelfProofTheme.shadow.soft,
-                  background: shelfProofTheme.colors.surfaceSolid,
-                  padding: 4,
-                }}
-              />
-              <div style={{ textAlign: "left" }}>
-                <div style={{ fontSize: 20, fontWeight: 900, color: shelfProofTheme.colors.text, lineHeight: 1.1 }}>
-                  Deals near you
-                </div>
-                <div style={{ fontSize: 12, lineHeight: 1.45, color: shelfProofTheme.colors.mutedText, marginTop: 4, maxWidth: 250 }}>
-                  Practical local savings with shopper verification, clean prices, and nearby store context.
-                </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+            <div style={{ textAlign: "left" }}>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#0f172a", lineHeight: 1.02, letterSpacing: -0.8 }}>
+                ShelfProof
+              </div>
+              <div style={{ fontSize: 13, lineHeight: 1.4, color: "#475569", marginTop: 4, fontWeight: 600 }}>
+                Save more. Shop smarter.
               </div>
             </div>
 
             <button
-              style={{
-                ...styles.loginIconButton,
-                ...cleanPillButton,
-                fontSize: 12,
-                fontWeight: 700,
-                padding: "0 12px",
-                minWidth: 70,
-                minHeight: 40,
-                boxShadow: shelfProofTheme.shadow.soft,
-                background: shelfProofTheme.colors.surfaceSolid,
-              }}
+              type="button"
+              aria-label="Notifications"
               onClick={handleAccountButtonClick}
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 999,
+                border: "1px solid #dbe5df",
+                background: "#ffffff",
+                boxShadow: "0 8px 18px rgba(15, 23, 42, 0.08)",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#14532d",
+                cursor: "pointer",
+              }}
             >
-              {getAccountButtonLabel()}
+              <span aria-hidden="true" style={{ fontSize: 17, lineHeight: 1 }}>🔔</span>
             </button>
           </div>
 
           <div
             style={{
-              ...cleanCard,
-              border: `1px solid ${shelfProofTheme.colors.border}`,
-              borderRadius: 14,
-              boxShadow: shelfProofTheme.shadow.soft,
-              padding: "12px 12px 10px",
-              marginBottom: 10,
-              background: shelfProofTheme.colors.surfaceSolid,
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              borderRadius: 18,
+              boxShadow: "0 14px 30px rgba(15, 23, 42, 0.08)",
+              padding: "14px 14px 12px",
+              marginBottom: 12,
               textAlign: "left",
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.2 }}>
-              ShelfProof
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>
+              Savings Summary
             </div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: shelfProofTheme.colors.text, marginBottom: 10 }}>
-              Verified deals first. Clear prices. Less guesswork.
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-              <button
-                type="button"
-                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}
-                onClick={() => navigateToScreen("identify")}
-              >
-                Scan
-              </button>
-              <button
-                type="button"
-                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#ecfeff", color: "#155e75", border: "1px solid #a5f3fc" }}
-                onClick={() => navigateToScreen("postDeal")}
-              >
-                Post a deal
-              </button>
-              <button
-                type="button"
-                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-                onClick={() => navigateToScreen("cart")}
-              >
-                Cart/List
-              </button>
-            </div>
-          </div>
-
-          <div
-            style={{
-              ...cleanMetricCard,
-              border: `1px solid ${shelfProofTheme.colors.border}`,
-              borderRadius: 14,
-              boxShadow: shelfProofTheme.shadow.soft,
-              padding: "10px 12px",
-              marginBottom: 10,
-              background: shelfProofTheme.colors.surfaceSolid,
-            }}
-          >
-            <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.2 }}>
-              Savings snapshot
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 10, alignItems: "stretch" }}>
               <div>
-                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>Total saved</div>
-                <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>Total Saved</div>
+                <div style={{ fontSize: 30, fontWeight: 900, color: "#16a34a", lineHeight: 1.05 }}>
                   {formatCurrencyValue(homeDealsTotalSaved) || "$0.00"}
                 </div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>All time</div>
               </div>
-              <div>
-                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>This month</div>
-                <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
+
+              <div style={{ width: 1, background: "#e2e8f0" }} />
+
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>This Month</div>
+                <div style={{ fontSize: 30, fontWeight: 900, color: "#16a34a", lineHeight: 1.05 }}>
                   {formatCurrencyValue(homeDealsSavedThisMonth) || "$0.00"}
                 </div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>{homeSummaryMonthLabel}</div>
               </div>
             </div>
+
+            <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 6, color: "#16a34a", fontSize: 11, fontWeight: 700 }}>
+              <span aria-hidden="true" style={{ fontSize: 12 }}>↗</span>
+              <span>Verified savings are updating near you</span>
+            </div>
+
+            <div
+              aria-hidden="true"
+              style={{
+                marginTop: 9,
+                height: 4,
+                borderRadius: 999,
+                background: "linear-gradient(90deg, rgba(34,197,94,0.92) 0%, rgba(74,222,128,0.45) 55%, rgba(220,252,231,0.1) 100%)",
+              }}
+            />
           </div>
 
           <div
             style={{
               ...cleanCard,
-              border: `1px solid ${shelfProofTheme.colors.border}`,
+              border: "1px solid #e2e8f0",
               borderRadius: 14,
-              boxShadow: shelfProofTheme.shadow.soft,
-              padding: "12px 12px 12px",
-              marginBottom: 10,
+              boxShadow: "0 8px 18px rgba(15, 23, 42, 0.06)",
+              padding: "10px 12px",
+              marginBottom: 12,
+              background: "#ffffff",
               textAlign: "left",
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.2 }}>
-              Search area
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: shelfProofTheme.colors.text, marginBottom: 4 }}>
-              {isLoadingHomeLocation
-                ? "Looking for nearby deals..."
-                : homeLocationError
-                ? "Location access needed for local deals"
-                : (homeAreaLabel || "Deals near you")}
-            </div>
-            <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
-              Showing nearby deals within {homeRadiusMiles} miles
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
+                {homeLocationError ? "Location filters" : (homeAreaLabel || "Nearby area")}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateToScreen("store")}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#0f766e",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  padding: 0,
+                  cursor: "pointer",
+                }}
+              >
+                Choose stores
+              </button>
             </div>
 
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: homeLocationError ? 8 : 0 }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
               {HOME_RADIUS_OPTIONS.map((radius) => {
                 const active = homeRadiusMiles === radius;
                 return (
@@ -21223,13 +21275,13 @@ export default function App() {
                     style={{
                       ...cleanPillButton,
                       width: "auto",
-                      minHeight: 32,
+                      minHeight: 30,
                       marginBottom: 0,
                       padding: "0 10px",
-                      fontSize: 12,
-                      border: active ? "1px solid #22c55e" : `1px solid ${shelfProofTheme.colors.border}`,
-                      background: active ? "#dcfce7" : shelfProofTheme.colors.surfaceSolid,
-                      color: active ? "#166534" : shelfProofTheme.colors.text,
+                      fontSize: 11,
+                      border: active ? "1px solid #22c55e" : "1px solid #dbe4df",
+                      background: active ? "#dcfce7" : "#f8faf9",
+                      color: active ? "#166534" : "#475569",
                       boxShadow: "none",
                     }}
                   >
@@ -21240,76 +21292,70 @@ export default function App() {
             </div>
 
             {homeLocationError ? (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
-                  {homeLocationError} You can still choose stores manually and browse local deals.
-                </div>
-                <button
-                  type="button"
-                  style={{
-                    ...cleanPillButton,
-                    width: "100%",
-                    minHeight: 36,
-                    marginBottom: 0,
-                    border: `1px solid ${shelfProofTheme.colors.border}`,
-                    boxShadow: "none",
-                  }}
-                  onClick={() => navigateToScreen("store")}
-                >
-                  Choose stores manually
-                </button>
+              <div style={{ marginTop: 8, fontSize: 12, color: "#92400e", lineHeight: 1.4 }}>
+                {homeLocationError}
               </div>
             ) : null}
           </div>
 
-          {homeNearbyStoresInRadius.length > 0 ? (
-            <div style={{ marginBottom: 10, textAlign: "left" }}>
-              <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.2 }}>
-                Stores near you
+          {homeStoreStripRows.length > 0 ? (
+            <div style={{ marginBottom: 12, textAlign: "left" }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.4 }}>
+                {useFollowedStoresOnHome ? "Stores Followed" : "Stores Near You"}
               </div>
-              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
-                {homeNearbyStoresInRadius.map((store) => {
+              <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4 }}>
+                {homeStoreStripRows.map((store) => {
                   const storeName = String(store?.name || "Store").trim() || "Store";
-                  const distanceMiles = getStoreDistanceMiles(store);
+                  const storeLogo = getStoreLogoForName(storeName);
+                  const distanceLabel = Number.isFinite(Number(store?.distanceMiles)) ? `${Number(store.distanceMiles).toFixed(1)} mi` : "";
 
                   return (
                     <button
-                      key={`${store?.id || store?.google_place_id || storeName}-${store?.address || ""}`}
+                      key={String(store?.id || storeName)}
                       type="button"
                       onClick={() => navigateToScreen("store")}
                       style={{
-                        ...cleanCard,
-                        minWidth: 138,
-                        padding: "10px 10px 9px",
+                        minWidth: 90,
                         borderRadius: 14,
-                        border: `1px solid ${shelfProofTheme.colors.border}`,
-                        boxShadow: shelfProofTheme.shadow.soft,
-                        textAlign: "left",
+                        border: "1px solid #dbe5df",
+                        background: "#ffffff",
+                        boxShadow: "0 8px 16px rgba(15, 23, 42, 0.07)",
+                        padding: "10px 8px",
                         marginBottom: 0,
+                        cursor: "pointer",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <div
-                          style={{
-                            width: 8,
-                            height: 36,
-                            borderRadius: 999,
-                            background: "#bbf7d0",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                          }}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {storeName}
-                          </div>
-                          <div style={{ fontSize: 11, color: shelfProofTheme.colors.mutedText }}>
-                            {Number.isFinite(distanceMiles) ? `${distanceMiles.toFixed(1)} mi` : "Nearby"}
-                          </div>
-                        </div>
+                      <div
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 12,
+                          margin: "0 auto 7px",
+                          background: "#f1f5f9",
+                          display: "grid",
+                          placeItems: "center",
+                          overflow: "hidden",
+                          border: "1px solid #dbe5df",
+                        }}
+                      >
+                        {storeLogo.logoSrc ? (
+                          <img
+                            src={storeLogo.logoSrc}
+                            alt={`${storeName} logo`}
+                            style={{ width: "80%", height: "80%", objectFit: "contain" }}
+                          />
+                        ) : (
+                          <span style={{ fontSize: 12, fontWeight: 800, color: "#334155" }}>
+                            {storeLogo.initials || "🏬"}
+                          </span>
+                        )}
                       </div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: "#0f172a", lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {storeName}
+                      </div>
+                      {distanceLabel ? (
+                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{distanceLabel}</div>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -21317,12 +21363,12 @@ export default function App() {
             </div>
           ) : null}
 
-          <div style={{ textAlign: "left", marginBottom: 8 }}>
-            <div style={{ ...cleanSectionHeader, fontSize: 18, marginBottom: 6 }}>
-              Deals near you
+          <div style={{ textAlign: "left", marginBottom: 12 }}>
+            <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
+              Verified Savings Near You
             </div>
-            <div style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
-              Clear local pricing with shopper trust signals and nearby discovery.
+            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10 }}>
+              Local savings sorted by value, proximity, and freshness.
             </div>
 
             {homeDealsToRender.length > 1 && !useHomePlaceholderDeals ? (
@@ -21368,211 +21414,334 @@ export default function App() {
               </div>
             ) : null}
 
-            {homeDealsToRender.slice(0, 8).map((deal) => {
-              const dealTitle = getDealCardTitle(deal);
-              const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
-              const storeName = String(deal?.stores?.name || "Store").trim() || "Store";
-              const badge = getHomeDealBadge(deal);
-              const saleValue = Number(deal?.sale_price);
-              const regularValue = Number(deal?.regular_price);
-              const expiresAtMs = Date.parse(String(deal?.expires_at || ""));
-              const hasValidExpiry = Number.isFinite(expiresAtMs);
-              const dealStatusText = hasValidExpiry
-                ? (expiresAtMs > Date.now()
-                  ? `Expires ${formatTimestamp(deal?.expires_at)}`
-                  : `Expired ${formatTimestamp(deal?.expires_at)}`)
-                : `Recently verified ${formatDealPostedTime(deal?.created_at)}`;
-              const distanceLabel = getHomeDealDistanceLabel(deal);
-              const explicitDiscount = Number(deal?.discount_amount || 0);
-              const computedSavings = Number.isFinite(explicitDiscount) && explicitDiscount > 0
-                ? explicitDiscount
-                : (Number.isFinite(regularValue) && Number.isFinite(saleValue) && regularValue > saleValue
-                  ? regularValue - saleValue
-                  : 0);
-              const dealPostId = String(deal?.id || "").trim();
-              const isUserPostedDeal = String(deal?.deal_feed_source || "") === "user_posted";
-              const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
-              const cardActionInFlight = Boolean(dealConfirmationInFlightById[dealPostId]);
+            <div style={{ display: "grid", gap: 8 }}>
+              {homeDealsToRender.slice(0, 8).map((deal, index) => {
+                const dealTitle = getDealCardTitle(deal);
+                const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
+                const storeName = String(deal?.stores?.name || "Store").trim() || "Store";
+                const badge = getHomeDealBadge(deal);
+                const distanceLabel = getHomeDealDistanceLabel(deal);
+                const explicitDiscount = Number(deal?.discount_amount || 0);
+                const saleValue = Number(deal?.sale_price);
+                const regularValue = Number(deal?.regular_price);
+                const savingsAmount = Number.isFinite(explicitDiscount) && explicitDiscount > 0
+                  ? explicitDiscount
+                  : (Number.isFinite(regularValue) && Number.isFinite(saleValue) && regularValue > saleValue
+                    ? regularValue - saleValue
+                    : 0);
+                const feedSource = String(deal?.deal_feed_source || "");
+                const isAppIdentified = feedSource === "app_identified";
+                const hasPhotoProof = Boolean(String(deal?.proof_photo_url || "").trim());
+                const trustLabel = isAppIdentified ? "Found nearby" : (hasPhotoProof ? "Photo Verified" : "Verified");
+                const trustPillTone = isAppIdentified
+                  ? {
+                    color: "#475569",
+                    background: "#f1f5f9",
+                    border: "#cbd5e1",
+                  }
+                  : hasPhotoProof
+                    ? {
+                      color: "#166534",
+                      background: "#dcfce7",
+                      border: "#86efac",
+                    }
+                    : {
+                      color: badge.color,
+                      background: badge.background,
+                      border: badge.border,
+                    };
+                const dealPostId = String(deal?.id || "").trim();
+                const isUserPostedDeal = feedSource === "user_posted";
+                const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
+                const isQuickActionAvailable = Boolean(primaryHomeDealAction) && isRealHomeDealPost;
+                const actionAckKey = isQuickActionAvailable
+                  ? `${dealPostId}:${String(primaryHomeDealAction?.actionType || "").trim()}`
+                  : "";
+                const isActionAcked = isQuickActionAvailable ? Boolean(homeDealActionAckByKey[actionAckKey]) : false;
+                const isActionBusy = isQuickActionAvailable ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
 
-              return (
-                <div
-                  key={String(deal?.id || deal?.created_at || dealTitle)}
-                  style={{
-                    ...cleanCard,
-                    borderRadius: 16,
-                    border: `1px solid ${shelfProofTheme.colors.border}`,
-                    boxShadow: shelfProofTheme.shadow.soft,
-                    padding: 0,
-                    overflow: "hidden",
-                    marginBottom: 10,
-                    background: shelfProofTheme.colors.surfaceSolid,
-                  }}
-                >
+                return (
                   <div
+                    key={String(deal?.id || deal?.created_at || `${dealTitle}-${index}`)}
                     style={{
-                      width: "100%",
-                      height: 176,
-                      background: "#f1f5f9",
-                      borderBottom: "1px solid #e2e8f0",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 14,
+                      boxShadow: "0 8px 20px rgba(15, 23, 42, 0.06)",
+                      padding: 10,
                     }}
                   >
-                    {deal?.proof_photo_url ? (
-                      <img
-                        src={deal.proof_photo_url}
-                        alt={dealTitle}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                      />
-                    ) : (
-                      <span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>Image pending</span>
-                    )}
-                  </div>
-
-                  <div style={{ padding: 12 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 3 }}>
-                      <div style={{ fontSize: 15, fontWeight: 800, color: shelfProofTheme.colors.text, lineHeight: 1.3 }}>
-                        {dealTitle}
-                      </div>
-                      <span
+                    <div style={{ display: "grid", gridTemplateColumns: "72px 1fr", gap: 10 }}>
+                      <div
                         style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          fontSize: 11,
-                          fontWeight: 800,
-                          padding: "4px 8px",
-                          borderRadius: 999,
-                          color: badge.color,
-                          background: badge.background,
-                          border: `1px solid ${badge.border}`,
-                          whiteSpace: "nowrap",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {badge.label}
-                      </span>
-                    </div>
-
-                    <div style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>
-                      {storeName}
-                      {distanceLabel ? ` • ${distanceLabel}` : ""}
-                    </div>
-                    <div style={{ fontSize: 12, color: "#64748b", marginBottom: 9 }}>
-                      {dealStatusText}
-                    </div>
-
-                    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 8 }}>
-                      <span style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
-                        {salePriceText || "Price pending"}
-                      </span>
-                      {regularPriceText ? (
-                        <span style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, textDecoration: "line-through" }}>
-                          {regularPriceText}
-                        </span>
-                      ) : null}
-                      {computedSavings > 0 ? (
-                        <span style={{ fontSize: 12, color: "#166534", fontWeight: 800, background: "#dcfce7", border: "1px solid #86efac", borderRadius: 999, padding: "2px 8px" }}>
-                          Save {formatCurrencyValue(computedSavings)}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <div
-                      style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}
-                    >
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          fontSize: 11,
-                          fontWeight: 700,
-                          padding: "3px 8px",
-                          borderRadius: 999,
-                          color: "#334155",
-                          background: "#f8fafc",
+                          width: 72,
+                          height: 72,
+                          borderRadius: 12,
+                          overflow: "hidden",
+                          background: "#f1f5f9",
                           border: "1px solid #e2e8f0",
                         }}
                       >
-                        {Number(deal?.confirmation_count || 0) > 0
-                          ? `${Number(deal?.confirmation_count || 0)} shopper confirmations`
-                          : "Found nearby"}
-                      </span>
-                      <span style={{ fontSize: 11, color: "#64748b" }}>
-                        {hasValidExpiry ? "Still active" : "Recently verified"}
-                      </span>
+                        {deal?.proof_photo_url ? (
+                          <img
+                            src={deal.proof_photo_url}
+                            alt={dealTitle}
+                            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                          />
+                        ) : (
+                          <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#94a3b8", fontSize: 11, fontWeight: 700 }}>
+                            Deal
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", lineHeight: 1.25, marginBottom: 2 }}>
+                              {dealTitle}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b" }}>
+                              {storeName}
+                            </div>
+                          </div>
+                          {savingsAmount > 0 ? (
+                            <div style={{ fontSize: 12, fontWeight: 800, color: "#166534", whiteSpace: "nowrap" }}>
+                              Save {formatCurrencyValue(savingsAmount)}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div style={{ display: "flex", gap: 7, alignItems: "baseline", flexWrap: "wrap", marginTop: 6 }}>
+                          <span style={{ fontSize: 20, fontWeight: 900, color: "#16a34a", lineHeight: 1 }}>
+                            {salePriceText || "Price pending"}
+                          </span>
+                          {regularPriceText ? (
+                            <span style={{ fontSize: 12, color: "#94a3b8", textDecoration: "line-through" }}>
+                              {regularPriceText}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              borderRadius: 999,
+                              padding: "3px 8px",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: trustPillTone.color,
+                              background: trustPillTone.background,
+                              border: `1px solid ${trustPillTone.border}`,
+                            }}
+                          >
+                            {trustLabel}
+                          </span>
+                          {distanceLabel ? (
+                            <span style={{ fontSize: 10, color: "#94a3b8" }}>{distanceLabel}</span>
+                          ) : null}
+                        </div>
+
+                        {isQuickActionAvailable ? (
+                          <div style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              onClick={() => handleHomeDealCardActionTap(deal, primaryHomeDealAction)}
+                              disabled={isActionBusy || isActionAcked}
+                              style={{
+                                ...cleanPillButton,
+                                width: "auto",
+                                minHeight: 30,
+                                marginBottom: 0,
+                                padding: "0 10px",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                border: "1px solid #bbf7d0",
+                                boxShadow: "none",
+                                background: isActionAcked ? "#dcfce7" : "#f0fdf4",
+                                color: "#166534",
+                                opacity: isActionBusy ? 0.75 : 1,
+                              }}
+                            >
+                              {isActionBusy ? "Submitting..." : (isActionAcked ? "Submitted" : "Used this deal")}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-                    {isRealHomeDealPost ? (
-                      <div style={{ marginTop: 10 }}>
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          {HOME_DEAL_CARD_ACTIONS.map((actionConfig) => {
-                            const actionType = String(actionConfig?.actionType || "").trim();
-                            const actionAckKey = `${dealPostId}:${actionType}`;
-                            const isAcked = Boolean(homeDealActionAckByKey[actionAckKey]);
-                            const isDisabled = cardActionInFlight || isAcked;
+          <div
+            style={{
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              borderRadius: 14,
+              boxShadow: "0 8px 18px rgba(15, 23, 42, 0.06)",
+              padding: "12px 12px",
+              marginBottom: 10,
+              textAlign: "left",
+            }}
+          >
+            <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", marginBottom: 8 }}>
+              Recent Savings Activity
+            </div>
 
-                            return (
-                              <button
-                                key={`${dealPostId}-${actionConfig.key}`}
-                                type="button"
-                                onClick={() => handleHomeDealCardActionTap(deal, actionConfig)}
-                                disabled={isDisabled}
-                                style={{
-                                  ...cleanPillButton,
-                                  width: "auto",
-                                  minHeight: 30,
-                                  marginBottom: 0,
-                                  padding: "0 10px",
-                                  fontSize: 11,
-                                  fontWeight: 800,
-                                  border: "1px solid #cbd5e1",
-                                  boxShadow: "none",
-                                  background: isAcked ? "#dcfce7" : "#ffffff",
-                                  color: isAcked ? "#166534" : "#334155",
-                                  opacity: isDisabled ? 0.75 : 1,
-                                  cursor: isDisabled ? "default" : "pointer",
-                                }}
-                              >
-                                {cardActionInFlight ? "Submitting..." : (isAcked ? "Submitted" : actionConfig.label)}
-                              </button>
-                            );
-                          })}
+            {homeRecentActivityRows.length === 0 ? (
+              <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>
+                Activity will appear here as shoppers use and verify deals near you.
+              </div>
+            ) : (
+              <div style={{ display: "grid", gap: 8 }}>
+                {homeRecentActivityRows.map((activity) => {
+                  const storeLogo = getStoreLogoForName(activity.storeName);
+
+                  return (
+                    <button
+                      key={activity.id}
+                      type="button"
+                      onClick={() => navigateToScreen("deals")}
+                      style={{
+                        width: "100%",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: 12,
+                        background: "#ffffff",
+                        padding: "8px 9px",
+                        display: "grid",
+                        gridTemplateColumns: "32px minmax(0, 1fr) auto 14px",
+                        alignItems: "center",
+                        gap: 8,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 10,
+                          background: "#f1f5f9",
+                          border: "1px solid #dbe5df",
+                          display: "grid",
+                          placeItems: "center",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {storeLogo.logoSrc ? (
+                          <img
+                            src={storeLogo.logoSrc}
+                            alt={`${activity.storeName} logo`}
+                            style={{ width: "76%", height: "76%", objectFit: "contain" }}
+                          />
+                        ) : (
+                          <span style={{ fontSize: 10, fontWeight: 800, color: "#334155" }}>
+                            {storeLogo.initials || "🏬"}
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ minWidth: 0, textAlign: "left" }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {activity.title}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {activity.storeName} • {activity.postedAtLabel}
                         </div>
                       </div>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
+
+                      <div style={{ fontSize: 11, fontWeight: 700, color: activity.savingsAmount > 0 ? "#166534" : "#94a3b8", whiteSpace: "nowrap" }}>
+                        {activity.savingsAmount > 0 ? `+${formatCurrencyValue(activity.savingsAmount)}` : ""}
+                      </div>
+
+                      <span aria-hidden="true" style={{ color: "#94a3b8", fontSize: 14 }}>›</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => navigateToScreen("store")}
-            >
-              Stores
-            </button>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => setAppScreen("profile")}
-            >
-              Profile
-            </button>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={openHowItWorksHelp}
-            >
-              Help
-            </button>
-          </div>
-
-          <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 6 }}>
+          <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 2 }}>
             {APP_VERSION_LABEL}
+          </div>
+
+          <div
+            style={{
+              position: "fixed",
+              left: "50%",
+              bottom: 12,
+              transform: "translateX(-50%)",
+              width: "min(460px, calc(100vw - 20px))",
+              background: "#ffffff",
+              border: "1px solid #dbe5df",
+              borderRadius: 22,
+              boxShadow: "0 14px 28px rgba(15, 23, 42, 0.16)",
+              padding: "8px 10px calc(8px + env(safe-area-inset-bottom))",
+              zIndex: 100,
+            }}
+          >
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 2, alignItems: "end" }}>
+              <button
+                type="button"
+                onClick={() => setAppScreen("landing")}
+                style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 0", color: "#16a34a", display: "grid", justifyItems: "center", gap: 3 }}
+              >
+                <span style={{ fontSize: 17, lineHeight: 1 }}>🏠</span>
+                <span style={{ fontSize: 10, fontWeight: 800 }}>Home</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToScreen("deals")}
+                style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 0", color: "#64748b", display: "grid", justifyItems: "center", gap: 3 }}
+              >
+                <span style={{ fontSize: 16, lineHeight: 1 }}>🏷️</span>
+                <span style={{ fontSize: 10, fontWeight: 700 }}>Savings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToScreen("identify")}
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: 999,
+                  border: "none",
+                  background: "linear-gradient(180deg, #22c55e 0%, #16a34a 100%)",
+                  color: "#ffffff",
+                  margin: "-28px auto 0",
+                  display: "grid",
+                  placeItems: "center",
+                  boxShadow: "0 10px 18px rgba(22, 163, 74, 0.42)",
+                  cursor: "pointer",
+                }}
+              >
+                <span style={{ fontSize: 18, lineHeight: 1 }}>▦</span>
+                <span style={{ fontSize: 9, fontWeight: 800, marginTop: -2 }}>Scan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToScreen("store")}
+                style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 0", color: "#64748b", display: "grid", justifyItems: "center", gap: 3 }}
+              >
+                <span style={{ fontSize: 16, lineHeight: 1 }}>🏬</span>
+                <span style={{ fontSize: 10, fontWeight: 700 }}>Stores</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAccountButtonClick}
+                style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 0", color: "#64748b", display: "grid", justifyItems: "center", gap: 3 }}
+              >
+                <span style={{ fontSize: 16, lineHeight: 1 }}>⋯</span>
+                <span style={{ fontSize: 10, fontWeight: 700 }}>More</span>
+              </button>
+            </div>
           </div>
 
           {showLoginModal && (
