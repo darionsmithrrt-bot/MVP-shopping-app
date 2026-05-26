@@ -843,6 +843,28 @@ const collectTextCandidates = (value) => {
   return [String(value)];
 };
 
+const serializeErrorForLog = (err) => {
+  if (!err) return "unknown_error";
+  if (typeof err === "string") return err;
+
+  const normalizedError = {
+    name: err?.name || null,
+    message: err?.message || String(err),
+    code: err?.code || null,
+    status: err?.status ?? err?.statusCode ?? null,
+    details: err?.details ?? null,
+    hint: err?.hint ?? null,
+    stack: typeof err?.stack === "string" ? err.stack : null,
+    cause: err?.cause ? String(err.cause) : null,
+  };
+
+  try {
+    return JSON.stringify(normalizedError);
+  } catch {
+    return err?.message || String(err);
+  }
+};
+
 const cleanVisionText = (rawText) => {
   const blockedLine = [
     /\bkills?\b/i,
@@ -4656,7 +4678,7 @@ export default function App() {
       if (storesError) throw storesError;
       setStores(data || []);
     } catch (err) {
-      console.error("STORES LOAD ERROR:", err);
+      console.error("STORES LOAD ERROR", serializeErrorForLog(err));
     } finally {
       setIsLoadingStores(false);
     }
@@ -14623,55 +14645,39 @@ export default function App() {
     }
   };
 
-  const loadHomeFeedDeals = async ({ nearbyStoreRows = [] } = {}) => {
+  const loadHomeFeedDeals = async ({
+    latitude: latitudeInput = userLocation?.latitude,
+    longitude: longitudeInput = userLocation?.longitude,
+    locationName: locationNameInput = homeAreaLabel,
+    nearbyStoreRows = [],
+  } = {}) => {
     const normalizedNearbyStoreIds = [...new Set((nearbyStoreRows || [])
       .map((store) => String(store?.id || "").trim())
       .filter(Boolean))];
 
-    const latitude = Number(userLocation?.latitude);
-    const longitude = Number(userLocation?.longitude);
+    const latitude = Number(latitudeInput);
+    const longitude = Number(longitudeInput);
     const hasGpsContext = Number.isFinite(latitude) && Number.isFinite(longitude);
-    const storeNameById = Object.fromEntries(
-      (nearbyStoreRows || [])
-        .map((store) => [String(store?.id || "").trim(), String(store?.name || "").trim()])
-        .filter(([storeId]) => Boolean(storeId))
-    );
-    const nearbyStoreContextById = Object.fromEntries(
-      (nearbyStoreRows || []).flatMap((store) => {
-        const ids = [store?.id, store?.google_place_id]
-          .map((value) => String(value || "").trim())
-          .filter(Boolean);
-        const distanceMiles = getStoreDistanceMiles(store);
-        const context = {
-          name: String(store?.name || "").trim() || "Store",
-          latitude: toOptionalFiniteNumber(store?.latitude),
-          longitude: toOptionalFiniteNumber(store?.longitude),
-          distanceMiles: Number.isFinite(distanceMiles) ? distanceMiles : null,
-        };
+    const safeLocationName = String(locationNameInput || "").trim();
 
-        return ids.map((id) => [id, context]);
-      })
-    );
-
-    console.info("HYBRID_DEALS_FEED_LOAD_START", {
+    console.info("LANDING_NEARBY_STORES_NOT_REQUIRED", {
       nearby_store_count: normalizedNearbyStoreIds.length,
       has_gps_context: hasGpsContext,
-      radius_miles: homeRadiusMiles,
     });
 
-    console.info("LOCAL_DEALS_HOME_FETCH_START", {
+    console.info("LANDING_DISCOVER_LOCAL_DEALS_PAYLOAD", {
+      latitude: hasGpsContext ? latitude : null,
+      longitude: hasGpsContext ? longitude : null,
+      radiusMiles: homeRadiusMiles,
+      limit: 20,
+      locationName: safeLocationName || null,
+    });
+
+    console.info("LANDING_DEAL_DISCOVERY_START", {
+      radius_miles: homeRadiusMiles,
+      has_location: hasGpsContext,
       nearby_store_count: normalizedNearbyStoreIds.length,
-      radius_miles: homeRadiusMiles,
-      has_location: Boolean(userLocation?.latitude && userLocation?.longitude),
-      source: "deal_posts_by_nearby_store_ids",
     });
-
-    if (normalizedNearbyStoreIds.length === 0) {
-      console.info("LOCAL_DEALS_HOME_FETCH_EMPTY", {
-        reason: "no_nearby_store_ids",
-        nearby_store_count: 0,
-      });
-    }
 
     setIsLoadingHomeFeed(true);
     try {
@@ -14692,50 +14698,45 @@ export default function App() {
             ...row,
             stores: row?.stores?.name
               ? row.stores
-              : { name: nearbyStoreContextById[String(row?.store_id || "").trim()]?.name || "Store" },
-            distance_miles:
-              nearbyStoreContextById[String(row?.store_id || "").trim()]?.distanceMiles ??
-              toOptionalFiniteNumber(row?.distance_miles),
-            store_latitude:
-              nearbyStoreContextById[String(row?.store_id || "").trim()]?.latitude ??
-              toOptionalFiniteNumber(row?.store_latitude),
-            store_longitude:
-              nearbyStoreContextById[String(row?.store_id || "").trim()]?.longitude ??
-              toOptionalFiniteNumber(row?.store_longitude),
+              : { name: "Store" },
+            distance_miles: toOptionalFiniteNumber(row?.distance_miles),
+            store_latitude: toOptionalFiniteNumber(row?.store_latitude),
+            store_longitude: toOptionalFiniteNumber(row?.store_longitude),
             deal_feed_source: "user_posted",
           }));
         }
       } catch (userPostedError) {
-        console.warn("HYBRID_DEALS_USER_POSTED_ERROR_NON_BLOCKING", {
-          message: userPostedError?.message || String(userPostedError),
-          source: "deal_posts_by_nearby_store_ids",
-          nearby_store_count: normalizedNearbyStoreIds.length,
-        });
+        console.warn(
+          "LANDING_DEAL_DISCOVERY_ERROR_NON_BLOCKING",
+          JSON.stringify({
+            stage: "user_posted_load",
+            error: serializeErrorForLog(userPostedError),
+            nearby_store_count: normalizedNearbyStoreIds.length,
+          })
+        );
       }
 
       userPostedRows = userPostedRows.map((row) => ({
-          ...row,
-          deal_feed_source: "user_posted",
-        }));
-
-      console.info("HYBRID_DEALS_USER_POSTED_SUCCESS", {
-        deal_count: userPostedRows.length,
-        nearby_store_count: normalizedNearbyStoreIds.length,
-      });
+        ...row,
+        deal_feed_source: "user_posted",
+      }));
 
       let discoveredRows = [];
+      let discoverErrorMessage = null;
+
       if (hasGpsContext) {
         try {
+          const discoverPayload = {
+            latitude,
+            longitude,
+            radiusMiles: homeRadiusMiles,
+            limit: 20,
+            ...(safeLocationName ? { locationName: safeLocationName } : {}),
+          };
+
           const { data: discoverData, error: discoverError } = await supabase.functions.invoke(
             "discover-local-deals",
-            {
-              body: {
-                latitude,
-                longitude,
-                radiusMiles: homeRadiusMiles,
-                limit: 40,
-              },
-            }
+            { body: discoverPayload }
           );
 
           if (discoverError) {
@@ -14744,57 +14745,59 @@ export default function App() {
 
           const rawDiscoveryDeals = Array.isArray(discoverData?.deals) ? discoverData.deals : [];
           discoveredRows = rawDiscoveryDeals.map((deal, index) => {
-            const storeId = String(deal?.store_id || deal?.storeId || "").trim();
-            const linkedStoreName = storeId ? String(storeNameById[storeId] || "").trim() : "";
-            const linkedStoreContext = storeId ? nearbyStoreContextById[storeId] || null : null;
-            const discoveredStoreName =
-              String(deal?.store_name || deal?.storeName || deal?.store || linkedStoreName || "Store").trim() || "Store";
-            const discoveredId = String(deal?.id || deal?.deal_id || `discover-${index}`).trim();
-            const createdAt = String(deal?.created_at || deal?.posted_at || deal?.found_at || new Date().toISOString());
+            const displayTitle = String(deal?.display_title || deal?.title || deal?.product_name || deal?.productName || `Local deal ${index + 1}`).trim() || `Local deal ${index + 1}`;
+            const displaySubtitle = String(deal?.display_subtitle || deal?.subtitle || deal?.sale_terms || "").trim();
+            const imageUrl = String(deal?.image_url || deal?.thumbnail_url || deal?.proof_photo_url || "").trim();
+            const dealSourceName = String(deal?.source_name || deal?.business_name || deal?.store_name || "").trim();
+            const businessName = String(deal?.business_name || deal?.store_name || dealSourceName || "").trim();
+            const storeName = String(deal?.store_name || deal?.business_name || dealSourceName || "Store").trim() || "Store";
+            const sourceUrl = String(deal?.source_url || deal?.deal_url || "").trim();
+            const createdAt = String(deal?.created_at || deal?.found_at || new Date().toISOString());
 
             return {
               ...deal,
-              id: `app-identified:${discoveredId}`,
-              store_id: storeId || null,
-              stores: { name: discoveredStoreName },
-              display_title: String(deal?.display_title || deal?.title || deal?.product_name || deal?.productName || "Local deal").trim(),
-              display_subtitle: String(deal?.display_subtitle || deal?.subtitle || "").trim(),
-              product_name: String(deal?.product_name || deal?.productName || deal?.title || "").trim() || null,
-              sale_price: deal?.sale_price ?? deal?.salePrice ?? null,
-              regular_price: deal?.regular_price ?? deal?.regularPrice ?? null,
-              discount_amount: deal?.discount_amount ?? deal?.estimated_savings ?? deal?.estimatedSavings ?? null,
-              discount_percent: deal?.discount_percent ?? deal?.discountPercent ?? null,
-              confirmation_count: Number(deal?.confirmation_count || deal?.verification_count || 0),
-              proof_photo_url: String(deal?.proof_photo_url || deal?.image_url || deal?.imageUrl || "").trim(),
-              expires_at: deal?.expires_at ?? deal?.expiresAt ?? null,
-              distance_miles:
-                toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles) ??
-                linkedStoreContext?.distanceMiles ??
-                null,
-              store_latitude:
-                toOptionalFiniteNumber(deal?.store_latitude ?? deal?.storeLatitude ?? deal?.latitude) ??
-                linkedStoreContext?.latitude ??
-                null,
-              store_longitude:
-                toOptionalFiniteNumber(deal?.store_longitude ?? deal?.storeLongitude ?? deal?.longitude) ??
-                linkedStoreContext?.longitude ??
-                null,
+              id: `app-identified:${String(deal?.id || deal?.deal_id || `discover-${index}`).trim() || `discover-${index}`}`,
+              display_title: displayTitle,
+              display_subtitle: displaySubtitle,
+              business_name: businessName || storeName || dealSourceName || null,
+              store_name: storeName,
+              source_name: dealSourceName || businessName || storeName,
+              sale_price: toOptionalFiniteNumber(deal?.sale_price ?? deal?.salePrice),
+              regular_price: toOptionalFiniteNumber(deal?.regular_price ?? deal?.regularPrice),
+              discount_amount: toOptionalFiniteNumber(deal?.discount_amount ?? deal?.estimated_savings ?? deal?.estimatedSavings),
+              discount_percent: toOptionalFiniteNumber(deal?.discount_percent ?? deal?.discountPercent),
+              sale_terms: String(deal?.sale_terms || deal?.saleTerms || displaySubtitle || "").trim() || null,
+              source_url: sourceUrl || null,
+              image_url: imageUrl || null,
+              thumbnail_url: String(deal?.thumbnail_url || deal?.image_url || deal?.imageUrl || imageUrl || "").trim() || null,
+              proof_photo_url: imageUrl || String(deal?.thumbnail_url || "").trim() || null,
+              found_at: String(deal?.found_at || createdAt),
               created_at: createdAt,
-              status: String(deal?.status || "active").trim() || "active",
-              needs_review: false,
               deal_feed_source: "app_identified",
+              status: "needs_confirmation",
             };
           });
 
-          console.info("HYBRID_DEALS_DISCOVERY_SUCCESS", {
+          console.info("LANDING_DEAL_DISCOVERY_SUCCESS", {
             deal_count: discoveredRows.length,
             source: "discover-local-deals",
           });
+
+          if (!discoveredRows.length && !userPostedRows.length) {
+            console.info("LANDING_DEAL_DISCOVERY_EMPTY", {
+              source: "discover-local-deals",
+            });
+          }
         } catch (discoverErr) {
-          console.warn("HYBRID_DEALS_DISCOVERY_ERROR_NON_BLOCKING", {
-            message: discoverErr?.message || String(discoverErr),
-            source: "discover-local-deals",
-          });
+          discoverErrorMessage = discoverErr?.message || String(discoverErr);
+          console.warn(
+            "LANDING_DEAL_DISCOVERY_ERROR_NON_BLOCKING",
+            JSON.stringify({
+              source: "discover-local-deals",
+              message: discoverErrorMessage,
+              error: serializeErrorForLog(discoverErr),
+            })
+          );
         }
       }
 
@@ -14802,34 +14805,32 @@ export default function App() {
 
       setHomeDeals(mergedRows);
 
-      console.info("HYBRID_DEALS_MERGED", {
+      console.info("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
         user_posted_count: userPostedRows.length,
         app_identified_count: discoveredRows.length,
         merged_count: mergedRows.length,
       });
 
       if (mergedRows.length > 0) {
-        console.info("LOCAL_DEALS_HOME_FETCH_SUCCESS", {
-          deal_count: mergedRows.length,
-          nearby_store_count: normalizedNearbyStoreIds.length,
-          source: "hybrid_feed",
-        });
         setHomeFeedMessage("");
+        setError("");
+      } else if (discoverErrorMessage) {
+        setHomeFeedMessage("Local deals are still loading. Please try again in a moment.");
       } else {
-        console.info("LOCAL_DEALS_HOME_FETCH_EMPTY", {
-          reason: "no_hybrid_rows_for_nearby_area",
-          nearby_store_count: normalizedNearbyStoreIds.length,
-        });
         setHomeFeedMessage("No deals near you yet. Try another radius or post the first deal near you.");
       }
     } catch (err) {
-      console.warn("LOCAL_DEALS_HOME_FETCH_ERROR", {
-        message: err?.message || String(err),
-        nearby_store_count: normalizedNearbyStoreIds.length,
-        source: "deal_posts_by_nearby_store_ids",
-      });
-      setHomeDeals([]);
-      setHomeFeedMessage("Deals are taking longer than expected. Please try again in a moment.");
+      console.warn(
+        "LANDING_DEAL_DISCOVERY_ERROR_NON_BLOCKING",
+        JSON.stringify({
+          source: "discover-local-deals",
+          message: err?.message || String(err),
+          error: serializeErrorForLog(err),
+        })
+      );
+
+      setHomeDeals((prev) => Array.isArray(prev) ? prev : []);
+      setHomeFeedMessage("Local deals are still loading. Please try again in a moment.");
     } finally {
       setIsLoadingHomeFeed(false);
     }
@@ -16448,11 +16449,7 @@ export default function App() {
         )));
       }
 
-      const nearbyStoresWithinRadius = (nearbyStores || []).filter((store) =>
-        isStoreWithinLocalRadius(store, homeRadiusMiles)
-      );
-
-      await loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
+      await loadHomeFeedDeals();
       await loadMyDealActivity();
 
       setHomeDealActionAckByKey((prev) => ({
@@ -16613,42 +16610,14 @@ export default function App() {
           }
         }
 
-        let safeNearbyStores = [];
-        try {
-          const { data: fnData, error: fnError } = await invokeNearbyStoresWithFallback({
-            latitude: snapshot.latitude,
-            longitude: snapshot.longitude,
-          });
-          if (cancelled) return;
-          if (fnError) throw fnError;
+        setNearbyStores((prev) => Array.isArray(prev) ? prev : []);
+        setHomeAreaLabel("");
 
-          const rawStores = Array.isArray(fnData)
-            ? fnData
-            : Array.isArray(fnData?.stores)
-            ? fnData.stores
-            : [];
-
-          safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
-            latitude: snapshot.latitude,
-            longitude: snapshot.longitude,
-          });
-        } catch (nearbyStoresError) {
-          console.warn("LOCAL_DEALS_HOME_NEARBY_STORES_ERROR_NON_BLOCKING", {
-            message: nearbyStoresError?.message || String(nearbyStoresError),
-            latitude: snapshot.latitude,
-            longitude: snapshot.longitude,
-            radius_miles: homeRadiusMiles,
-          });
-        }
-
-        setNearbyStores(safeNearbyStores);
-        setHomeAreaLabel(getHomeAreaLabel(safeNearbyStores));
-
-        const nearbyStoresWithinRadius = safeNearbyStores.filter((store) =>
-          isStoreWithinLocalRadius(store, homeRadiusMiles)
-        );
-
-        await loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
+        await loadHomeFeedDeals({
+          latitude: snapshot.latitude,
+          longitude: snapshot.longitude,
+          locationName: homeAreaLabel || null,
+        });
         if (cancelled) return;
       } catch (err) {
         if (cancelled) return;
@@ -16709,12 +16678,12 @@ export default function App() {
     if (!userLocation?.latitude || !userLocation?.longitude) return;
     if (isLoadingHomeLocation) return;
 
-    const nearbyStoresWithinRadius = (nearbyStores || []).filter((store) =>
-      isStoreWithinLocalRadius(store, homeRadiusMiles)
-    );
-
-    loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
-  }, [activeScreen, homeRadiusMiles, nearbyStores, userLocation?.latitude, userLocation?.longitude, isLoadingHomeLocation]);
+    loadHomeFeedDeals({
+      latitude: userLocation.latitude,
+      longitude: userLocation.longitude,
+      locationName: homeAreaLabel || null,
+    });
+  }, [activeScreen, homeRadiusMiles, userLocation?.latitude, userLocation?.longitude, isLoadingHomeLocation, homeAreaLabel]);
 
   useEffect(() => {
     const normalizedFollowedStoreIds = (followedStoreIds || [])
@@ -19207,30 +19176,21 @@ export default function App() {
     !homeLocationError;
   const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : rankedHomeDeals;
   const homeSummaryMonthLabel = monthStart.toLocaleString("en-US", { month: "short", year: "numeric" });
-  const followedStoresForHomeStrip = (followedStoreIds || [])
-    .map((storeId) => {
-      const normalizedStoreId = String(storeId || "").trim();
-      if (!normalizedStoreId) return null;
-      const hydratedStore = followedStoreDetailsById?.[normalizedStoreId] || null;
-      const storeName = String(hydratedStore?.name || "").trim();
-      if (!storeName) return null;
-      return { id: normalizedStoreId, name: storeName };
-    })
-    .filter(Boolean)
-    .slice(0, 12);
-  const nearbyStoresForHomeStrip = (homeNearbyStoresInRadius || []).map((store, index) => ({
-    id: String(store?.id || store?.google_place_id || `nearby-${index}`).trim() || `nearby-${index}`,
-    name: String(store?.name || "Store").trim() || "Store",
-    distanceMiles: getStoreDistanceMiles(store),
-  }));
-  const useFollowedStoresOnHome = nearbyStoresForHomeStrip.length === 0 && followedStoresForHomeStrip.length > 0;
-  const homeStoreStripRows = nearbyStoresForHomeStrip.length > 0
-    ? nearbyStoresForHomeStrip
-    : followedStoresForHomeStrip;
+  const getHomeDealBusinessLabel = (deal) => {
+    const dealBusinessName = String(deal?.business_name || "").trim();
+    if (dealBusinessName) return dealBusinessName;
+    const dealStoreName = String(deal?.store_name || "").trim();
+    if (dealStoreName) return dealStoreName;
+    const dealSourceName = String(deal?.source_name || "").trim();
+    if (dealSourceName) return dealSourceName;
+    const relationalStoreName = String(deal?.stores?.name || "").trim();
+    if (relationalStoreName) return relationalStoreName;
+    return "Store";
+  };
   const primaryHomeDealAction = HOME_DEAL_CARD_ACTIONS.find((action) => action?.key === "used_this_deal") || HOME_DEAL_CARD_ACTIONS[0] || null;
   const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
     const title = getDealCardTitle(deal);
-    const storeName = String(deal?.stores?.name || deal?.store_name || "Store").trim() || "Store";
+    const storeName = getHomeDealBusinessLabel(deal);
     const explicitDiscount = Number(deal?.discount_amount || 0);
     const saleValue = Number(deal?.sale_price);
     const regularValue = Number(deal?.regular_price);
@@ -19293,6 +19253,35 @@ export default function App() {
     homeDealsToRender.length,
     useHomePlaceholderDeals,
   ]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("SHELFPROOF_LANDING_DEALS_ONLY_RENDER", {
+      deal_count: homeDealsToRender.length,
+      savings_activity_count: homeRecentActivityRows.length,
+    });
+  }, [activeScreen, homeDealsToRender.length, homeRecentActivityRows.length]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("SHELFPROOF_LANDING_STORE_STRIP_REMOVED", {
+      nearby_store_count: homeNearbyStoresInRadius.length,
+      followed_store_count: followedStoreIds.length,
+      renders_store_strip: false,
+    });
+  }, [activeScreen, homeNearbyStoresInRadius.length, followedStoreIds.length]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("SHELFPROOF_LANDING_OVERFLOW_GUARD_ACTIVE", {
+      width: "100%",
+      max_width: "100vw",
+      overflow_x: "hidden",
+    });
+  }, [activeScreen]);
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
@@ -21137,16 +21126,21 @@ export default function App() {
         style={{
           ...styles.introPage,
           background: "linear-gradient(180deg, #f6faf7 0%, #f2f7f4 100%)",
+          width: "100%",
+          maxWidth: "100vw",
+          overflowX: "hidden",
         }}
       >
         <div
           style={{
             ...styles.introHeroCard,
             ...cleanCard,
-            maxWidth: 468,
+            width: "100%",
+            maxWidth: "min(468px, 100vw)",
             padding: 18,
             paddingBottom: 112,
             background: "#f8faf9",
+            overflowX: "hidden",
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
@@ -21247,21 +21241,6 @@ export default function App() {
               <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
                 {homeLocationError ? "Location filters" : (homeAreaLabel || "Nearby area")}
               </div>
-              <button
-                type="button"
-                onClick={() => navigateToScreen("store")}
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: "#0f766e",
-                  fontSize: 12,
-                  fontWeight: 700,
-                  padding: 0,
-                  cursor: "pointer",
-                }}
-              >
-                Choose stores
-              </button>
             </div>
 
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
@@ -21297,71 +21276,6 @@ export default function App() {
               </div>
             ) : null}
           </div>
-
-          {homeStoreStripRows.length > 0 ? (
-            <div style={{ marginBottom: 12, textAlign: "left" }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.4 }}>
-                {useFollowedStoresOnHome ? "Stores Followed" : "Stores Near You"}
-              </div>
-              <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4 }}>
-                {homeStoreStripRows.map((store) => {
-                  const storeName = String(store?.name || "Store").trim() || "Store";
-                  const storeLogo = getStoreLogoForName(storeName);
-                  const distanceLabel = Number.isFinite(Number(store?.distanceMiles)) ? `${Number(store.distanceMiles).toFixed(1)} mi` : "";
-
-                  return (
-                    <button
-                      key={String(store?.id || storeName)}
-                      type="button"
-                      onClick={() => navigateToScreen("store")}
-                      style={{
-                        minWidth: 90,
-                        borderRadius: 14,
-                        border: "1px solid #dbe5df",
-                        background: "#ffffff",
-                        boxShadow: "0 8px 16px rgba(15, 23, 42, 0.07)",
-                        padding: "10px 8px",
-                        marginBottom: 0,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 12,
-                          margin: "0 auto 7px",
-                          background: "#f1f5f9",
-                          display: "grid",
-                          placeItems: "center",
-                          overflow: "hidden",
-                          border: "1px solid #dbe5df",
-                        }}
-                      >
-                        {storeLogo.logoSrc ? (
-                          <img
-                            src={storeLogo.logoSrc}
-                            alt={`${storeName} logo`}
-                            style={{ width: "80%", height: "80%", objectFit: "contain" }}
-                          />
-                        ) : (
-                          <span style={{ fontSize: 12, fontWeight: 800, color: "#334155" }}>
-                            {storeLogo.initials || "🏬"}
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: "#0f172a", lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {storeName}
-                      </div>
-                      {distanceLabel ? (
-                        <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{distanceLabel}</div>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
 
           <div style={{ textAlign: "left", marginBottom: 12 }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
@@ -21418,7 +21332,7 @@ export default function App() {
               {homeDealsToRender.slice(0, 8).map((deal, index) => {
                 const dealTitle = getDealCardTitle(deal);
                 const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
-                const storeName = String(deal?.stores?.name || "Store").trim() || "Store";
+                const storeName = getHomeDealBusinessLabel(deal);
                 const badge = getHomeDealBadge(deal);
                 const distanceLabel = getHomeDealDistanceLabel(deal);
                 const explicitDiscount = Number(deal?.discount_amount || 0);
