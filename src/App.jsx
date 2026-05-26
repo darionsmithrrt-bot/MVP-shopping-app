@@ -1808,6 +1808,7 @@ export default function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [activeScreen, setActiveScreen] = useState("landing");
   const [landingCardsVisible, setLandingCardsVisible] = useState(false);
+  const [pendingAuthIntent, setPendingAuthIntent] = useState(null);
   const [loginForm, setLoginForm] = useState({
     username: "",
     password: "",
@@ -1842,6 +1843,30 @@ export default function App() {
   const isVerifiedUser = Boolean(authUser?.id && currentUserProfile?.id && !currentUserProfile?.is_guest);
   const canPostDeals = isVerifiedUser;
   const isAuthConfirmedPath = window.location.pathname === "/auth/confirmed";
+
+  const openVerificationRequiredPrompt = useCallback(({
+    source = "protected_action",
+    intentType = "screen",
+    targetScreen = "landing",
+    dealPostId = null,
+    actionType = null,
+    actionLabel = "",
+    loginModeOverride = "signIn",
+    message = "Create an account or sign in to protect trust for verified deal actions.",
+  } = {}) => {
+    setPendingAuthIntent({
+      source,
+      intentType,
+      targetScreen,
+      dealPostId: dealPostId || null,
+      actionType: actionType || null,
+      actionLabel: actionLabel || "",
+      requestedAt: new Date().toISOString(),
+    });
+    setLoginMode(loginModeOverride);
+    setAuthError(message);
+    setShowLoginModal(true);
+  }, []);
 
   const isOwnDealPost = (dealPost) => {
     const postedBy = String(dealPost?.posted_by || "").trim();
@@ -2019,6 +2044,21 @@ export default function App() {
   const isDevOrDebugMode = () => {
     try {
       return import.meta.env.DEV || window?.localStorage?.getItem("mvpDebug") === "true";
+    } catch {
+      return false;
+    }
+  };
+
+  const isHomeDealsPreviewEnabled = () => {
+    try {
+      const searchParams = new URLSearchParams(window?.location?.search || "");
+      return (
+        isDevOrDebugMode() &&
+        (
+          window?.localStorage?.getItem("shelfproofHomePreviewDeals") === "true" ||
+          searchParams.get("previewDeals") === "true"
+        )
+      );
     } catch {
       return false;
     }
@@ -3667,6 +3707,7 @@ export default function App() {
   const handleSupabaseAuth = async () => {
     const email = loginForm.username.trim().toLowerCase();
     const password = loginForm.password;
+    const resumeIntent = pendingAuthIntent;
 
     if (!email || !password) {
       setAuthError("Enter email and password.");
@@ -3740,14 +3781,18 @@ export default function App() {
           setAuthUser(data.user);
           localStorage.removeItem("currentUserProfile");
           setCurrentUserProfile(null);
+          setSelectedStore(null);
           setAuthError("");
           setShowLoginModal(false);
           setLoginForm({ username: "", password: "" });
           setToast({ message: "Signed in successfully.", type: "success" });
-          setAppScreen("store");
+          setAppScreen(resumeIntent?.targetScreen || "landing");
+          setPendingAuthIntent(null);
           console.info("AUTH LOGIN SUCCESS", {
             mode: loginMode,
             userId: data.user?.id || null,
+            resume_source: resumeIntent?.source || null,
+            resume_target_screen: resumeIntent?.targetScreen || null,
           });
 
           withTimeout(loadOrCreateSupabaseProfile(data.user), 8000, "Profile load")
@@ -3775,9 +3820,11 @@ export default function App() {
 
       if (shouldCloseModal) {
         setAuthError("");
-        setAppScreen("store");
+        setSelectedStore(null);
+        setAppScreen(resumeIntent?.targetScreen || "landing");
         setShowLoginModal(false);
         setLoginForm({ username: "", password: "" });
+        setPendingAuthIntent(null);
         setToast({
           message: successMessage,
           type: "success",
@@ -12910,9 +12957,24 @@ export default function App() {
   const navigateToScreen = (screen) => {
     if (screen === "postDeal" && !canPostDeals) {
       const message = "Sign in to post verified deals for other shoppers.";
+      console.info("GUEST_PROTECTED_ACTION_TAP", {
+        source: "landing_post_deal_cta",
+        target_screen: screen,
+        is_guest: Boolean(currentUserProfile?.is_guest || !isVerifiedUser),
+      });
+      console.info("AUTH_PROMPT_FROM_DEAL_ACTION", {
+        source: "landing_post_deal_cta",
+        target_screen: screen,
+      });
       setError(message);
       setDealPostError(message);
-      setShowLoginModal(true);
+      openVerificationRequiredPrompt({
+        source: "landing_post_deal_cta",
+        intentType: "screen",
+        targetScreen: "postDeal",
+        loginModeOverride: "signUp",
+        message: "Create an account or sign in to post photo-proof deals. Verification keeps local deal trust strong for everyone.",
+      });
       return;
     }
 
@@ -14758,7 +14820,7 @@ export default function App() {
           reason: "no_hybrid_rows_for_nearby_area",
           nearby_store_count: normalizedNearbyStoreIds.length,
         });
-        setHomeFeedMessage("No verified savings nearby yet. Try expanding your radius or post the first local deal.");
+        setHomeFeedMessage("No deals near you yet. Try another radius or post the first deal near you.");
       }
     } catch (err) {
       console.warn("LOCAL_DEALS_HOME_FETCH_ERROR", {
@@ -14766,12 +14828,8 @@ export default function App() {
         nearby_store_count: normalizedNearbyStoreIds.length,
         source: "deal_posts_by_nearby_store_ids",
       });
-      console.warn("LOCAL_DEALS_HOME_RENDER", {
-        stage: "feed_load_failed",
-        message: err?.message || String(err),
-      });
       setHomeDeals([]);
-      setHomeFeedMessage("Could not load nearby savings right now.");
+      setHomeFeedMessage("Deals are taking longer than expected. Please try again in a moment.");
     } finally {
       setIsLoadingHomeFeed(false);
     }
@@ -16168,12 +16226,35 @@ export default function App() {
 
   const handleSubmitDealConfirmation = async (dealPost, actionType, note = null) => {
     if (!isVerifiedUser) {
-      setLoginMode("signIn");
-      setShowLoginModal(true);
+      console.info("GUEST_PROTECTED_ACTION_TAP", {
+        deal_post_id: dealPost?.id || null,
+        action_type: actionType || null,
+        source: "deal_confirmation_flow",
+      });
+      console.info("AUTH_PROMPT_FROM_DEAL_ACTION", {
+        deal_post_id: dealPost?.id || null,
+        action_type: actionType || null,
+        source: "deal_confirmation_flow",
+      });
+      openVerificationRequiredPrompt({
+        source: "deal_confirmation_flow",
+        intentType: "deal_action",
+        targetScreen: "landing",
+        dealPostId: dealPost?.id || null,
+        actionType: actionType || null,
+        loginModeOverride: "signIn",
+        message: "Create an account or sign in to confirm deal status. Verification helps keep ShelfProof trustworthy.",
+      });
       setDealConfirmationMessage("Sign in to confirm deals for other shoppers.");
       setError("Sign in to confirm deals for other shoppers.");
       return;
     }
+
+    console.info("VERIFIED_DEAL_ACTION_ALLOWED", {
+      deal_post_id: dealPost?.id || null,
+      action_type: actionType || null,
+      source: "deal_confirmation_flow",
+    });
 
     if (!dealPost?.id) {
       setDealConfirmationMessage("Missing deal post information.");
@@ -16291,15 +16372,37 @@ export default function App() {
     }
 
     if (!isVerifiedUser) {
-      console.info("DEAL_CARD_ACTION_AUTH_REQUIRED", {
+      console.info("GUEST_PROTECTED_ACTION_TAP", {
         deal_post_id: dealPostId,
         action_type: actionType,
+        action_label: actionLabel,
+        source: "home_deal_card",
       });
-      setLoginMode("signIn");
-      setShowLoginModal(true);
-      setToast({ message: "Sign in to update local deal status.", type: "info" });
+      console.info("AUTH_PROMPT_FROM_DEAL_ACTION", {
+        deal_post_id: dealPostId,
+        action_type: actionType,
+        source: "home_deal_card",
+      });
+      openVerificationRequiredPrompt({
+        source: "home_deal_card",
+        intentType: "deal_action",
+        targetScreen: "landing",
+        dealPostId,
+        actionType,
+        actionLabel,
+        loginModeOverride: "signIn",
+        message: "Create an account or sign in to confirm deal status. Verification protects trust for nearby shoppers.",
+      });
+      setToast({ message: "Create an account or sign in to verify this deal for other shoppers.", type: "info" });
       return;
     }
+
+    console.info("VERIFIED_DEAL_ACTION_ALLOWED", {
+      deal_post_id: dealPostId,
+      action_type: actionType,
+      action_label: actionLabel,
+      source: "home_deal_card",
+    });
 
     if (dealConfirmationInFlightById[dealPostId] || homeDealActionAckByKey[ackKey]) {
       return;
@@ -16406,17 +16509,18 @@ export default function App() {
   useEffect(() => {
     if (activeScreen !== "landing") return;
 
+    if (!isVerifiedUser) {
+      console.info("GUEST_LOCAL_DEALS_VIEW", {
+        is_guest_profile: Boolean(currentUserProfile?.is_guest),
+        has_profile: Boolean(currentUserProfile?.id),
+        radius_miles: homeRadiusMiles,
+        has_location_fix: Boolean(userLocation?.latitude && userLocation?.longitude),
+      });
+    }
+
     let cancelled = false;
 
     const loadLandingLocationAndFeed = async () => {
-      console.info("SHELFPROOF_HOME_RENDER", {
-        active_screen: activeScreen,
-        has_user_location: Boolean(userLocation?.latitude && userLocation?.longitude),
-        nearby_store_count: Number(nearbyStores?.length || 0),
-        home_deal_count: Number(homeDeals?.length || 0),
-        radius_miles: homeRadiusMiles,
-      });
-
       const existingLatitude = Number(userLocation?.latitude);
       const existingLongitude = Number(userLocation?.longitude);
       const hasExistingLocation = Number.isFinite(existingLatitude) && Number.isFinite(existingLongitude);
@@ -16554,12 +16658,14 @@ export default function App() {
           Number(err?.code) === 1 ||
           /permission|denied/i.test(String(err?.message || ""));
 
-        console.warn("LOCAL_DEALS_HOME_RENDER", {
-          stage: "location_failed",
-          has_existing_location: hasExistingLocation,
-          code: err?.code || null,
-          message: err?.message || String(err),
-        });
+        if (isDevOrDebugMode()) {
+          console.warn("LOCAL_DEALS_HOME_RENDER", {
+            stage: "location_failed",
+            has_existing_location: hasExistingLocation,
+            code: err?.code || null,
+            message: err?.message || String(err),
+          });
+        }
 
         if (deniedByUser) {
           console.warn("LOCAL_DEALS_HOME_LOCATION_DENIED", {
@@ -16573,8 +16679,8 @@ export default function App() {
         setNearbyStores([]);
         setHomeDeals([]);
         setHomeAreaLabel("");
-        setHomeFeedMessage("Enable location access to load local deals near you.");
-        setHomeLocationError("Location access is needed to show local deals near you.");
+        setHomeFeedMessage("Allow location access or choose stores manually to see nearby deals.");
+        setHomeLocationError("Location access helps ShelfProof show local deals near you.");
       } finally {
         if (!cancelled) {
           setIsLoadingHomeLocation(false);
@@ -16597,19 +16703,6 @@ export default function App() {
       has_location_fix: Boolean(userLocation?.latitude && userLocation?.longitude),
     });
   }, [activeScreen, homeRadiusMiles, userLocation?.latitude, userLocation?.longitude]);
-
-  useEffect(() => {
-    if (activeScreen !== "landing") return;
-
-    console.info("LOCAL_DEALS_HOME_RENDER", {
-      is_loading_location: isLoadingHomeLocation,
-      is_loading_feed: isLoadingHomeFeed,
-      has_location: Boolean(userLocation?.latitude && userLocation?.longitude),
-      nearby_store_count: Number(nearbyStores?.length || 0),
-      deal_count: Number(homeDeals?.length || 0),
-      radius_miles: homeRadiusMiles,
-    });
-  }, [activeScreen, isLoadingHomeLocation, isLoadingHomeFeed, userLocation?.latitude, userLocation?.longitude, nearbyStores?.length, homeDeals?.length, homeRadiusMiles]);
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
@@ -19074,13 +19167,17 @@ export default function App() {
     },
   ];
 
+  const allowHomePlaceholderDeals = isHomeDealsPreviewEnabled();
+
   const rankedHomeDeals = useMemo(() => {
     const rawHomeDeals = Array.isArray(homeDeals) ? homeDeals : [];
 
-    console.info("LOCAL_DEALS_RANKING_START", {
-      deal_count: rawHomeDeals.length,
-      sort: homeDealsSort,
-    });
+    if (isDevOrDebugMode()) {
+      console.info("LOCAL_DEALS_RANKING_START", {
+        deal_count: rawHomeDeals.length,
+        sort: homeDealsSort,
+      });
+    }
 
     const rankedRows = rankLocalDeals(rawHomeDeals, {
       sortBy: homeDealsSort,
@@ -19088,11 +19185,13 @@ export default function App() {
       userLongitude: userLocation?.longitude ?? null,
     });
 
-    console.info("LOCAL_DEALS_RANKING_COMPLETE", {
-      deal_count: rankedRows.length,
-      sort: homeDealsSort,
-      top_deal_id: rankedRows[0]?.id || null,
-    });
+    if (isDevOrDebugMode()) {
+      console.info("LOCAL_DEALS_RANKING_COMPLETE", {
+        deal_count: rankedRows.length,
+        sort: homeDealsSort,
+        top_deal_id: rankedRows[0]?.id || null,
+      });
+    }
 
     return rankedRows;
   }, [homeDeals, homeDealsSort, userLocation?.latitude, userLocation?.longitude]);
@@ -19100,6 +19199,7 @@ export default function App() {
   const hasRealHomeDeals = Array.isArray(rankedHomeDeals) && rankedHomeDeals.length > 0;
   const hasLocationFixForHome = Boolean(userLocation?.latitude && userLocation?.longitude);
   const useHomePlaceholderDeals =
+    allowHomePlaceholderDeals &&
     !isLoadingHomeFeed &&
     !isLoadingHomeLocation &&
     !hasRealHomeDeals &&
@@ -19111,10 +19211,12 @@ export default function App() {
     if (activeScreen !== "landing") return;
     if (!useHomePlaceholderDeals) return;
 
-    console.info("LOCAL_DEALS_HOME_PLACEHOLDER_FALLBACK", {
-      placeholder_count: homePlaceholderDeals.length,
-      reason: "no_real_deals_for_local_area",
-    });
+    if (isDevOrDebugMode()) {
+      console.info("LOCAL_DEALS_HOME_PLACEHOLDER_FALLBACK", {
+        placeholder_count: homePlaceholderDeals.length,
+        reason: "preview_mode_enabled_without_real_deals",
+      });
+    }
   }, [activeScreen, useHomePlaceholderDeals]);
 
   useEffect(() => {
@@ -20965,11 +21067,10 @@ export default function App() {
             ...styles.introHeroCard,
             ...cleanCard,
             maxWidth: 460,
-            padding: 18,
+            padding: 16,
           }}
         >
-          {renderAuthDebugBanner()}
-          <div style={{ ...styles.introHeaderRow, marginBottom: 8 }}>
+          <div style={{ ...styles.introHeaderRow, marginBottom: 12, alignItems: "flex-start" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <img
                 src={shelfProofSplash}
@@ -20987,10 +21088,10 @@ export default function App() {
               />
               <div style={{ textAlign: "left" }}>
                 <div style={{ fontSize: 20, fontWeight: 900, color: shelfProofTheme.colors.text, lineHeight: 1.1 }}>
-                  Local Deals Dashboard
+                  Deals near you
                 </div>
-                <div style={{ fontSize: 12, fontWeight: 700, color: shelfProofTheme.colors.mutedText }}>
-                  Boom - local deals, local prices, your area.
+                <div style={{ fontSize: 12, lineHeight: 1.45, color: shelfProofTheme.colors.mutedText, marginTop: 4, maxWidth: 250 }}>
+                  Practical local savings with shopper verification, clean prices, and nearby store context.
                 </div>
               </div>
             </div>
@@ -21015,27 +21116,70 @@ export default function App() {
 
           <div
             style={{
-              ...cleanMetricCard,
+              ...cleanCard,
               border: `1px solid ${shelfProofTheme.colors.border}`,
               borderRadius: 14,
               boxShadow: shelfProofTheme.shadow.soft,
               padding: "12px 12px 10px",
               marginBottom: 10,
               background: shelfProofTheme.colors.surfaceSolid,
+              textAlign: "left",
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.2 }}>
+              ShelfProof
+            </div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: shelfProofTheme.colors.text, marginBottom: 10 }}>
+              Verified deals first. Clear prices. Less guesswork.
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+              <button
+                type="button"
+                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}
+                onClick={() => navigateToScreen("identify")}
+              >
+                Scan
+              </button>
+              <button
+                type="button"
+                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#ecfeff", color: "#155e75", border: "1px solid #a5f3fc" }}
+                onClick={() => navigateToScreen("postDeal")}
+              >
+                Post a deal
+              </button>
+              <button
+                type="button"
+                style={{ ...cleanPillButton, minHeight: 40, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+                onClick={() => navigateToScreen("cart")}
+              >
+                Cart/List
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              ...cleanMetricCard,
+              border: `1px solid ${shelfProofTheme.colors.border}`,
+              borderRadius: 14,
+              boxShadow: shelfProofTheme.shadow.soft,
+              padding: "10px 12px",
+              marginBottom: 10,
+              background: shelfProofTheme.colors.surfaceSolid,
             }}
           >
             <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.2 }}>
-              Savings Snapshot
+              Savings snapshot
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>
-                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>Total Saved</div>
+                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>Total saved</div>
                 <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
                   {formatCurrencyValue(homeDealsTotalSaved) || "$0.00"}
                 </div>
               </div>
               <div>
-                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>This Month</div>
+                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>This month</div>
                 <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
                   {formatCurrencyValue(homeDealsSavedThisMonth) || "$0.00"}
                 </div>
@@ -21055,17 +21199,17 @@ export default function App() {
             }}
           >
             <div style={{ fontSize: 11, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.2 }}>
-              Location
+              Search area
             </div>
             <div style={{ fontSize: 15, fontWeight: 800, color: shelfProofTheme.colors.text, marginBottom: 4 }}>
               {isLoadingHomeLocation
-                ? "Finding deals near you..."
+                ? "Looking for nearby deals..."
                 : homeLocationError
                 ? "Location access needed for local deals"
-                : (homeAreaLabel || "Deals near your area")}
+                : (homeAreaLabel || "Deals near you")}
             </div>
             <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
-              Radius: {homeRadiusMiles} miles
+              Showing nearby deals within {homeRadiusMiles} miles
             </div>
 
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: homeLocationError ? 8 : 0 }}>
@@ -21098,7 +21242,7 @@ export default function App() {
             {homeLocationError ? (
               <div style={{ marginTop: 8 }}>
                 <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
-                  {homeLocationError} Please allow location permission so ShelfProof can load deals and nearby stores for your current area.
+                  {homeLocationError} You can still choose stores manually and browse local deals.
                 </div>
                 <button
                   type="button"
@@ -21112,7 +21256,7 @@ export default function App() {
                   }}
                   onClick={() => navigateToScreen("store")}
                 >
-                  Choose area manually
+                  Choose stores manually
                 </button>
               </div>
             ) : null}
@@ -21121,17 +21265,11 @@ export default function App() {
           {homeNearbyStoresInRadius.length > 0 ? (
             <div style={{ marginBottom: 10, textAlign: "left" }}>
               <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.2 }}>
-                Nearby Stores
+                Stores near you
               </div>
               <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
                 {homeNearbyStoresInRadius.map((store) => {
                   const storeName = String(store?.name || "Store").trim() || "Store";
-                  const badge = storeName
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((part) => part.charAt(0).toUpperCase())
-                    .join("");
                   const distanceMiles = getStoreDistanceMiles(store);
 
                   return (
@@ -21153,22 +21291,16 @@ export default function App() {
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <div
                           style={{
-                            width: 30,
-                            height: 30,
+                            width: 8,
+                            height: 36,
                             borderRadius: 999,
-                            background: "#d1fae5",
-                            color: "#166534",
+                            background: "#bbf7d0",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            fontWeight: 900,
-                            fontSize: 12,
-                            border: "1px solid #86efac",
                             flexShrink: 0,
                           }}
-                        >
-                          {badge || "SP"}
-                        </div>
+                        />
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                             {storeName}
@@ -21187,10 +21319,10 @@ export default function App() {
 
           <div style={{ textAlign: "left", marginBottom: 8 }}>
             <div style={{ ...cleanSectionHeader, fontSize: 18, marginBottom: 6 }}>
-              Local Deals
+              Deals near you
             </div>
             <div style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
-              Airbnb-style local deal cards with verified shelf pricing.
+              Clear local pricing with shopper trust signals and nearby discovery.
             </div>
 
             {homeDealsToRender.length > 1 && !useHomePlaceholderDeals ? (
@@ -21227,12 +21359,12 @@ export default function App() {
             ) : null}
 
             {isLoadingHomeFeed || isLoadingHomeLocation ? (
-              <div style={{ ...styles.infoBox, marginBottom: 8 }}>Finding deals near you...</div>
+              <div style={{ ...styles.infoBox, marginBottom: 8 }}>Finding the best nearby deals...</div>
             ) : null}
 
             {!isLoadingHomeFeed && !isLoadingHomeLocation && homeDeals.length === 0 ? (
               <div style={{ ...styles.infoBox, marginBottom: 8 }}>
-                {homeFeedMessage || "No verified savings nearby yet. Showing sample local deals while live data loads."}
+                {homeFeedMessage || "No deals near you yet. Post the first deal near you or check another radius."}
               </div>
             ) : null}
 
@@ -21364,18 +21496,15 @@ export default function App() {
                       >
                         {Number(deal?.confirmation_count || 0) > 0
                           ? `${Number(deal?.confirmation_count || 0)} shopper confirmations`
-                          : "New local deal"}
+                          : "Found nearby"}
                       </span>
                       <span style={{ fontSize: 11, color: "#64748b" }}>
-                        {hasValidExpiry ? "Deal window set" : "Recently verified"}
+                        {hasValidExpiry ? "Still active" : "Recently verified"}
                       </span>
                     </div>
 
                     {isRealHomeDealPost ? (
                       <div style={{ marginTop: 10 }}>
-                        <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.2 }}>
-                          Quick update
-                        </div>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           {HOME_DEAL_CARD_ACTIONS.map((actionConfig) => {
                             const actionType = String(actionConfig?.actionType || "").trim();
@@ -21421,44 +21550,6 @@ export default function App() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
             <button
               type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}
-              onClick={() => setAppScreen("landing")}
-            >
-              Home
-            </button>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => navigateToScreen("identify")}
-            >
-              Scan
-            </button>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => navigateToScreen("postDeal")}
-            >
-              Post Deal
-            </button>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => navigateToScreen("deals")}
-            >
-              Deals
-            </button>
-            <button
-              type="button"
-              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
-              onClick={() => navigateToScreen("cart")}
-            >
-              Cart
-            </button>
-            <button
-              type="button"
               style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
               onClick={() => navigateToScreen("store")}
             >
@@ -21471,9 +21562,16 @@ export default function App() {
             >
               Profile
             </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={openHowItWorksHelp}
+            >
+              Help
+            </button>
           </div>
 
-          <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginTop: 8 }}>
+          <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 6 }}>
             {APP_VERSION_LABEL}
           </div>
 
@@ -21573,6 +21671,7 @@ export default function App() {
                 <button
                   style={styles.modalSecondaryButton}
                   onClick={async () => {
+                    const fallbackScreen = pendingAuthIntent?.targetScreen || activeScreen || "landing";
                     try {
                       if (authUser) {
                         await supabase.auth.signOut();
@@ -21597,7 +21696,8 @@ export default function App() {
                     setAuthUser(null);
                     setCurrentUserProfile(guestProfile);
                     setAuthError("");
-                    setAppScreen("store");
+                    setPendingAuthIntent(null);
+                    setAppScreen(fallbackScreen);
                     setShowLoginModal(false);
                     setShowOnboarding(false);
                   }}
@@ -21609,6 +21709,7 @@ export default function App() {
                   type="button"
                   style={styles.modalSecondaryButton}
                   onClick={() => {
+                    setPendingAuthIntent(null);
                     setShowLoginModal(false);
                     setShowOnboarding(false);
                   }}
@@ -21618,7 +21719,10 @@ export default function App() {
 
                 <button
                   style={styles.modalClose}
-                  onClick={() => setShowLoginModal(false)}
+                  onClick={() => {
+                    setPendingAuthIntent(null);
+                    setShowLoginModal(false);
+                  }}
                 >
                   ×
                 </button>
