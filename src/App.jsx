@@ -1311,6 +1311,247 @@ const getPreferredBarcodeCandidate = (value) => {
   return candidates[0] || clean;
 };
 
+const HOME_DEAL_SORT_OPTIONS = [
+  { value: "best_deals", label: "Best deals" },
+  { value: "nearby", label: "Nearby" },
+  { value: "biggest_savings", label: "Biggest savings" },
+  { value: "ending_soon", label: "Ending soon" },
+];
+
+const toOptionalFiniteNumber = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const toTimestampOrZero = (value) => {
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const calculateDistanceMilesForRanking = (lat1, lon1, lat2, lon2) => {
+  if (
+    !Number.isFinite(lat1) ||
+    !Number.isFinite(lon1) ||
+    !Number.isFinite(lat2) ||
+    !Number.isFinite(lon2)
+  ) {
+    return null;
+  }
+
+  const earthRadiusMiles = 3958.8;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+
+  return earthRadiusMiles * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const getLocalDealSavingsMetrics = (deal) => {
+  const salePrice = toOptionalFiniteNumber(deal?.sale_price ?? deal?.salePrice);
+  const regularPrice = toOptionalFiniteNumber(deal?.regular_price ?? deal?.regularPrice);
+  const explicitAmount = toOptionalFiniteNumber(deal?.discount_amount ?? deal?.estimated_savings ?? deal?.estimatedSavings);
+  const explicitPercent = toOptionalFiniteNumber(deal?.discount_percent ?? deal?.discountPercent);
+
+  const savingsAmount = Number.isFinite(explicitAmount) && explicitAmount > 0
+    ? explicitAmount
+    : (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > salePrice
+      ? regularPrice - salePrice
+      : 0);
+
+  const savingsPercent = Number.isFinite(explicitPercent) && explicitPercent > 0
+    ? explicitPercent
+    : (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > 0 && regularPrice > salePrice
+      ? ((regularPrice - salePrice) / regularPrice) * 100
+      : 0);
+
+  return {
+    savingsAmount: Number.isFinite(savingsAmount) ? savingsAmount : 0,
+    savingsPercent: Number.isFinite(savingsPercent) ? savingsPercent : 0,
+  };
+};
+
+const getLocalDealDistanceMiles = (deal, userLatitude = null, userLongitude = null) => {
+  const directDistance = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
+  if (Number.isFinite(directDistance) && directDistance >= 0) {
+    return directDistance;
+  }
+
+  const storeLatitude = toOptionalFiniteNumber(
+    deal?.store_latitude ?? deal?.storeLatitude ?? deal?.latitude
+  );
+  const storeLongitude = toOptionalFiniteNumber(
+    deal?.store_longitude ?? deal?.storeLongitude ?? deal?.longitude
+  );
+
+  return calculateDistanceMilesForRanking(
+    toOptionalFiniteNumber(userLatitude),
+    toOptionalFiniteNumber(userLongitude),
+    storeLatitude,
+    storeLongitude
+  );
+};
+
+const buildLocalDealRankingSnapshot = (deal, { userLatitude = null, userLongitude = null, nowMs = Date.now() } = {}) => {
+  const source = String(deal?.deal_feed_source || "").toLowerCase();
+  const status = String(deal?.status || "active").toLowerCase();
+  const confirmationCount = Math.max(0, Number(deal?.confirmation_count || 0));
+  const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
+  const distanceMiles = getLocalDealDistanceMiles(deal, userLatitude, userLongitude);
+  const { savingsAmount, savingsPercent } = getLocalDealSavingsMetrics(deal);
+  const createdAtMs = toTimestampOrZero(
+    deal?.created_at || deal?.posted_at || deal?.found_at || deal?.updated_at
+  );
+  const verificationAtMs = toTimestampOrZero(
+    deal?.last_verified_at || deal?.verified_at || deal?.updated_at || deal?.created_at || deal?.found_at
+  );
+  const expiresAtMs = toTimestampOrZero(deal?.expires_at || deal?.expiresAt);
+  const hasExpiry = expiresAtMs > 0;
+  const msUntilExpiry = hasExpiry ? expiresAtMs - nowMs : null;
+
+  const sourceScore = source === "user_posted"
+    ? 140
+    : source === "app_identified"
+      ? 70
+      : 40;
+
+  const trustScore =
+    Math.min(confirmationCount * 12, 48) +
+    (proofPhotoUrl ? 22 : 0) +
+    (status === "active" ? 8 : 0) +
+    (status === "needs_confirmation" ? -8 : 0) +
+    (deal?.needs_review ? -20 : 0);
+
+  const verificationAgeHours = verificationAtMs > 0 ? (nowMs - verificationAtMs) / (1000 * 60 * 60) : null;
+  const verificationRecencyScore = verificationAgeHours === null
+    ? 0
+    : verificationAgeHours <= 6
+      ? 18
+      : verificationAgeHours <= 24
+        ? 14
+        : verificationAgeHours <= 72
+          ? 10
+          : verificationAgeHours <= 168
+            ? 6
+            : 0;
+
+  const freshnessAgeHours = createdAtMs > 0 ? (nowMs - createdAtMs) / (1000 * 60 * 60) : null;
+  const freshnessScore = freshnessAgeHours === null
+    ? 0
+    : freshnessAgeHours <= 6
+      ? 14
+      : freshnessAgeHours <= 24
+        ? 10
+        : freshnessAgeHours <= 72
+          ? 6
+          : freshnessAgeHours <= 168
+            ? 3
+            : 0;
+
+  const savingsScore = Math.min(savingsAmount * 5, 30) + Math.min(savingsPercent * 0.45, 18);
+
+  const distanceScore = distanceMiles === null
+    ? 0
+    : distanceMiles <= 1
+      ? 18
+      : distanceMiles <= 3
+        ? 14
+        : distanceMiles <= 5
+          ? 10
+          : distanceMiles <= 10
+            ? 6
+            : distanceMiles <= 20
+              ? 3
+              : Math.max(-12, 3 - distanceMiles / 3);
+
+  const expirationUrgencyScore = !hasExpiry
+    ? 1
+    : msUntilExpiry <= 0
+      ? -40
+      : msUntilExpiry <= 1000 * 60 * 60 * 6
+        ? 16
+        : msUntilExpiry <= 1000 * 60 * 60 * 24
+          ? 12
+          : msUntilExpiry <= 1000 * 60 * 60 * 72
+            ? 7
+            : 2;
+
+  return {
+    confirmationCount,
+    distanceMiles,
+    savingsAmount,
+    savingsPercent,
+    createdAtMs,
+    expiresAtMs,
+    hasExpiry,
+    isExpired: hasExpiry && msUntilExpiry <= 0,
+    totalScore:
+      sourceScore +
+      trustScore +
+      verificationRecencyScore +
+      freshnessScore +
+      savingsScore +
+      distanceScore +
+      expirationUrgencyScore,
+  };
+};
+
+const rankLocalDeals = (deals, { sortBy = "best_deals", userLatitude = null, userLongitude = null, nowMs = Date.now() } = {}) => {
+  const normalizedDeals = Array.isArray(deals) ? deals : [];
+
+  return normalizedDeals
+    .map((deal, index) => ({
+      deal,
+      index,
+      ranking: buildLocalDealRankingSnapshot(deal, { userLatitude, userLongitude, nowMs }),
+    }))
+    .sort((a, b) => {
+      if (sortBy === "nearby") {
+        const distanceA = Number.isFinite(a.ranking.distanceMiles) ? a.ranking.distanceMiles : Number.POSITIVE_INFINITY;
+        const distanceB = Number.isFinite(b.ranking.distanceMiles) ? b.ranking.distanceMiles : Number.POSITIVE_INFINITY;
+        if (distanceA !== distanceB) return distanceA - distanceB;
+      }
+
+      if (sortBy === "biggest_savings") {
+        if (a.ranking.savingsAmount !== b.ranking.savingsAmount) {
+          return b.ranking.savingsAmount - a.ranking.savingsAmount;
+        }
+        if (a.ranking.savingsPercent !== b.ranking.savingsPercent) {
+          return b.ranking.savingsPercent - a.ranking.savingsPercent;
+        }
+      }
+
+      if (sortBy === "ending_soon") {
+        const expiryA = a.ranking.hasExpiry && !a.ranking.isExpired ? a.ranking.expiresAtMs : Number.POSITIVE_INFINITY;
+        const expiryB = b.ranking.hasExpiry && !b.ranking.isExpired ? b.ranking.expiresAtMs : Number.POSITIVE_INFINITY;
+        if (expiryA !== expiryB) return expiryA - expiryB;
+      }
+
+      if (a.ranking.totalScore !== b.ranking.totalScore) {
+        return b.ranking.totalScore - a.ranking.totalScore;
+      }
+
+      if (a.ranking.confirmationCount !== b.ranking.confirmationCount) {
+        return b.ranking.confirmationCount - a.ranking.confirmationCount;
+      }
+
+      if (a.ranking.savingsAmount !== b.ranking.savingsAmount) {
+        return b.ranking.savingsAmount - a.ranking.savingsAmount;
+      }
+
+      if (a.ranking.createdAtMs !== b.ranking.createdAtMs) {
+        return b.ranking.createdAtMs - a.ranking.createdAtMs;
+      }
+
+      return a.index - b.index;
+    })
+    .map((entry) => entry.deal);
+};
+
 export default function App() {
   // ============================================================================
   // REFS - DOM & Internal State Management
@@ -1670,6 +1911,7 @@ export default function App() {
   const [homeLocationError, setHomeLocationError] = useState("");
   const [homeAreaLabel, setHomeAreaLabel] = useState("");
   const [homeDeals, setHomeDeals] = useState([]);
+  const [homeDealsSort, setHomeDealsSort] = useState("best_deals");
   const [isLoadingHomeFeed, setIsLoadingHomeFeed] = useState(false);
   const [homeFeedMessage, setHomeFeedMessage] = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -4572,12 +4814,39 @@ export default function App() {
     return city || state || "Deals near you";
   }, []);
 
+  const handleHomeDealsSortChange = useCallback((nextSort) => {
+    const normalizedSort = HOME_DEAL_SORT_OPTIONS.some((option) => option.value === nextSort)
+      ? nextSort
+      : "best_deals";
+
+    setHomeDealsSort((prev) => {
+      if (prev === normalizedSort) return prev;
+
+      console.info("LOCAL_DEALS_SORT_CHANGED", {
+        previous_sort: prev,
+        next_sort: normalizedSort,
+      });
+
+      return normalizedSort;
+    });
+  }, []);
+
   const getHomeDealBadge = useCallback((deal) => {
     const status = String(deal?.status || "").toLowerCase();
     const confirmationCount = Number(deal?.confirmation_count || 0);
+    const feedSource = String(deal?.deal_feed_source || "").toLowerCase();
     const sourceText = [deal?.source, deal?.origin, deal?.deal_scope]
       .map((value) => String(value || "").toLowerCase())
       .join(" ");
+
+    if (feedSource === "app_identified") {
+      return {
+        label: "Found nearby",
+        color: "#1e3a8a",
+        background: "#dbeafe",
+        border: "#93c5fd",
+      };
+    }
 
     if (status === "needs_confirmation" || Boolean(deal?.needs_review)) {
       return {
@@ -14297,6 +14566,37 @@ export default function App() {
       .map((store) => String(store?.id || "").trim())
       .filter(Boolean))];
 
+    const latitude = Number(userLocation?.latitude);
+    const longitude = Number(userLocation?.longitude);
+    const hasGpsContext = Number.isFinite(latitude) && Number.isFinite(longitude);
+    const storeNameById = Object.fromEntries(
+      (nearbyStoreRows || [])
+        .map((store) => [String(store?.id || "").trim(), String(store?.name || "").trim()])
+        .filter(([storeId]) => Boolean(storeId))
+    );
+    const nearbyStoreContextById = Object.fromEntries(
+      (nearbyStoreRows || []).flatMap((store) => {
+        const ids = [store?.id, store?.google_place_id]
+          .map((value) => String(value || "").trim())
+          .filter(Boolean);
+        const distanceMiles = getStoreDistanceMiles(store);
+        const context = {
+          name: String(store?.name || "").trim() || "Store",
+          latitude: toOptionalFiniteNumber(store?.latitude),
+          longitude: toOptionalFiniteNumber(store?.longitude),
+          distanceMiles: Number.isFinite(distanceMiles) ? distanceMiles : null,
+        };
+
+        return ids.map((id) => [id, context]);
+      })
+    );
+
+    console.info("HYBRID_DEALS_FEED_LOAD_START", {
+      nearby_store_count: normalizedNearbyStoreIds.length,
+      has_gps_context: hasGpsContext,
+      radius_miles: homeRadiusMiles,
+    });
+
     console.info("LOCAL_DEALS_HOME_FETCH_START", {
       nearby_store_count: normalizedNearbyStoreIds.length,
       radius_miles: homeRadiusMiles,
@@ -14309,36 +14609,153 @@ export default function App() {
         reason: "no_nearby_store_ids",
         nearby_store_count: 0,
       });
-      setHomeDeals([]);
-      setHomeFeedMessage("No nearby stores found yet. Try expanding your radius or choosing your area manually.");
-      return;
     }
 
     setIsLoadingHomeFeed(true);
     try {
-      const { data, error } = await supabase
-        .from("deal_posts")
-        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, discount_percent, discount_amount, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
-        .in("status", ["active", "needs_confirmation"])
-        .in("store_id", normalizedNearbyStoreIds)
-        .order("created_at", { ascending: false })
-        .limit(60);
+      let userPostedRows = [];
+      try {
+        if (normalizedNearbyStoreIds.length > 0) {
+          const { data, error } = await supabase
+            .from("deal_posts")
+            .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, discount_percent, discount_amount, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
+            .in("status", ["active", "needs_confirmation"])
+            .in("store_id", normalizedNearbyStoreIds)
+            .order("created_at", { ascending: false })
+            .limit(60);
 
-      if (error) throw error;
+          if (error) throw error;
 
-      const rows = Array.isArray(data) ? data : [];
-      setHomeDeals(rows);
-
-      if (rows.length > 0) {
-        console.info("LOCAL_DEALS_HOME_FETCH_SUCCESS", {
-          deal_count: rows.length,
-          nearby_store_count: normalizedNearbyStoreIds.length,
+          userPostedRows = (Array.isArray(data) ? data : []).map((row) => ({
+            ...row,
+            stores: row?.stores?.name
+              ? row.stores
+              : { name: nearbyStoreContextById[String(row?.store_id || "").trim()]?.name || "Store" },
+            distance_miles:
+              nearbyStoreContextById[String(row?.store_id || "").trim()]?.distanceMiles ??
+              toOptionalFiniteNumber(row?.distance_miles),
+            store_latitude:
+              nearbyStoreContextById[String(row?.store_id || "").trim()]?.latitude ??
+              toOptionalFiniteNumber(row?.store_latitude),
+            store_longitude:
+              nearbyStoreContextById[String(row?.store_id || "").trim()]?.longitude ??
+              toOptionalFiniteNumber(row?.store_longitude),
+            deal_feed_source: "user_posted",
+          }));
+        }
+      } catch (userPostedError) {
+        console.warn("HYBRID_DEALS_USER_POSTED_ERROR_NON_BLOCKING", {
+          message: userPostedError?.message || String(userPostedError),
           source: "deal_posts_by_nearby_store_ids",
+          nearby_store_count: normalizedNearbyStoreIds.length,
+        });
+      }
+
+      userPostedRows = userPostedRows.map((row) => ({
+          ...row,
+          deal_feed_source: "user_posted",
+        }));
+
+      console.info("HYBRID_DEALS_USER_POSTED_SUCCESS", {
+        deal_count: userPostedRows.length,
+        nearby_store_count: normalizedNearbyStoreIds.length,
+      });
+
+      let discoveredRows = [];
+      if (hasGpsContext) {
+        try {
+          const { data: discoverData, error: discoverError } = await supabase.functions.invoke(
+            "discover-local-deals",
+            {
+              body: {
+                latitude,
+                longitude,
+                radiusMiles: homeRadiusMiles,
+                limit: 40,
+              },
+            }
+          );
+
+          if (discoverError) {
+            throw discoverError;
+          }
+
+          const rawDiscoveryDeals = Array.isArray(discoverData?.deals) ? discoverData.deals : [];
+          discoveredRows = rawDiscoveryDeals.map((deal, index) => {
+            const storeId = String(deal?.store_id || deal?.storeId || "").trim();
+            const linkedStoreName = storeId ? String(storeNameById[storeId] || "").trim() : "";
+            const linkedStoreContext = storeId ? nearbyStoreContextById[storeId] || null : null;
+            const discoveredStoreName =
+              String(deal?.store_name || deal?.storeName || deal?.store || linkedStoreName || "Store").trim() || "Store";
+            const discoveredId = String(deal?.id || deal?.deal_id || `discover-${index}`).trim();
+            const createdAt = String(deal?.created_at || deal?.posted_at || deal?.found_at || new Date().toISOString());
+
+            return {
+              ...deal,
+              id: `app-identified:${discoveredId}`,
+              store_id: storeId || null,
+              stores: { name: discoveredStoreName },
+              display_title: String(deal?.display_title || deal?.title || deal?.product_name || deal?.productName || "Local deal").trim(),
+              display_subtitle: String(deal?.display_subtitle || deal?.subtitle || "").trim(),
+              product_name: String(deal?.product_name || deal?.productName || deal?.title || "").trim() || null,
+              sale_price: deal?.sale_price ?? deal?.salePrice ?? null,
+              regular_price: deal?.regular_price ?? deal?.regularPrice ?? null,
+              discount_amount: deal?.discount_amount ?? deal?.estimated_savings ?? deal?.estimatedSavings ?? null,
+              discount_percent: deal?.discount_percent ?? deal?.discountPercent ?? null,
+              confirmation_count: Number(deal?.confirmation_count || deal?.verification_count || 0),
+              proof_photo_url: String(deal?.proof_photo_url || deal?.image_url || deal?.imageUrl || "").trim(),
+              expires_at: deal?.expires_at ?? deal?.expiresAt ?? null,
+              distance_miles:
+                toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles) ??
+                linkedStoreContext?.distanceMiles ??
+                null,
+              store_latitude:
+                toOptionalFiniteNumber(deal?.store_latitude ?? deal?.storeLatitude ?? deal?.latitude) ??
+                linkedStoreContext?.latitude ??
+                null,
+              store_longitude:
+                toOptionalFiniteNumber(deal?.store_longitude ?? deal?.storeLongitude ?? deal?.longitude) ??
+                linkedStoreContext?.longitude ??
+                null,
+              created_at: createdAt,
+              status: String(deal?.status || "active").trim() || "active",
+              needs_review: false,
+              deal_feed_source: "app_identified",
+            };
+          });
+
+          console.info("HYBRID_DEALS_DISCOVERY_SUCCESS", {
+            deal_count: discoveredRows.length,
+            source: "discover-local-deals",
+          });
+        } catch (discoverErr) {
+          console.warn("HYBRID_DEALS_DISCOVERY_ERROR_NON_BLOCKING", {
+            message: discoverErr?.message || String(discoverErr),
+            source: "discover-local-deals",
+          });
+        }
+      }
+
+      const mergedRows = [...userPostedRows, ...discoveredRows];
+
+      setHomeDeals(mergedRows);
+
+      console.info("HYBRID_DEALS_MERGED", {
+        user_posted_count: userPostedRows.length,
+        app_identified_count: discoveredRows.length,
+        merged_count: mergedRows.length,
+      });
+
+      if (mergedRows.length > 0) {
+        console.info("LOCAL_DEALS_HOME_FETCH_SUCCESS", {
+          deal_count: mergedRows.length,
+          nearby_store_count: normalizedNearbyStoreIds.length,
+          source: "hybrid_feed",
         });
         setHomeFeedMessage("");
       } else {
         console.info("LOCAL_DEALS_HOME_FETCH_EMPTY", {
-          reason: "no_deal_rows_for_nearby_stores",
+          reason: "no_hybrid_rows_for_nearby_area",
           nearby_store_count: normalizedNearbyStoreIds.length,
         });
         setHomeFeedMessage("No verified savings nearby yet. Try expanding your radius or post the first local deal.");
@@ -16092,23 +16509,33 @@ export default function App() {
           }
         }
 
-        const { data: fnData, error: fnError } = await invokeNearbyStoresWithFallback({
-          latitude: snapshot.latitude,
-          longitude: snapshot.longitude,
-        });
-        if (cancelled) return;
-        if (fnError) throw fnError;
+        let safeNearbyStores = [];
+        try {
+          const { data: fnData, error: fnError } = await invokeNearbyStoresWithFallback({
+            latitude: snapshot.latitude,
+            longitude: snapshot.longitude,
+          });
+          if (cancelled) return;
+          if (fnError) throw fnError;
 
-        const rawStores = Array.isArray(fnData)
-          ? fnData
-          : Array.isArray(fnData?.stores)
-          ? fnData.stores
-          : [];
+          const rawStores = Array.isArray(fnData)
+            ? fnData
+            : Array.isArray(fnData?.stores)
+            ? fnData.stores
+            : [];
 
-        const safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
-          latitude: snapshot.latitude,
-          longitude: snapshot.longitude,
-        });
+          safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
+            latitude: snapshot.latitude,
+            longitude: snapshot.longitude,
+          });
+        } catch (nearbyStoresError) {
+          console.warn("LOCAL_DEALS_HOME_NEARBY_STORES_ERROR_NON_BLOCKING", {
+            message: nearbyStoresError?.message || String(nearbyStoresError),
+            latitude: snapshot.latitude,
+            longitude: snapshot.longitude,
+            radius_miles: homeRadiusMiles,
+          });
+        }
 
         setNearbyStores(safeNearbyStores);
         setHomeAreaLabel(getHomeAreaLabel(safeNearbyStores));
@@ -18586,6 +19013,11 @@ export default function App() {
   }, 0);
 
   const getHomeDealDistanceLabel = (deal) => {
+    const stampedDistanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
+    if (Number.isFinite(stampedDistanceMiles) && stampedDistanceMiles >= 0) {
+      return `${stampedDistanceMiles.toFixed(1)} mi away`;
+    }
+
     const dealStoreId = String(deal?.store_id || "").trim();
     const dealStoreName = String(deal?.stores?.name || "").trim().toLowerCase();
 
@@ -18642,7 +19074,30 @@ export default function App() {
     },
   ];
 
-  const hasRealHomeDeals = Array.isArray(homeDeals) && homeDeals.length > 0;
+  const rankedHomeDeals = useMemo(() => {
+    const rawHomeDeals = Array.isArray(homeDeals) ? homeDeals : [];
+
+    console.info("LOCAL_DEALS_RANKING_START", {
+      deal_count: rawHomeDeals.length,
+      sort: homeDealsSort,
+    });
+
+    const rankedRows = rankLocalDeals(rawHomeDeals, {
+      sortBy: homeDealsSort,
+      userLatitude: userLocation?.latitude ?? null,
+      userLongitude: userLocation?.longitude ?? null,
+    });
+
+    console.info("LOCAL_DEALS_RANKING_COMPLETE", {
+      deal_count: rankedRows.length,
+      sort: homeDealsSort,
+      top_deal_id: rankedRows[0]?.id || null,
+    });
+
+    return rankedRows;
+  }, [homeDeals, homeDealsSort, userLocation?.latitude, userLocation?.longitude]);
+
+  const hasRealHomeDeals = Array.isArray(rankedHomeDeals) && rankedHomeDeals.length > 0;
   const hasLocationFixForHome = Boolean(userLocation?.latitude && userLocation?.longitude);
   const useHomePlaceholderDeals =
     !isLoadingHomeFeed &&
@@ -18650,7 +19105,7 @@ export default function App() {
     !hasRealHomeDeals &&
     hasLocationFixForHome &&
     !homeLocationError;
-  const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : (homeDeals || []);
+  const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : rankedHomeDeals;
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
@@ -18669,6 +19124,11 @@ export default function App() {
     console.info("LOCAL_DEALS_HOME_REAL_DEALS_RENDERED", {
       deal_count: homeDeals.length,
       source: "deal_posts_by_nearby_store_ids",
+    });
+    console.info("HYBRID_DEALS_RENDERED", {
+      deal_count: homeDeals.length,
+      user_posted_count: homeDeals.filter((deal) => String(deal?.deal_feed_source || "") === "user_posted").length,
+      app_identified_count: homeDeals.filter((deal) => String(deal?.deal_feed_source || "") === "app_identified").length,
     });
   }, [activeScreen, hasRealHomeDeals, homeDeals.length]);
 
@@ -20733,6 +21193,39 @@ export default function App() {
               Airbnb-style local deal cards with verified shelf pricing.
             </div>
 
+            {homeDealsToRender.length > 1 && !useHomePlaceholderDeals ? (
+              <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2, marginBottom: 10 }}>
+                {HOME_DEAL_SORT_OPTIONS.map((option) => {
+                  const isSelected = homeDealsSort === option.value;
+
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => handleHomeDealsSortChange(option.value)}
+                      style={{
+                        ...cleanPillButton,
+                        width: "auto",
+                        minHeight: 32,
+                        marginBottom: 0,
+                        padding: "0 12px",
+                        fontSize: 11,
+                        fontWeight: 800,
+                        boxShadow: "none",
+                        border: `1px solid ${isSelected ? "#0f766e" : "#cbd5e1"}`,
+                        background: isSelected ? "#ccfbf1" : "#ffffff",
+                        color: isSelected ? "#115e59" : "#475569",
+                        whiteSpace: "nowrap",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             {isLoadingHomeFeed || isLoadingHomeLocation ? (
               <div style={{ ...styles.infoBox, marginBottom: 8 }}>Finding deals near you...</div>
             ) : null}
@@ -20765,7 +21258,8 @@ export default function App() {
                   ? regularValue - saleValue
                   : 0);
               const dealPostId = String(deal?.id || "").trim();
-              const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder;
+              const isUserPostedDeal = String(deal?.deal_feed_source || "") === "user_posted";
+              const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
               const cardActionInFlight = Boolean(dealConfirmationInFlightById[dealPostId]);
 
               return (
