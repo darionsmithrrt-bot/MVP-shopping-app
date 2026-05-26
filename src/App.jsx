@@ -1582,15 +1582,15 @@ export default function App() {
   const [hasHydratedLocalShoppingList, setHasHydratedLocalShoppingList] = useState(false);
   const [isCloudShoppingListReady, setIsCloudShoppingListReady] = useState(false);
   const [selectedContributorIdentity, setSelectedContributorIdentity] = useState("");
-  const [showContributorIdentityPicker, setShowContributorIdentityPicker] = useState(false);
+  const [_showContributorIdentityPicker, _setShowContributorIdentityPicker] = useState(false);
   const [activeProfilePanel, setActiveProfilePanel] = useState("");
   const [showProfileAddStorePanel, setShowProfileAddStorePanel] = useState(false);
   const [profileAddStoreMode, setProfileAddStoreMode] = useState("");
   const [profileStoreSearchQuery, setProfileStoreSearchQuery] = useState("");
   const [selectedAvatarKey, setSelectedAvatarKey] = useState("");
-  const [avatarVibeFilter, setAvatarVibeFilter] = useState("All");
-  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
-  const [avatarUploadMessage, setAvatarUploadMessage] = useState("");
+  const [_avatarVibeFilter, _setAvatarVibeFilter] = useState("All");
+  const [_showAvatarPicker, _setShowAvatarPicker] = useState(false);
+  const [_avatarUploadMessage, _setAvatarUploadMessage] = useState("");
   const [profileForm, _setProfileForm] = useState({
     display_name: "",
     email: "",
@@ -14223,7 +14223,7 @@ export default function App() {
       setMyPostedDeals([]);
       setMyDealConfirmations([]);
       setMyDealActivityMessage(
-        "Sign in to track your posted deals, confirmations, trust score, and rewards."
+        "Sign in to track your posted deals and confirmations."
       );
       setIsLoadingMyDealActivity(false);
       return;
@@ -15763,19 +15763,19 @@ export default function App() {
     setSelectedContributorIdentity(isKnownIdentity ? savedIdentity : "");
   }, [currentUserProfile?.id, currentUserProfile?.is_guest]);
 
-  const handleSelectContributorIdentity = useCallback((identityTitle) => {
+  const _handleSelectContributorIdentity = useCallback((identityTitle) => {
     const nextIdentity = String(identityTitle || "").trim();
     const isKnownIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.some((identity) => identity.title === nextIdentity);
     if (!isKnownIdentity) {
       setSelectedContributorIdentity("");
       localStorage.removeItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY);
-      setShowContributorIdentityPicker(false);
+      _setShowContributorIdentityPicker(false);
       return;
     }
 
     setSelectedContributorIdentity(nextIdentity);
     localStorage.setItem(CONTRIBUTOR_IDENTITY_STORAGE_KEY, nextIdentity);
-    setShowContributorIdentityPicker(false);
+    _setShowContributorIdentityPicker(false);
   }, []);
 
   const getAvatarStorageKey = useCallback(() => {
@@ -15800,10 +15800,10 @@ export default function App() {
     if (!isKnownAvatar) {
       localStorage.setItem(key, resolvedAvatarKey);
     }
-    setAvatarUploadMessage("");
+    _setAvatarUploadMessage("");
   }, [getAvatarStorageKey]);
 
-  const handleSelectAvatar = useCallback((avatarKey) => {
+  const _handleSelectAvatar = useCallback((avatarKey) => {
     const nextAvatarKey = String(avatarKey || "").trim();
     const isKnownAvatar = SHELFPROOF_AVATAR_LIBRARY.some((option) => option.key === nextAvatarKey);
     const storageKey = getAvatarStorageKey();
@@ -15811,14 +15811,14 @@ export default function App() {
     if (!isKnownAvatar || !storageKey) {
       setSelectedAvatarKey(SHELFPROOF_DEFAULT_AVATAR_KEY);
       if (storageKey) localStorage.setItem(storageKey, SHELFPROOF_DEFAULT_AVATAR_KEY);
-      setShowAvatarPicker(false);
+      _setShowAvatarPicker(false);
       return;
     }
 
     setSelectedAvatarKey(nextAvatarKey);
-    setAvatarUploadMessage("");
+    _setAvatarUploadMessage("");
     localStorage.setItem(storageKey, nextAvatarKey);
-    setShowAvatarPicker(false);
+    _setShowAvatarPicker(false);
   }, [getAvatarStorageKey]);
 
   const _handleUpdateProfilePoints = async (earnedPoints) => {
@@ -18056,7 +18056,7 @@ export default function App() {
           padding: "0 24px",
         }}
       >
-        Real deals. Real shelves. Real shoppers.
+        Real Deals. Real Prices. Real Shoppers.
       </p>
     </div>
   );
@@ -18410,125 +18410,6 @@ export default function App() {
     );
   };
 
-  const ContributorIdentityCard = ({ option, isSelected, onSelect }) => (
-    <button
-      type="button"
-      onClick={() => onSelect(option.title)}
-      aria-pressed={isSelected}
-      style={{
-        width: "100%",
-        textAlign: "left",
-        border: "3px solid #111827",
-        borderRadius: 12,
-        background: isSelected ? "#dcfce7" : "#ffffff",
-        boxShadow: isSelected ? "8px 8px 0 #111827" : "6px 6px 0 #111827",
-        padding: "10px 10px 12px",
-        cursor: "pointer",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <ContributorBadge identity={option.title} size="medium" selected={isSelected} />
-        <div style={{ fontSize: 11, fontWeight: 900, color: "#334155", textTransform: "uppercase", letterSpacing: 0.2 }}>
-          {option.tier}
-        </div>
-      </div>
-      <div style={{ fontSize: 15, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginBottom: 6 }}>
-        {option.title}
-      </div>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", lineHeight: 1.35 }}>
-        {option.description}
-      </div>
-      {isSelected ? (
-        <div
-          style={{
-            marginTop: 8,
-            display: "inline-block",
-            border: "2px solid #111827",
-            borderRadius: 999,
-            padding: "2px 8px",
-            fontSize: 11,
-            fontWeight: 900,
-            textTransform: "uppercase",
-            background: "#ffffff",
-            color: "#166534",
-          }}
-        >
-          Active
-        </div>
-      ) : null}
-    </button>
-  );
-
-  const ContributorIdentitySelector = () => {
-    const activeIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
-    const identityButtonLabel = activeIdentity ? "Change Identity" : "Choose Contributor Identity";
-
-    return (
-      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>
-          Contributor Identity
-        </div>
-        {activeIdentity ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-            <ContributorBadge identity={activeIdentity.title} size="small" selected />
-            <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 900 }}>
-              {activeIdentity.title}
-            </div>
-          </div>
-        ) : (
-          <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700, marginBottom: 10 }}>
-            Contributor: none selected yet.
-          </div>
-        )}
-
-        <button
-          type="button"
-          style={{ ...styles.secondaryButton, width: "100%", minHeight: 38, marginBottom: 0 }}
-          onClick={() => setShowContributorIdentityPicker(true)}
-        >
-          {identityButtonLabel}
-        </button>
-
-        {showContributorIdentityPicker ? (
-          <div style={styles.modalOverlay}>
-            <div style={{ ...styles.modalCard, maxWidth: 760, width: "96vw" }}>
-              <h2 style={styles.modalTitle}>Choose Contributor Identity</h2>
-              <div style={{ fontSize: 13, color: "#475569", fontWeight: 700, marginBottom: 12 }}>
-                Choose the vibe that fits your shopping style.
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-                {CONTRIBUTOR_IDENTITY_OPTIONS.map((option) => (
-                  <ContributorIdentityCard
-                    key={option.title}
-                    option={option}
-                    isSelected={selectedContributorIdentity === option.title}
-                    onSelect={handleSelectContributorIdentity}
-                  />
-                ))}
-              </div>
-
-              <button
-                type="button"
-                style={styles.modalSecondaryButton}
-                onClick={() => setShowContributorIdentityPicker(false)}
-              >
-                Close
-              </button>
-
-              <button
-                type="button"
-                style={styles.modalClose}
-                onClick={() => setShowContributorIdentityPicker(false)}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    );
-  };
 
   // Renders a circular avatar image (or fallback placeholder) in a neo-brutalist frame
   const AvatarImage = ({ avatarSrc, size = 56, selected = false, alt = "Avatar" }) => (
@@ -18561,178 +18442,14 @@ export default function App() {
     </div>
   );
 
-  const ProfileStyleSelector = () => {
-    const activeAvatar = SHELFPROOF_AVATAR_LIBRARY.find((a) => a.key === selectedAvatarKey) || null;
-    const filteredAvatars = avatarVibeFilter === "All"
-      ? SHELFPROOF_AVATAR_LIBRARY
-      : SHELFPROOF_AVATAR_LIBRARY.filter((a) => a.vibe === avatarVibeFilter);
-
-    return (
-      <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "14px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-        <div style={{ fontSize: 13, fontWeight: 900, color: "#111827", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.4 }}>
-          Avatar
-        </div>
-        <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginBottom: 12 }}>
-          Pick your look without cluttering the profile view.
-        </div>
-
-        {activeAvatar ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, padding: "10px 12px", background: "#f0fdf4", border: "2px solid #bbf7d0", borderRadius: 10 }}>
-            <AvatarImage avatarSrc={activeAvatar.src} size={52} selected alt="Your selected avatar" />
-            <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: 2 }}>Your Avatar</div>
-              <div style={{ fontSize: 12, fontWeight: 900, color: "#0f172a" }}>{activeAvatar.key.replace("avatar-", "#")}</div>
-              <div
-                style={{
-                  display: "inline-block",
-                  marginTop: 4,
-                  border: "2px solid #111827",
-                  borderRadius: 999,
-                  padding: "1px 8px",
-                  fontSize: 10,
-                  fontWeight: 900,
-                  textTransform: "uppercase",
-                  background: "#22FF55",
-                  color: "#111827",
-                }}
-              >
-                {activeAvatar.vibe}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ marginBottom: 12, padding: "10px 12px", background: "#f8fafc", border: "2px dashed #cbd5e1", borderRadius: 10, fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>
-            No avatar selected yet.
-          </div>
-        )}
-
-        <button
-          type="button"
-          style={{ ...styles.secondaryButton, width: "100%", minHeight: 38, marginBottom: 0 }}
-          onClick={() => setShowAvatarPicker(true)}
-        >
-          Change Avatar
-        </button>
-
-        {showAvatarPicker ? (
-          <div style={styles.modalOverlay}>
-            <div style={{ ...styles.modalCard, maxWidth: 720, width: "96vw" }}>
-              <h2 style={styles.modalTitle}>Choose Your Avatar</h2>
-
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-                {AVATAR_VIBE_FILTERS.map((vibe) => {
-                  const isActive = avatarVibeFilter === vibe;
-                  return (
-                    <button
-                      key={vibe}
-                      type="button"
-                      onClick={() => setAvatarVibeFilter(vibe)}
-                      style={{
-                        border: "2.5px solid #111827",
-                        borderRadius: 999,
-                        padding: "4px 12px",
-                        fontSize: 11,
-                        fontWeight: 900,
-                        textTransform: "uppercase",
-                        cursor: "pointer",
-                        background: isActive ? "#FFE600" : "#ffffff",
-                        color: "#111827",
-                        boxShadow: isActive ? "3px 3px 0 #111827" : "2px 2px 0 #111827",
-                        transition: "none",
-                      }}
-                    >
-                      {vibe}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                  gap: 10,
-                  marginBottom: 12,
-                }}
-              >
-                {filteredAvatars.map((avatar) => {
-                  const isSelected = selectedAvatarKey === avatar.key;
-                  return (
-                    <button
-                      key={avatar.key}
-                      type="button"
-                      onClick={() => handleSelectAvatar(avatar.key)}
-                      aria-pressed={isSelected}
-                      aria-label={`Select avatar ${avatar.key.replace("avatar-", "")} — ${avatar.vibe} vibe`}
-                      style={{
-                        border: isSelected ? "3px solid #111827" : "2.5px solid #111827",
-                        borderRadius: 14,
-                        background: isSelected ? "#dcfce7" : "#ffffff",
-                        boxShadow: isSelected ? "0 0 0 3px #22FF55, 5px 5px 0 #111827" : "4px 4px 0 #111827",
-                        padding: "8px 6px 6px",
-                        cursor: "pointer",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <AvatarImage avatarSrc={avatar.src} size={58} selected={isSelected} alt={`Avatar ${avatar.key}`} />
-                      {isSelected ? (
-                        <span
-                          style={{
-                            fontSize: 9,
-                            fontWeight: 900,
-                            textTransform: "uppercase",
-                            color: "#166534",
-                            letterSpacing: 0.4,
-                          }}
-                        >
-                          ✓ Picked
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", fontWeight: 700, textAlign: "center" }}>
-                Photo uploads not available.
-              </div>
-
-              <button
-                type="button"
-                style={styles.modalSecondaryButton}
-                onClick={() => setShowAvatarPicker(false)}
-              >
-                Close
-              </button>
-
-              <button
-                style={styles.modalClose}
-                onClick={() => setShowAvatarPicker(false)}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   const renderProfileScreen = () => {
     const displayName = currentUserProfile
       ? (currentUserProfile.display_name || currentUserProfile.email || "Guest")
       : null;
     const isGuest = currentUserProfile?.is_guest ?? true;
     const profileEmail = String(currentUserProfile?.email || "").trim();
-    const points = Number(userPoints || currentUserProfile?.total_points || 0);
     const trustScore = Number(currentUserProfile?.trust_score || 0);
     const rawFollowedStoresCount = Number(followedStoreIds?.length || 0);
-    const activeAvatar = SHELFPROOF_AVATAR_LIBRARY.find((option) => option.key === selectedAvatarKey) || null;
-    const activeContributorIdentity = CONTRIBUTOR_IDENTITY_OPTIONS.find((identity) => identity.title === selectedContributorIdentity) || null;
-    const availableRewardsCount = Array.isArray(rewards) ? rewards.length : 0;
     const listCount = shoppingListItems.length;
     const knownCount = smartShoppingKnownItemCount;
     const missingCount = smartShoppingNeedsLocationCount;
@@ -19003,7 +18720,10 @@ export default function App() {
           {/* ── Header row ── */}
           <div style={styles.introHeaderRow}>
             <img src={shelfProofAppIcon} alt="ShelfProof logo" style={styles.introHeaderLogo} />
-            <span style={{ fontWeight: 900, fontSize: 18, color: "#0f172a", flex: 1 }}>Profile</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 900, fontSize: 18, color: "#0f172a" }}>Savings Profile</div>
+              <div style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Track your stores, verified deals, and savings.</div>
+            </div>
             <button
               type="button"
               style={{ ...styles.secondaryButton, minHeight: 36, padding: "6px 14px" }}
@@ -19025,61 +18745,24 @@ export default function App() {
             {currentUserProfile ? (
               <>
                 <div style={{ fontSize: 13, fontWeight: 800, color: "#166534", marginBottom: 8, textTransform: "uppercase" }}>
-                  Shopper Identity
+                  Account
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                  <AvatarImage avatarSrc={activeAvatar?.src || null} size={64} selected={Boolean(activeAvatar)} alt="Your avatar" />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", lineHeight: 1.1 }}>{displayName}</div>
-                    {profileEmail ? (
-                      <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginTop: 2, wordBreak: "break-all" }}>
-                        {profileEmail}
-                      </div>
-                    ) : null}
-                    {activeAvatar ? (
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 900,
-                            textTransform: "uppercase",
-                            border: "2px solid #111827",
-                            borderRadius: 999,
-                            padding: "1px 8px",
-                            background: "#FFE600",
-                            color: "#111827",
-                          }}
-                        >
-                          {activeAvatar.vibe}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
+                <div style={{ marginBottom: 8, minWidth: 0 }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", lineHeight: 1.1 }}>{displayName}</div>
+                  {profileEmail ? (
+                    <div style={{ fontSize: 12, color: "#475569", fontWeight: 700, marginTop: 2, wordBreak: "break-all" }}>
+                      {profileEmail}
+                    </div>
+                  ) : null}
                 </div>
                 <div style={{ display: "inline-block", background: isGuest ? "#fef9c3" : "#dbeafe", color: isGuest ? "#92400e" : "#1e3a8a", borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
                   {isGuest ? "Guest" : "Signed In"}
                 </div>
-                <div style={{ marginBottom: 8 }}>
-                  {activeContributorIdentity ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <ContributorBadge identity={activeContributorIdentity.title} size="small" selected />
-                      <div style={{ fontSize: 12, color: "#0f172a", fontWeight: 800 }}>
-                        Contributor: {activeContributorIdentity.title}
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>
-                      Contributor: none selected yet.
-                    </div>
-                  )}
-                </div>
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
-                  <div style={{ fontSize: 13, color: "#334155" }}><strong>{points}</strong> pts</div>
                   <div style={{ fontSize: 13, color: "#334155" }}>Trust: <strong>{trustScore}</strong></div>
                   <div style={{ fontSize: 13, color: "#334155" }}>Followed stores: <strong>{followedStoresCount}</strong></div>
                   <div style={{ fontSize: 13, color: "#334155" }}>Posted deals: <strong>{postedDealsCount}</strong></div>
                   <div style={{ fontSize: 13, color: "#334155" }}>Confirmations: <strong>{confirmationsCount}</strong></div>
-                  <div style={{ fontSize: 13, color: "#334155" }}>{getUserLevelEmoji()} {getUserLevelTitle()}</div>
                 </div>
               </>
             ) : (
@@ -19111,22 +18794,8 @@ export default function App() {
 
           <div style={{ marginBottom: 12 }}>
             {renderProfilePanelButton({
-              key: "avatar",
-              title: "Avatar",
-              subtitle: activeAvatar ? `Selected: ${activeAvatar.key.replace("avatar-", "#")}` : "No avatar selected yet.",
-              activeBackground: "#dcfce7",
-            })}
-
-            {renderProfilePanelButton({
-              key: "identity",
-              title: "Contributor Identity",
-              subtitle: activeContributorIdentity ? activeContributorIdentity.title : "None selected yet.",
-              activeBackground: "#dcfce7",
-            })}
-
-            {renderProfilePanelButton({
               key: "stores",
-              title: "Followed Stores",
+              title: "My Stores",
               subtitle: `Followed stores: ${followedStoresCount}`,
               activeBackground: "#dbeafe",
             })}
@@ -19140,16 +18809,9 @@ export default function App() {
 
             {renderProfilePanelButton({
               key: "activity",
-              title: "My Deal Activity / Confirmations",
-              subtitle: `Confirmations: ${confirmationsCount}`,
+              title: "My Savings Activity",
+              subtitle: `Posted deals: ${postedDealsCount} • Confirmations: ${confirmationsCount}`,
               activeBackground: "#dbeafe",
-            })}
-
-            {renderProfilePanelButton({
-              key: "rewards",
-              title: "Rewards",
-              subtitle: `Available rewards: ${availableRewardsCount}`,
-              activeBackground: "#fef3c7",
             })}
 
             {renderProfilePanelButton({
@@ -19173,10 +18835,6 @@ export default function App() {
               activeBackground: "#ffffff",
             })}
           </div>
-
-          {activeProfilePanel === "avatar" ? <ProfileStyleSelector /> : null}
-
-          {activeProfilePanel === "identity" ? <ContributorIdentitySelector /> : null}
 
           {activeProfilePanel === "stores" ? (
             <div style={{ background: "#dbeafe", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
@@ -19597,17 +19255,17 @@ export default function App() {
 
           {activeProfilePanel === "activity" ? (
             <div style={{ background: "#ffffff", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Deal Activity / Confirmations</div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#334155", marginBottom: 6, textTransform: "uppercase" }}>My Savings Activity</div>
 
               {!isVerifiedUser ? (
                 <div style={{ fontSize: 13, color: "#64748b" }}>
-                  Sign in to track your confirmations and contribution activity.
+                  Sign in to track your verified deals and confirmations.
                 </div>
               ) : (
                 <>
                   {isLoadingMyDealActivity ? (
                     <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
-                      Loading your deal activity...
+                      Loading your savings activity...
                     </div>
                   ) : null}
 
@@ -19710,23 +19368,6 @@ export default function App() {
                   </div>
                 </>
               )}
-            </div>
-          ) : null}
-
-          {activeProfilePanel === "rewards" ? (
-            <div style={{ background: "#fef3c7", border: "3px solid #111827", borderRadius: 10, padding: "12px 16px", marginBottom: 12, boxShadow: "6px 6px 0 #111827" }}>
-              <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 6, textTransform: "uppercase" }}>Rewards / Points</div>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-                <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Points: <strong>{points}</strong></div>
-                <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 700 }}>Available rewards: <strong>{availableRewardsCount}</strong></div>
-              </div>
-              <button
-                type="button"
-                style={{ ...styles.secondaryButton, minHeight: 34, padding: "6px 12px" }}
-                onClick={() => setAppScreen("cart")}
-              >
-                View Rewards
-              </button>
             </div>
           ) : null}
 
@@ -20253,86 +19894,146 @@ export default function App() {
 
   if (activeScreen === "landing" || !currentUserProfile) {
     return (
-      <div style={styles.introPage}>
-        <div style={styles.introHeroCard}>
+      <div
+        style={{
+          ...styles.introPage,
+          background: shelfProofTheme.colors.background,
+        }}
+      >
+        <div
+          style={{
+            ...styles.introHeroCard,
+            ...cleanCard,
+            maxWidth: 460,
+            padding: 24,
+          }}
+        >
           {renderAuthDebugBanner()}
-          <div style={styles.introHeaderRow}>
+          <div
+            style={{
+              ...styles.introHeaderRow,
+              marginBottom: 14,
+            }}
+          >
             <img
               src={shelfProofSplash}
               alt="ShelfProof"
-              style={styles.introHeaderLogo}
+              style={{
+                ...styles.introHeaderLogo,
+                width: 58,
+                height: 58,
+                borderRadius: 14,
+                border: `1px solid ${shelfProofTheme.colors.border}`,
+                boxShadow: shelfProofTheme.shadow.soft,
+                background: shelfProofTheme.colors.surfaceSolid,
+                padding: 4,
+              }}
             />
 
             <button
-              style={styles.leaderboardHeaderButton}
-              onClick={() => window.alert("Leaderboard coming soon.")}
-            >
-              Leaderboard
-            </button>
-
-            <button
-              style={{ ...styles.loginIconButton, fontSize: 12, fontWeight: 700, padding: "0 10px", minWidth: 64 }}
+              style={{
+                ...styles.loginIconButton,
+                ...cleanPillButton,
+                fontSize: 12,
+                fontWeight: 700,
+                padding: "0 12px",
+                minWidth: 70,
+                minHeight: 40,
+                boxShadow: shelfProofTheme.shadow.soft,
+                background: shelfProofTheme.colors.surfaceSolid,
+              }}
               onClick={handleAccountButtonClick}
             >
               {getAccountButtonLabel()}
             </button>
           </div>
 
-          <p style={styles.shelfproofHeroSlogan4d}>
-            Real deals.<br />Real shelves.<br />Real shoppers.
+          <p
+            style={{
+              ...cleanSectionHeader,
+              ...styles.shelfproofHeroSlogan4d,
+              maxWidth: 380,
+              margin: "0 0 12px",
+              color: shelfProofTheme.colors.text,
+              textShadow: "0 6px 18px rgba(15, 23, 42, 0.1)",
+            }}
+          >
+            Real Deals. Real Prices. Real Shoppers.
           </p>
 
-          <div style={{
-            width: "100%",
-            display: "grid",
-            gap: 12,
-            marginTop: 4,
-            marginBottom: 6,
-          }}>
+          <div
+            style={{
+              width: "100%",
+              marginBottom: 14,
+              textAlign: "left",
+              background: shelfProofTheme.colors.greenSoft,
+              borderRadius: 16,
+              border: `1px solid ${shelfProofTheme.colors.border}`,
+              boxShadow: shelfProofTheme.shadow.soft,
+              padding: "14px 14px 12px",
+            }}
+          >
+            <p style={{ margin: "0 0 6px", color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
+              Find verified deals near you.
+            </p>
+            <p style={{ margin: "0 0 6px", color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
+              Compare real in-store prices.
+            </p>
+            <p style={{ margin: 0, color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
+              Scan products. Post proof. Save smarter.
+            </p>
+          </div>
+
+          <div
+            style={{
+              width: "100%",
+              display: "grid",
+              gap: 12,
+              marginTop: 2,
+              marginBottom: 8,
+            }}
+          >
             {[
               {
-                title: "Live Store Feed",
-                description: "See latest deals, confirmations, and what shoppers say is still active right now.",
+                title: "Find verified deals near you.",
+                description: "View current local deals confirmed by real shoppers in nearby stores.",
                 buttonLabel: "Open Store Feed",
                 action: () => navigateToScreen("deals"),
-                cardColor: "#fef08a",
-                sticker: "LIVE",
+                cardTone: shelfProofTheme.colors.surfaceSolid,
               },
               {
-                title: "Post a Deal",
-                description: "Share photo-proof sales in seconds so your area sees what is actually worth the trip.",
-                buttonLabel: "Post Deal",
-                action: () => navigateToScreen("postDeal"),
-                cardColor: "#86efac",
-                sticker: "NEW",
-              },
-              {
-                title: "Scan / Cart",
-                description: "Scan items in-store, confirm prices, and build your in-store cart while you walk aisles.",
-                buttonLabel: "Open Cart",
-                action: () => navigateToScreen("cart"),
-                cardColor: "#93c5fd",
-                sticker: "SCAN",
-              },
-              {
-                title: "Follow Stores",
-                description: "Choose your stores and follow them to prioritize nearby deals and local updates.",
+                title: "Compare real in-store prices.",
+                description: "Select stores you shop most to prioritize location-specific pricing updates.",
                 buttonLabel: "Choose Stores",
                 action: () => navigateToScreen("store"),
-                cardColor: "#f9a8d4",
-                sticker: "LOCAL",
+                cardTone: shelfProofTheme.colors.surfaceSolid,
+              },
+              {
+                title: "Scan products. Post proof. Save smarter.",
+                description: "Scan barcodes in-store and manage your cart with verified price context.",
+                buttonLabel: "Open Cart",
+                action: () => navigateToScreen("cart"),
+                cardTone: shelfProofTheme.colors.surfaceSolid,
+              },
+              {
+                title: "Post verified local deals.",
+                description: "Share shelf photos and price proof to help your community save with confidence.",
+                buttonLabel: "Post Deal",
+                action: () => navigateToScreen("postDeal"),
+                cardTone: shelfProofTheme.colors.surfaceSolid,
               },
             ].map((card, index) => (
               <div
                 key={card.title}
                 style={{
+                  ...cleanMetricCard,
                   position: "relative",
                   textAlign: "left",
-                  background: card.cardColor,
-                  border: "3px solid #111111",
+                  background: card.cardTone,
+                  border: `1px solid ${shelfProofTheme.colors.border}`,
                   borderRadius: 18,
                   padding: "14px 14px 16px",
-                  boxShadow: "6px 6px 0 #111111",
+                  boxShadow: shelfProofTheme.shadow.soft,
                   transform: landingCardsVisible ? "translateY(0)" : "translateY(18px)",
                   opacity: landingCardsVisible ? 1 : 0,
                   transition: "transform 280ms ease " + (index * 90) + "ms, opacity 280ms ease " + (index * 90) + "ms",
@@ -20340,42 +20041,42 @@ export default function App() {
               >
                 <div
                   style={{
-                    position: "absolute",
-                    top: -12,
-                    right: 10,
-                    background: "#ffffff",
-                    border: "3px solid #111111",
-                    borderRadius: 999,
-                    padding: "3px 10px",
-                    fontSize: 11,
-                    fontWeight: 900,
-                    letterSpacing: "0.05em",
-                    transform: "rotate(-6deg)",
+                    ...cleanSectionHeader,
+                    fontSize: 22,
+                    fontWeight: 800,
+                    lineHeight: 1.1,
+                    color: shelfProofTheme.colors.text,
+                    marginBottom: 8,
+                    letterSpacing: "-0.02em",
                   }}
                 >
-                  {card.sticker}
-                </div>
-
-                <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1.05, color: "#111111", marginBottom: 8 }}>
                   {card.title}
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.45, color: "#1f2937", marginBottom: 12 }}>
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    lineHeight: 1.5,
+                    color: shelfProofTheme.colors.mutedText,
+                    marginBottom: 12,
+                  }}
+                >
                   {card.description}
                 </div>
 
                 <button
                   type="button"
                   style={{
+                    ...cleanPillButton,
                     width: "100%",
-                    minHeight: 48,
-                    borderRadius: 12,
-                    border: "3px solid #111111",
-                    background: "#ffffff",
-                    color: "#111111",
+                    minHeight: 44,
+                    borderRadius: 14,
+                    border: `1px solid ${shelfProofTheme.colors.border}`,
+                    background: shelfProofTheme.colors.surfaceSolid,
+                    color: shelfProofTheme.colors.text,
                     fontSize: 14,
-                    fontWeight: 900,
-                    cursor: "pointer",
-                    boxShadow: "4px 4px 0 #111111",
+                    fontWeight: 800,
+                    boxShadow: "0 6px 16px rgba(36, 92, 59, 0.12)",
                   }}
                   onClick={card.action}
                 >
@@ -20387,22 +20088,32 @@ export default function App() {
 
           <button
             style={{
-              ...styles.introSecondaryButton,
+              ...cleanPillButton,
               marginTop: 12,
-              border: "3px solid #111111",
-              boxShadow: "4px 4px 0 #111111",
-              fontWeight: 900,
-              background: "#ffffff",
+              width: "100%",
+              border: `1px solid ${shelfProofTheme.colors.border}`,
+              boxShadow: shelfProofTheme.shadow.soft,
+              fontWeight: 700,
+              background: shelfProofTheme.colors.surfaceSolid,
+              color: shelfProofTheme.colors.green,
               whiteSpace: "normal",
               minHeight: 44,
+              borderRadius: 14,
             }}
             onClick={openHowItWorksHelp}
           >
             How ShelfProof works
           </button>
 
-          <p style={{ ...styles.introFooter, color: "#111827", fontWeight: 700 }}>
-            Built by shoppers in real stores, one verified deal at a time.
+          <p
+            style={{
+              ...styles.introFooter,
+              color: shelfProofTheme.colors.mutedText,
+              fontWeight: 600,
+              maxWidth: 360,
+            }}
+          >
+            Professional local savings, powered by verified in-store proof from real shoppers.
           </p>
 
           <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginTop: 8 }}>
@@ -25279,6 +24990,69 @@ const NEO_FONT = "'Arial Black', 'Impact', 'Helvetica Neue', Arial, sans-serif";
 // Legacy alias kept for any inline references
 const MVP_GRADIENT = NEO_ELECTRIC_GREEN;
 const MVP_GRADIENT_HOVER = "#16e648";
+
+// ShelfProof clean 4D foundation tokens (safe for gradual adoption)
+const shelfProofTheme = {
+  colors: {
+    background: "#f8f6f1",
+    surface: "rgba(255,255,255,0.86)",
+    surfaceSolid: "#ffffff",
+    text: "#111827",
+    mutedText: "#6b7280",
+    green: "#245c3b",
+    greenSoft: "#e8f3ec",
+    border: "rgba(17,24,39,0.08)",
+  },
+  radius: {
+    card: 22,
+    button: 16,
+    pill: 999,
+  },
+  shadow: {
+    card: "0 18px 45px rgba(15, 23, 42, 0.08)",
+    float: "0 24px 70px rgba(15, 23, 42, 0.12)",
+    soft: "0 8px 24px rgba(15, 23, 42, 0.06)",
+  },
+};
+
+const cleanCard = {
+  background: shelfProofTheme.colors.surface,
+  border: `1px solid ${shelfProofTheme.colors.border}`,
+  borderRadius: shelfProofTheme.radius.card,
+  boxShadow: shelfProofTheme.shadow.card,
+  backdropFilter: "blur(6px)",
+};
+
+const cleanMetricCard = {
+  ...cleanCard,
+  background: shelfProofTheme.colors.surfaceSolid,
+  boxShadow: shelfProofTheme.shadow.soft,
+};
+
+const cleanPillButton = {
+  minHeight: 42,
+  padding: "0 16px",
+  borderRadius: shelfProofTheme.radius.pill,
+  border: `1px solid ${shelfProofTheme.colors.border}`,
+  background: shelfProofTheme.colors.surfaceSolid,
+  color: shelfProofTheme.colors.text,
+  fontWeight: 700,
+  cursor: "pointer",
+};
+
+const cleanSectionHeader = {
+  margin: 0,
+  color: shelfProofTheme.colors.text,
+  fontWeight: 800,
+  letterSpacing: "-0.01em",
+};
+
+const CLEAN_STYLE_PRESETS = {
+  cleanCard,
+  cleanMetricCard,
+  cleanPillButton,
+  cleanSectionHeader,
+};
 
 const styles = {
   page: {
