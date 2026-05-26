@@ -116,6 +116,7 @@ const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
 const DEAL_FLAG_REVIEW_POINTS = 1;
 const LOCAL_STORE_RADIUS_MILES = 75;
+const HOME_RADIUS_OPTIONS = [10, 15, 20, 50];
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -1522,6 +1523,7 @@ export default function App() {
   const [, setIsSubmittingDealConfirmation] = useState(false);
   const [, setDealConfirmationMessage] = useState("");
   const [dealConfirmationInFlightById, setDealConfirmationInFlightById] = useState({});
+  const [homeDealActionAckByKey, setHomeDealActionAckByKey] = useState({});
   const [dealRemovalInFlightById, setDealRemovalInFlightById] = useState({});
   const [dealConfirmationNote] = useState("");
   const [, setActiveDealConfirmationDealId] = useState(null);
@@ -1663,6 +1665,13 @@ export default function App() {
   const [, setStoreDetectionMessage] = useState("");
   const [userLocation, setUserLocation] = useState(null);
   const [nearbyStores, setNearbyStores] = useState([]);
+  const [homeRadiusMiles, setHomeRadiusMiles] = useState(20);
+  const [isLoadingHomeLocation, setIsLoadingHomeLocation] = useState(false);
+  const [homeLocationError, setHomeLocationError] = useState("");
+  const [homeAreaLabel, setHomeAreaLabel] = useState("");
+  const [homeDeals, setHomeDeals] = useState([]);
+  const [isLoadingHomeFeed, setIsLoadingHomeFeed] = useState(false);
+  const [homeFeedMessage, setHomeFeedMessage] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [activeStoreLookupPanel, setActiveStoreLookupPanel] = useState("");
   const [isFindingNearbyStores, setIsFindingNearbyStores] = useState(false);
@@ -4547,6 +4556,73 @@ export default function App() {
     [userLocation, getStoreDistanceMiles]
   );
 
+  const getHomeAreaLabel = useCallback((storesList) => {
+    const firstStoreWithCity = (storesList || []).find((store) => {
+      const city = String(store?.city || "").trim();
+      const state = String(store?.state || "").trim();
+      return city || state;
+    });
+
+    if (!firstStoreWithCity) return "Deals near you";
+
+    const city = String(firstStoreWithCity?.city || "").trim();
+    const state = String(firstStoreWithCity?.state || "").trim();
+
+    if (city && state) return `${city}, ${state}`;
+    return city || state || "Deals near you";
+  }, []);
+
+  const getHomeDealBadge = useCallback((deal) => {
+    const status = String(deal?.status || "").toLowerCase();
+    const confirmationCount = Number(deal?.confirmation_count || 0);
+    const sourceText = [deal?.source, deal?.origin, deal?.deal_scope]
+      .map((value) => String(value || "").toLowerCase())
+      .join(" ");
+
+    if (status === "needs_confirmation" || Boolean(deal?.needs_review)) {
+      return {
+        label: "Needs confirmation",
+        color: "#92400e",
+        background: "#fef3c7",
+        border: "#fcd34d",
+      };
+    }
+
+    if (confirmationCount > 0) {
+      return {
+        label: "Verified by shoppers",
+        color: "#065f46",
+        background: "#d1fae5",
+        border: "#6ee7b7",
+      };
+    }
+
+    if (sourceText.includes("shelfproof")) {
+      return {
+        label: "Found by ShelfProof",
+        color: "#1e3a8a",
+        background: "#dbeafe",
+        border: "#93c5fd",
+      };
+    }
+
+    if (String(deal?.proof_photo_url || "").trim()) {
+      return {
+        label: "Photo verified",
+        color: "#166534",
+        background: "#dcfce7",
+        border: "#86efac",
+      };
+    }
+
+    return {
+      label: "Needs confirmation",
+      color: "#92400e",
+      background: "#fef3c7",
+      border: "#fcd34d",
+    };
+  }, []);
+
   const dedupeStores = (storeList) =>
     (storeList || []).filter((store, index, self) => {
       const key = store.google_place_id || store.id || `${store.name}-${store.address || ""}`;
@@ -4561,9 +4637,7 @@ export default function App() {
     });
 
   const getSafeResumeScreen = () => {
-    if (shoppingListItems.length > 0) return "cart";
-    if (selectedStore?.id) return "store";
-    return "store";
+    return "landing";
   };
 
   const calculateCartTotal = (cart) => {
@@ -14218,6 +14292,74 @@ export default function App() {
     }
   };
 
+  const loadHomeFeedDeals = async ({ nearbyStoreRows = [] } = {}) => {
+    const normalizedNearbyStoreIds = [...new Set((nearbyStoreRows || [])
+      .map((store) => String(store?.id || "").trim())
+      .filter(Boolean))];
+
+    console.info("LOCAL_DEALS_HOME_FETCH_START", {
+      nearby_store_count: normalizedNearbyStoreIds.length,
+      radius_miles: homeRadiusMiles,
+      has_location: Boolean(userLocation?.latitude && userLocation?.longitude),
+      source: "deal_posts_by_nearby_store_ids",
+    });
+
+    if (normalizedNearbyStoreIds.length === 0) {
+      console.info("LOCAL_DEALS_HOME_FETCH_EMPTY", {
+        reason: "no_nearby_store_ids",
+        nearby_store_count: 0,
+      });
+      setHomeDeals([]);
+      setHomeFeedMessage("No nearby stores found yet. Try expanding your radius or choosing your area manually.");
+      return;
+    }
+
+    setIsLoadingHomeFeed(true);
+    try {
+      const { data, error } = await supabase
+        .from("deal_posts")
+        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, sale_price, regular_price, discount_percent, discount_amount, sale_terms, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
+        .in("status", ["active", "needs_confirmation"])
+        .in("store_id", normalizedNearbyStoreIds)
+        .order("created_at", { ascending: false })
+        .limit(60);
+
+      if (error) throw error;
+
+      const rows = Array.isArray(data) ? data : [];
+      setHomeDeals(rows);
+
+      if (rows.length > 0) {
+        console.info("LOCAL_DEALS_HOME_FETCH_SUCCESS", {
+          deal_count: rows.length,
+          nearby_store_count: normalizedNearbyStoreIds.length,
+          source: "deal_posts_by_nearby_store_ids",
+        });
+        setHomeFeedMessage("");
+      } else {
+        console.info("LOCAL_DEALS_HOME_FETCH_EMPTY", {
+          reason: "no_deal_rows_for_nearby_stores",
+          nearby_store_count: normalizedNearbyStoreIds.length,
+        });
+        setHomeFeedMessage("No verified savings nearby yet. Try expanding your radius or post the first local deal.");
+      }
+    } catch (err) {
+      console.warn("LOCAL_DEALS_HOME_FETCH_ERROR", {
+        message: err?.message || String(err),
+        nearby_store_count: normalizedNearbyStoreIds.length,
+        source: "deal_posts_by_nearby_store_ids",
+      });
+      console.warn("LOCAL_DEALS_HOME_RENDER", {
+        stage: "feed_load_failed",
+        message: err?.message || String(err),
+      });
+      setHomeDeals([]);
+      setHomeFeedMessage("Could not load nearby savings right now.");
+    } finally {
+      setIsLoadingHomeFeed(false);
+    }
+  };
+
   const loadMyDealActivity = async () => {
     if (!isVerifiedUser || !currentUserProfile?.id) {
       setMyPostedDeals([]);
@@ -15702,6 +15844,125 @@ export default function App() {
     }
   };
 
+  const HOME_DEAL_CARD_ACTIONS = [
+    // TODO: Add dedicated backend action when available for "used this deal".
+    // For now this maps to still_active so users can quickly confirm successful usage.
+    { key: "used_this_deal", label: "Used this deal", actionType: "still_active", note: "home-card: used this deal" },
+    { key: "still_active", label: "Still active", actionType: "still_active", note: "home-card: still active" },
+    { key: "deal_ended", label: "Deal ended", actionType: "deal_ended", note: "home-card: deal ended" },
+    { key: "price_changed", label: "Price changed", actionType: "price_changed", note: "home-card: price changed" },
+    // TODO: Split this into separate Wrong Item and Wrong Store quick actions if/when card space allows.
+    { key: "wrong_item_store", label: "Wrong item/store", actionType: "wrong_item", note: "home-card: wrong item/store" },
+  ];
+
+  const handleHomeDealCardActionTap = async (dealPost, actionConfig) => {
+    const dealPostId = String(dealPost?.id || "").trim();
+    const actionType = String(actionConfig?.actionType || "").trim();
+    const actionLabel = String(actionConfig?.label || actionType || "action").trim();
+    const ackKey = `${dealPostId}:${actionType}`;
+
+    console.info("DEAL_CARD_ACTION_TAP", {
+      deal_post_id: dealPostId || null,
+      action_type: actionType || null,
+      action_label: actionLabel,
+      is_verified_user: Boolean(isVerifiedUser),
+    });
+
+    if (!dealPostId || !actionType) {
+      setToast({ message: "This deal action is unavailable right now.", type: "error" });
+      return;
+    }
+
+    if (!isVerifiedUser) {
+      console.info("DEAL_CARD_ACTION_AUTH_REQUIRED", {
+        deal_post_id: dealPostId,
+        action_type: actionType,
+      });
+      setLoginMode("signIn");
+      setShowLoginModal(true);
+      setToast({ message: "Sign in to update local deal status.", type: "info" });
+      return;
+    }
+
+    if (dealConfirmationInFlightById[dealPostId] || homeDealActionAckByKey[ackKey]) {
+      return;
+    }
+
+    if (!canConfirmDealPost(dealPost, actionType)) {
+      setToast({ message: "You cannot submit this update for this deal.", type: "warning" });
+      return;
+    }
+
+    console.info("DEAL_CARD_ACTION_SUBMIT_START", {
+      deal_post_id: dealPostId,
+      action_type: actionType,
+    });
+
+    setDealConfirmationInFlightById((prev) => ({
+      ...prev,
+      [dealPostId]: actionType,
+    }));
+
+    try {
+      const rpcResult = await submitDealPostConfirmation(
+        dealPostId,
+        actionType,
+        actionConfig?.note || null
+      );
+
+      const updatedDeal = Array.isArray(rpcResult)
+        ? (rpcResult[0] || null)
+        : (rpcResult && typeof rpcResult === "object" ? rpcResult : null);
+
+      if (updatedDeal?.id) {
+        setHomeDeals((prev) => (prev || []).map((row) => (
+          String(row?.id || "") === String(updatedDeal.id)
+            ? { ...row, ...updatedDeal }
+            : row
+        )));
+
+        setDealPosts((prev) => (prev || []).map((row) => (
+          String(row?.id || "") === String(updatedDeal.id)
+            ? { ...row, ...updatedDeal }
+            : row
+        )));
+      }
+
+      const nearbyStoresWithinRadius = (nearbyStores || []).filter((store) =>
+        isStoreWithinLocalRadius(store, homeRadiusMiles)
+      );
+
+      await loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
+      await loadMyDealActivity();
+
+      setHomeDealActionAckByKey((prev) => ({
+        ...prev,
+        [ackKey]: true,
+      }));
+
+      console.info("DEAL_CARD_ACTION_SUBMIT_SUCCESS", {
+        deal_post_id: dealPostId,
+        action_type: actionType,
+      });
+
+      setToast({ message: "Thanks - your update helps other shoppers.", type: "success" });
+      setError("");
+    } catch (err) {
+      console.warn("DEAL_CARD_ACTION_SUBMIT_ERROR", {
+        deal_post_id: dealPostId,
+        action_type: actionType,
+        message: err?.message || String(err),
+      });
+      setToast({ message: "Could not submit your update right now. Please try again.", type: "error" });
+    } finally {
+      setDealConfirmationInFlightById((prev) => {
+        const next = { ...prev };
+        delete next[dealPostId];
+        return next;
+      });
+    }
+  };
+
   useEffect(() => {
     if (isVerifiedUser) {
       loadFollowedStores();
@@ -15724,6 +15985,216 @@ export default function App() {
     if (activeProfilePanel !== "stores" && activeProfilePanel !== "deals") return;
     loadDealPosts();
   }, [activeScreen, activeProfilePanel, isVerifiedUser, followedStoreIds, selectedStore?.id]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    let cancelled = false;
+
+    const loadLandingLocationAndFeed = async () => {
+      console.info("SHELFPROOF_HOME_RENDER", {
+        active_screen: activeScreen,
+        has_user_location: Boolean(userLocation?.latitude && userLocation?.longitude),
+        nearby_store_count: Number(nearbyStores?.length || 0),
+        home_deal_count: Number(homeDeals?.length || 0),
+        radius_miles: homeRadiusMiles,
+      });
+
+      const existingLatitude = Number(userLocation?.latitude);
+      const existingLongitude = Number(userLocation?.longitude);
+      const hasExistingLocation = Number.isFinite(existingLatitude) && Number.isFinite(existingLongitude);
+
+      setHomeLocationError("");
+      setIsLoadingHomeLocation(true);
+
+      console.info("LOCAL_DEALS_HOME_LOCATION_REQUEST", {
+        has_existing_location: hasExistingLocation,
+        has_selected_store: Boolean(selectedStore?.id),
+        selected_store_id: selectedStore?.id || null,
+        radius_miles: homeRadiusMiles,
+      });
+
+      try {
+        const position = await getCurrentStoreDetectionPosition();
+        if (cancelled) return;
+
+        const snapshot = getPositionSnapshot(position);
+        if (!isValidCoordinateSnapshot(snapshot)) {
+          throw Object.assign(new Error("Invalid location returned by device."), {
+            code: "INVALID_LOCATION",
+          });
+        }
+
+        if (isLikelyGoogleDefaultTestLocation(snapshot)) {
+          throw Object.assign(
+            new Error("Default Android test location detected."),
+            { code: "DEFAULT_TEST_LOCATION" }
+          );
+        }
+
+        if (hasExistingLocation) {
+          const movedDistanceMiles = calculateDistanceMiles(
+            existingLatitude,
+            existingLongitude,
+            snapshot.latitude,
+            snapshot.longitude
+          );
+
+          if (Number.isFinite(movedDistanceMiles) && movedDistanceMiles > 5) {
+            setNearbyStores([]);
+            setHomeDeals([]);
+          }
+        }
+
+        setUserLocation({
+          latitude: snapshot.latitude,
+          longitude: snapshot.longitude,
+          accuracy: snapshot.accuracy,
+          timestamp: snapshot.timestamp,
+        });
+
+        console.info("LOCAL_DEALS_HOME_LOCATION_SUCCESS", {
+          latitude: snapshot.latitude,
+          longitude: snapshot.longitude,
+          accuracy: snapshot.accuracy,
+          timestamp: snapshot.timestamp,
+          radius_miles: homeRadiusMiles,
+        });
+
+        const selectedStoreLatitude = Number(selectedStore?.latitude);
+        const selectedStoreLongitude = Number(selectedStore?.longitude);
+        const selectedStoreHasCoords = Number.isFinite(selectedStoreLatitude) && Number.isFinite(selectedStoreLongitude);
+
+        if (selectedStore?.id && !selectedStoreHasCoords) {
+          console.info("LOCAL_DEALS_HOME_STALE_STORE_IGNORED", {
+            reason: "missing_store_coordinates",
+            selected_store_id: selectedStore?.id || null,
+            selected_store_name: selectedStore?.name || null,
+          });
+        }
+
+        if (selectedStore?.id && selectedStoreHasCoords) {
+          const selectedStoreDistanceMiles = calculateDistanceMiles(
+            snapshot.latitude,
+            snapshot.longitude,
+            selectedStoreLatitude,
+            selectedStoreLongitude
+          );
+
+          if (Number.isFinite(selectedStoreDistanceMiles) && selectedStoreDistanceMiles > LOCAL_STORE_RADIUS_MILES) {
+            console.info("LOCAL_DEALS_HOME_STALE_STORE_IGNORED", {
+              reason: "store_outside_local_radius",
+              selected_store_id: selectedStore?.id || null,
+              selected_store_name: selectedStore?.name || null,
+              selected_store_distance_miles: selectedStoreDistanceMiles,
+              threshold_miles: LOCAL_STORE_RADIUS_MILES,
+            });
+          }
+        }
+
+        const { data: fnData, error: fnError } = await invokeNearbyStoresWithFallback({
+          latitude: snapshot.latitude,
+          longitude: snapshot.longitude,
+        });
+        if (cancelled) return;
+        if (fnError) throw fnError;
+
+        const rawStores = Array.isArray(fnData)
+          ? fnData
+          : Array.isArray(fnData?.stores)
+          ? fnData.stores
+          : [];
+
+        const safeNearbyStores = normalizeNearbyStoresForLocation(rawStores, {
+          latitude: snapshot.latitude,
+          longitude: snapshot.longitude,
+        });
+
+        setNearbyStores(safeNearbyStores);
+        setHomeAreaLabel(getHomeAreaLabel(safeNearbyStores));
+
+        const nearbyStoresWithinRadius = safeNearbyStores.filter((store) =>
+          isStoreWithinLocalRadius(store, homeRadiusMiles)
+        );
+
+        await loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
+        if (cancelled) return;
+      } catch (err) {
+        if (cancelled) return;
+
+        const deniedByUser =
+          String(err?.code || "") === "PERMISSION_DENIED" ||
+          Number(err?.code) === 1 ||
+          /permission|denied/i.test(String(err?.message || ""));
+
+        console.warn("LOCAL_DEALS_HOME_RENDER", {
+          stage: "location_failed",
+          has_existing_location: hasExistingLocation,
+          code: err?.code || null,
+          message: err?.message || String(err),
+        });
+
+        if (deniedByUser) {
+          console.warn("LOCAL_DEALS_HOME_LOCATION_DENIED", {
+            code: err?.code || null,
+            message: err?.message || String(err),
+          });
+        }
+
+        // Prevent stale region leakage when location cannot be resolved for landing.
+        setUserLocation(null);
+        setNearbyStores([]);
+        setHomeDeals([]);
+        setHomeAreaLabel("");
+        setHomeFeedMessage("Enable location access to load local deals near you.");
+        setHomeLocationError("Location access is needed to show local deals near you.");
+      } finally {
+        if (!cancelled) {
+          setIsLoadingHomeLocation(false);
+        }
+      }
+    };
+
+    loadLandingLocationAndFeed();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScreen]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("LOCAL_DEALS_HOME_RADIUS_CHANGED", {
+      radius_miles: homeRadiusMiles,
+      has_location_fix: Boolean(userLocation?.latitude && userLocation?.longitude),
+    });
+  }, [activeScreen, homeRadiusMiles, userLocation?.latitude, userLocation?.longitude]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("LOCAL_DEALS_HOME_RENDER", {
+      is_loading_location: isLoadingHomeLocation,
+      is_loading_feed: isLoadingHomeFeed,
+      has_location: Boolean(userLocation?.latitude && userLocation?.longitude),
+      nearby_store_count: Number(nearbyStores?.length || 0),
+      deal_count: Number(homeDeals?.length || 0),
+      radius_miles: homeRadiusMiles,
+    });
+  }, [activeScreen, isLoadingHomeLocation, isLoadingHomeFeed, userLocation?.latitude, userLocation?.longitude, nearbyStores?.length, homeDeals?.length, homeRadiusMiles]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+    if (!userLocation?.latitude || !userLocation?.longitude) return;
+    if (isLoadingHomeLocation) return;
+
+    const nearbyStoresWithinRadius = (nearbyStores || []).filter((store) =>
+      isStoreWithinLocalRadius(store, homeRadiusMiles)
+    );
+
+    loadHomeFeedDeals({ nearbyStoreRows: nearbyStoresWithinRadius });
+  }, [activeScreen, homeRadiusMiles, nearbyStores, userLocation?.latitude, userLocation?.longitude, isLoadingHomeLocation]);
 
   useEffect(() => {
     const normalizedFollowedStoreIds = (followedStoreIds || [])
@@ -18072,6 +18543,135 @@ export default function App() {
   // RENDER - Main UI
   // ============================================================================
 
+  const homeNearbyStoresInRadius = (nearbyStores || [])
+    .filter((store) => isStoreWithinLocalRadius(store, homeRadiusMiles))
+    .slice(0, 12);
+
+  const homeDealsTotalSaved = (homeDeals || []).reduce((sum, deal) => {
+    const explicitDiscount = Number(deal?.discount_amount || 0);
+    if (Number.isFinite(explicitDiscount) && explicitDiscount > 0) {
+      return sum + explicitDiscount;
+    }
+
+    const salePrice = Number(deal?.sale_price);
+    const regularPrice = Number(deal?.regular_price);
+    if (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > salePrice) {
+      return sum + (regularPrice - salePrice);
+    }
+
+    return sum;
+  }, 0);
+
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const monthStartMs = monthStart.getTime();
+
+  const homeDealsSavedThisMonth = (homeDeals || []).reduce((sum, deal) => {
+    const createdAtMs = Date.parse(String(deal?.created_at || ""));
+    if (!Number.isFinite(createdAtMs) || createdAtMs < monthStartMs) return sum;
+
+    const explicitDiscount = Number(deal?.discount_amount || 0);
+    if (Number.isFinite(explicitDiscount) && explicitDiscount > 0) {
+      return sum + explicitDiscount;
+    }
+
+    const salePrice = Number(deal?.sale_price);
+    const regularPrice = Number(deal?.regular_price);
+    if (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > salePrice) {
+      return sum + (regularPrice - salePrice);
+    }
+
+    return sum;
+  }, 0);
+
+  const getHomeDealDistanceLabel = (deal) => {
+    const dealStoreId = String(deal?.store_id || "").trim();
+    const dealStoreName = String(deal?.stores?.name || "").trim().toLowerCase();
+
+    const matchedStore = (homeNearbyStoresInRadius || []).find((store) => {
+      const nearbyId = String(store?.id || "").trim();
+      const nearbyGooglePlaceId = String(store?.google_place_id || "").trim();
+      const nearbyName = String(store?.name || "").trim().toLowerCase();
+
+      if (dealStoreId && (dealStoreId === nearbyId || dealStoreId === nearbyGooglePlaceId)) {
+        return true;
+      }
+
+      if (dealStoreName && nearbyName && dealStoreName === nearbyName) {
+        return true;
+      }
+
+      return false;
+    });
+
+    if (!matchedStore) return "Distance unavailable";
+    const distanceMiles = getStoreDistanceMiles(matchedStore);
+    return Number.isFinite(distanceMiles) ? `${distanceMiles.toFixed(1)} mi away` : "Nearby";
+  };
+
+  // Temporary UI-only placeholders for home card preview when local deal rows are empty.
+  const homePlaceholderDeals = [
+    {
+      id: "temp-home-deal-1",
+      is_temporary_placeholder: true,
+      display_title: "Avocados (Hass) 4ct Bag",
+      stores: { name: "Nearby Market" },
+      sale_price: 3.99,
+      regular_price: 5.49,
+      discount_amount: 1.5,
+      confirmation_count: 2,
+      proof_photo_url: shelfProofSplash,
+      created_at: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
+      expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString(),
+      status: "active",
+    },
+    {
+      id: "temp-home-deal-2",
+      is_temporary_placeholder: true,
+      display_title: "Organic Eggs, 12ct",
+      stores: { name: "Community Grocer" },
+      sale_price: 4.29,
+      regular_price: 6.19,
+      discount_amount: 1.9,
+      confirmation_count: 1,
+      proof_photo_url: shelfProofSplash,
+      created_at: new Date(Date.now() - 1000 * 60 * 90).toISOString(),
+      expires_at: null,
+      status: "needs_confirmation",
+    },
+  ];
+
+  const hasRealHomeDeals = Array.isArray(homeDeals) && homeDeals.length > 0;
+  const hasLocationFixForHome = Boolean(userLocation?.latitude && userLocation?.longitude);
+  const useHomePlaceholderDeals =
+    !isLoadingHomeFeed &&
+    !isLoadingHomeLocation &&
+    !hasRealHomeDeals &&
+    hasLocationFixForHome &&
+    !homeLocationError;
+  const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : (homeDeals || []);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+    if (!useHomePlaceholderDeals) return;
+
+    console.info("LOCAL_DEALS_HOME_PLACEHOLDER_FALLBACK", {
+      placeholder_count: homePlaceholderDeals.length,
+      reason: "no_real_deals_for_local_area",
+    });
+  }, [activeScreen, useHomePlaceholderDeals]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+    if (!hasRealHomeDeals) return;
+
+    console.info("LOCAL_DEALS_HOME_REAL_DEALS_RENDERED", {
+      deal_count: homeDeals.length,
+      source: "deal_posts_by_nearby_store_ids",
+    });
+  }, [activeScreen, hasRealHomeDeals, homeDeals.length]);
+
   if (showSplashScreen) return <ShelfProofSplashScreen />;
 
   if (isCheckingProfile || isAuthLoading) {
@@ -19905,30 +20505,35 @@ export default function App() {
             ...styles.introHeroCard,
             ...cleanCard,
             maxWidth: 460,
-            padding: 24,
+            padding: 18,
           }}
         >
           {renderAuthDebugBanner()}
-          <div
-            style={{
-              ...styles.introHeaderRow,
-              marginBottom: 14,
-            }}
-          >
-            <img
-              src={shelfProofSplash}
-              alt="ShelfProof"
-              style={{
-                ...styles.introHeaderLogo,
-                width: 58,
-                height: 58,
-                borderRadius: 14,
-                border: `1px solid ${shelfProofTheme.colors.border}`,
-                boxShadow: shelfProofTheme.shadow.soft,
-                background: shelfProofTheme.colors.surfaceSolid,
-                padding: 4,
-              }}
-            />
+          <div style={{ ...styles.introHeaderRow, marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <img
+                src={shelfProofSplash}
+                alt="ShelfProof"
+                style={{
+                  ...styles.introHeaderLogo,
+                  width: 48,
+                  height: 48,
+                  borderRadius: 12,
+                  border: `1px solid ${shelfProofTheme.colors.border}`,
+                  boxShadow: shelfProofTheme.shadow.soft,
+                  background: shelfProofTheme.colors.surfaceSolid,
+                  padding: 4,
+                }}
+              />
+              <div style={{ textAlign: "left" }}>
+                <div style={{ fontSize: 20, fontWeight: 900, color: shelfProofTheme.colors.text, lineHeight: 1.1 }}>
+                  Local Deals Dashboard
+                </div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: shelfProofTheme.colors.mutedText }}>
+                  Boom - local deals, local prices, your area.
+                </div>
+              </div>
+            </div>
 
             <button
               style={{
@@ -19948,173 +20553,431 @@ export default function App() {
             </button>
           </div>
 
-          <p
-            style={{
-              ...cleanSectionHeader,
-              ...styles.shelfproofHeroSlogan4d,
-              maxWidth: 380,
-              margin: "0 0 12px",
-              color: shelfProofTheme.colors.text,
-              textShadow: "0 6px 18px rgba(15, 23, 42, 0.1)",
-            }}
-          >
-            Real Deals. Real Prices. Real Shoppers.
-          </p>
-
           <div
             style={{
-              width: "100%",
-              marginBottom: 14,
-              textAlign: "left",
-              background: shelfProofTheme.colors.greenSoft,
-              borderRadius: 16,
+              ...cleanMetricCard,
               border: `1px solid ${shelfProofTheme.colors.border}`,
+              borderRadius: 14,
               boxShadow: shelfProofTheme.shadow.soft,
-              padding: "14px 14px 12px",
+              padding: "12px 12px 10px",
+              marginBottom: 10,
+              background: shelfProofTheme.colors.surfaceSolid,
             }}
           >
-            <p style={{ margin: "0 0 6px", color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
-              Find verified deals near you.
-            </p>
-            <p style={{ margin: "0 0 6px", color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
-              Compare real in-store prices.
-            </p>
-            <p style={{ margin: 0, color: shelfProofTheme.colors.green, fontSize: 14, fontWeight: 700 }}>
-              Scan products. Post proof. Save smarter.
-            </p>
+            <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.2 }}>
+              Savings Snapshot
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>Total Saved</div>
+                <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
+                  {formatCurrencyValue(homeDealsTotalSaved) || "$0.00"}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>This Month</div>
+                <div style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
+                  {formatCurrencyValue(homeDealsSavedThisMonth) || "$0.00"}
+                </div>
+              </div>
+            </div>
           </div>
 
           <div
             style={{
-              width: "100%",
-              display: "grid",
-              gap: 12,
-              marginTop: 2,
-              marginBottom: 8,
+              ...cleanCard,
+              border: `1px solid ${shelfProofTheme.colors.border}`,
+              borderRadius: 14,
+              boxShadow: shelfProofTheme.shadow.soft,
+              padding: "12px 12px 12px",
+              marginBottom: 10,
+              textAlign: "left",
             }}
           >
-            {[
-              {
-                title: "Find verified deals near you.",
-                description: "View current local deals confirmed by real shoppers in nearby stores.",
-                buttonLabel: "Open Store Feed",
-                action: () => navigateToScreen("deals"),
-                cardTone: shelfProofTheme.colors.surfaceSolid,
-              },
-              {
-                title: "Compare real in-store prices.",
-                description: "Select stores you shop most to prioritize location-specific pricing updates.",
-                buttonLabel: "Choose Stores",
-                action: () => navigateToScreen("store"),
-                cardTone: shelfProofTheme.colors.surfaceSolid,
-              },
-              {
-                title: "Scan products. Post proof. Save smarter.",
-                description: "Scan barcodes in-store and manage your cart with verified price context.",
-                buttonLabel: "Open Cart",
-                action: () => navigateToScreen("cart"),
-                cardTone: shelfProofTheme.colors.surfaceSolid,
-              },
-              {
-                title: "Post verified local deals.",
-                description: "Share shelf photos and price proof to help your community save with confidence.",
-                buttonLabel: "Post Deal",
-                action: () => navigateToScreen("postDeal"),
-                cardTone: shelfProofTheme.colors.surfaceSolid,
-              },
-            ].map((card, index) => (
-              <div
-                key={card.title}
-                style={{
-                  ...cleanMetricCard,
-                  position: "relative",
-                  textAlign: "left",
-                  background: card.cardTone,
-                  border: `1px solid ${shelfProofTheme.colors.border}`,
-                  borderRadius: 18,
-                  padding: "14px 14px 16px",
-                  boxShadow: shelfProofTheme.shadow.soft,
-                  transform: landingCardsVisible ? "translateY(0)" : "translateY(18px)",
-                  opacity: landingCardsVisible ? 1 : 0,
-                  transition: "transform 280ms ease " + (index * 90) + "ms, opacity 280ms ease " + (index * 90) + "ms",
-                }}
-              >
-                <div
-                  style={{
-                    ...cleanSectionHeader,
-                    fontSize: 22,
-                    fontWeight: 800,
-                    lineHeight: 1.1,
-                    color: shelfProofTheme.colors.text,
-                    marginBottom: 8,
-                    letterSpacing: "-0.02em",
-                  }}
-                >
-                  {card.title}
-                </div>
-                <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    lineHeight: 1.5,
-                    color: shelfProofTheme.colors.mutedText,
-                    marginBottom: 12,
-                  }}
-                >
-                  {card.description}
-                </div>
+            <div style={{ fontSize: 11, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.2 }}>
+              Location
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: shelfProofTheme.colors.text, marginBottom: 4 }}>
+              {isLoadingHomeLocation
+                ? "Finding deals near you..."
+                : homeLocationError
+                ? "Location access needed for local deals"
+                : (homeAreaLabel || "Deals near your area")}
+            </div>
+            <div style={{ fontSize: 12, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
+              Radius: {homeRadiusMiles} miles
+            </div>
 
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: homeLocationError ? 8 : 0 }}>
+              {HOME_RADIUS_OPTIONS.map((radius) => {
+                const active = homeRadiusMiles === radius;
+                return (
+                  <button
+                    key={radius}
+                    type="button"
+                    onClick={() => setHomeRadiusMiles(radius)}
+                    style={{
+                      ...cleanPillButton,
+                      width: "auto",
+                      minHeight: 32,
+                      marginBottom: 0,
+                      padding: "0 10px",
+                      fontSize: 12,
+                      border: active ? "1px solid #22c55e" : `1px solid ${shelfProofTheme.colors.border}`,
+                      background: active ? "#dcfce7" : shelfProofTheme.colors.surfaceSolid,
+                      color: active ? "#166534" : shelfProofTheme.colors.text,
+                      boxShadow: "none",
+                    }}
+                  >
+                    {radius} mi
+                  </button>
+                );
+              })}
+            </div>
+
+            {homeLocationError ? (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 12, color: "#92400e", marginBottom: 8 }}>
+                  {homeLocationError} Please allow location permission so ShelfProof can load deals and nearby stores for your current area.
+                </div>
                 <button
                   type="button"
                   style={{
                     ...cleanPillButton,
                     width: "100%",
-                    minHeight: 44,
-                    borderRadius: 14,
+                    minHeight: 36,
+                    marginBottom: 0,
                     border: `1px solid ${shelfProofTheme.colors.border}`,
-                    background: shelfProofTheme.colors.surfaceSolid,
-                    color: shelfProofTheme.colors.text,
-                    fontSize: 14,
-                    fontWeight: 800,
-                    boxShadow: "0 6px 16px rgba(36, 92, 59, 0.12)",
+                    boxShadow: "none",
                   }}
-                  onClick={card.action}
+                  onClick={() => navigateToScreen("store")}
                 >
-                  {card.buttonLabel}
+                  Choose area manually
                 </button>
               </div>
-            ))}
+            ) : null}
           </div>
 
-          <button
-            style={{
-              ...cleanPillButton,
-              marginTop: 12,
-              width: "100%",
-              border: `1px solid ${shelfProofTheme.colors.border}`,
-              boxShadow: shelfProofTheme.shadow.soft,
-              fontWeight: 700,
-              background: shelfProofTheme.colors.surfaceSolid,
-              color: shelfProofTheme.colors.green,
-              whiteSpace: "normal",
-              minHeight: 44,
-              borderRadius: 14,
-            }}
-            onClick={openHowItWorksHelp}
-          >
-            How ShelfProof works
-          </button>
+          {homeNearbyStoresInRadius.length > 0 ? (
+            <div style={{ marginBottom: 10, textAlign: "left" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.mutedText, marginBottom: 7, textTransform: "uppercase", letterSpacing: 0.2 }}>
+                Nearby Stores
+              </div>
+              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
+                {homeNearbyStoresInRadius.map((store) => {
+                  const storeName = String(store?.name || "Store").trim() || "Store";
+                  const badge = storeName
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((part) => part.charAt(0).toUpperCase())
+                    .join("");
+                  const distanceMiles = getStoreDistanceMiles(store);
 
-          <p
-            style={{
-              ...styles.introFooter,
-              color: shelfProofTheme.colors.mutedText,
-              fontWeight: 600,
-              maxWidth: 360,
-            }}
-          >
-            Professional local savings, powered by verified in-store proof from real shoppers.
-          </p>
+                  return (
+                    <button
+                      key={`${store?.id || store?.google_place_id || storeName}-${store?.address || ""}`}
+                      type="button"
+                      onClick={() => navigateToScreen("store")}
+                      style={{
+                        ...cleanCard,
+                        minWidth: 138,
+                        padding: "10px 10px 9px",
+                        borderRadius: 14,
+                        border: `1px solid ${shelfProofTheme.colors.border}`,
+                        boxShadow: shelfProofTheme.shadow.soft,
+                        textAlign: "left",
+                        marginBottom: 0,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: 999,
+                            background: "#d1fae5",
+                            color: "#166534",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontWeight: 900,
+                            fontSize: 12,
+                            border: "1px solid #86efac",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {badge || "SP"}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 800, color: shelfProofTheme.colors.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {storeName}
+                          </div>
+                          <div style={{ fontSize: 11, color: shelfProofTheme.colors.mutedText }}>
+                            {Number.isFinite(distanceMiles) ? `${distanceMiles.toFixed(1)} mi` : "Nearby"}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div style={{ textAlign: "left", marginBottom: 8 }}>
+            <div style={{ ...cleanSectionHeader, fontSize: 18, marginBottom: 6 }}>
+              Local Deals
+            </div>
+            <div style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, marginBottom: 10 }}>
+              Airbnb-style local deal cards with verified shelf pricing.
+            </div>
+
+            {isLoadingHomeFeed || isLoadingHomeLocation ? (
+              <div style={{ ...styles.infoBox, marginBottom: 8 }}>Finding deals near you...</div>
+            ) : null}
+
+            {!isLoadingHomeFeed && !isLoadingHomeLocation && homeDeals.length === 0 ? (
+              <div style={{ ...styles.infoBox, marginBottom: 8 }}>
+                {homeFeedMessage || "No verified savings nearby yet. Showing sample local deals while live data loads."}
+              </div>
+            ) : null}
+
+            {homeDealsToRender.slice(0, 8).map((deal) => {
+              const dealTitle = getDealCardTitle(deal);
+              const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
+              const storeName = String(deal?.stores?.name || "Store").trim() || "Store";
+              const badge = getHomeDealBadge(deal);
+              const saleValue = Number(deal?.sale_price);
+              const regularValue = Number(deal?.regular_price);
+              const expiresAtMs = Date.parse(String(deal?.expires_at || ""));
+              const hasValidExpiry = Number.isFinite(expiresAtMs);
+              const dealStatusText = hasValidExpiry
+                ? (expiresAtMs > Date.now()
+                  ? `Expires ${formatTimestamp(deal?.expires_at)}`
+                  : `Expired ${formatTimestamp(deal?.expires_at)}`)
+                : `Recently verified ${formatDealPostedTime(deal?.created_at)}`;
+              const distanceLabel = getHomeDealDistanceLabel(deal);
+              const explicitDiscount = Number(deal?.discount_amount || 0);
+              const computedSavings = Number.isFinite(explicitDiscount) && explicitDiscount > 0
+                ? explicitDiscount
+                : (Number.isFinite(regularValue) && Number.isFinite(saleValue) && regularValue > saleValue
+                  ? regularValue - saleValue
+                  : 0);
+              const dealPostId = String(deal?.id || "").trim();
+              const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder;
+              const cardActionInFlight = Boolean(dealConfirmationInFlightById[dealPostId]);
+
+              return (
+                <div
+                  key={String(deal?.id || deal?.created_at || dealTitle)}
+                  style={{
+                    ...cleanCard,
+                    borderRadius: 16,
+                    border: `1px solid ${shelfProofTheme.colors.border}`,
+                    boxShadow: shelfProofTheme.shadow.soft,
+                    padding: 0,
+                    overflow: "hidden",
+                    marginBottom: 10,
+                    background: shelfProofTheme.colors.surfaceSolid,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 176,
+                      background: "#f1f5f9",
+                      borderBottom: "1px solid #e2e8f0",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {deal?.proof_photo_url ? (
+                      <img
+                        src={deal.proof_photo_url}
+                        alt={dealTitle}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 700 }}>Image pending</span>
+                    )}
+                  </div>
+
+                  <div style={{ padding: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 3 }}>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: shelfProofTheme.colors.text, lineHeight: 1.3 }}>
+                        {dealTitle}
+                      </div>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          fontSize: 11,
+                          fontWeight: 800,
+                          padding: "4px 8px",
+                          borderRadius: 999,
+                          color: badge.color,
+                          background: badge.background,
+                          border: `1px solid ${badge.border}`,
+                          whiteSpace: "nowrap",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, marginBottom: 2 }}>
+                      {storeName}
+                      {distanceLabel ? ` • ${distanceLabel}` : ""}
+                    </div>
+                    <div style={{ fontSize: 12, color: "#64748b", marginBottom: 9 }}>
+                      {dealStatusText}
+                    </div>
+
+                    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 8 }}>
+                      <span style={{ fontSize: 24, fontWeight: 900, color: shelfProofTheme.colors.green }}>
+                        {salePriceText || "Price pending"}
+                      </span>
+                      {regularPriceText ? (
+                        <span style={{ fontSize: 13, color: shelfProofTheme.colors.mutedText, textDecoration: "line-through" }}>
+                          {regularPriceText}
+                        </span>
+                      ) : null}
+                      {computedSavings > 0 ? (
+                        <span style={{ fontSize: 12, color: "#166534", fontWeight: 800, background: "#dcfce7", border: "1px solid #86efac", borderRadius: 999, padding: "2px 8px" }}>
+                          Save {formatCurrencyValue(computedSavings)}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div
+                      style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "3px 8px",
+                          borderRadius: 999,
+                          color: "#334155",
+                          background: "#f8fafc",
+                          border: "1px solid #e2e8f0",
+                        }}
+                      >
+                        {Number(deal?.confirmation_count || 0) > 0
+                          ? `${Number(deal?.confirmation_count || 0)} shopper confirmations`
+                          : "New local deal"}
+                      </span>
+                      <span style={{ fontSize: 11, color: "#64748b" }}>
+                        {hasValidExpiry ? "Deal window set" : "Recently verified"}
+                      </span>
+                    </div>
+
+                    {isRealHomeDealPost ? (
+                      <div style={{ marginTop: 10 }}>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.2 }}>
+                          Quick update
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {HOME_DEAL_CARD_ACTIONS.map((actionConfig) => {
+                            const actionType = String(actionConfig?.actionType || "").trim();
+                            const actionAckKey = `${dealPostId}:${actionType}`;
+                            const isAcked = Boolean(homeDealActionAckByKey[actionAckKey]);
+                            const isDisabled = cardActionInFlight || isAcked;
+
+                            return (
+                              <button
+                                key={`${dealPostId}-${actionConfig.key}`}
+                                type="button"
+                                onClick={() => handleHomeDealCardActionTap(deal, actionConfig)}
+                                disabled={isDisabled}
+                                style={{
+                                  ...cleanPillButton,
+                                  width: "auto",
+                                  minHeight: 30,
+                                  marginBottom: 0,
+                                  padding: "0 10px",
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  border: "1px solid #cbd5e1",
+                                  boxShadow: "none",
+                                  background: isAcked ? "#dcfce7" : "#ffffff",
+                                  color: isAcked ? "#166534" : "#334155",
+                                  opacity: isDisabled ? 0.75 : 1,
+                                  cursor: isDisabled ? "default" : "pointer",
+                                }}
+                              >
+                                {cardActionInFlight ? "Submitting..." : (isAcked ? "Submitted" : actionConfig.label)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800, background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}
+              onClick={() => setAppScreen("landing")}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => navigateToScreen("identify")}
+            >
+              Scan
+            </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => navigateToScreen("postDeal")}
+            >
+              Post Deal
+            </button>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => navigateToScreen("deals")}
+            >
+              Deals
+            </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => navigateToScreen("cart")}
+            >
+              Cart
+            </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => navigateToScreen("store")}
+            >
+              Stores
+            </button>
+            <button
+              type="button"
+              style={{ ...cleanPillButton, minHeight: 38, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+              onClick={() => setAppScreen("profile")}
+            >
+              Profile
+            </button>
+          </div>
 
           <div style={{ fontSize: 11, color: "#64748b", textAlign: "center", marginTop: 8 }}>
             {APP_VERSION_LABEL}
