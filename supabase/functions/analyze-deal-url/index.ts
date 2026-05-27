@@ -41,6 +41,8 @@ type AnalyzeResult = {
   source_url: string;
   extracted_title: string;
   extracted_business_name: string;
+  extracted_store_name: string;
+  store_extraction_confidence: "low" | "medium" | "high";
   extracted_terms: string;
   sale_price: number | null;
   regular_price: number | null;
@@ -515,6 +517,99 @@ function getJsonLdBusinessName(jsonLdBlocks: any[]): string {
   return "";
 }
 
+function extractStoreOrBusinessName(
+  htmlText: string,
+  jsonLdBlocks: any[],
+  domainName: string
+): { name: string; confidence: "low" | "medium" | "high" } {
+  // Priority 1: JSON-LD LocalBusiness / Organization / Store / Restaurant schema
+  const jsonLdName = getJsonLdBusinessName(jsonLdBlocks);
+  if (jsonLdName && jsonLdName.length >= 3 && jsonLdName.length <= 120) {
+    console.info("ANALYZE_DEAL_URL_STORE_EXTRACTED", {
+      extraction_method: "json_ld",
+      store_name: jsonLdName,
+    });
+    return { name: jsonLdName, confidence: "high" };
+  }
+
+  // Priority 2: Open Graph site_name
+  const ogSiteName = normalizeText(getMetaContent(htmlText, "og:site_name"));
+  if (ogSiteName && ogSiteName.length >= 3 && ogSiteName.length <= 120) {
+    console.info("ANALYZE_DEAL_URL_STORE_EXTRACTED", {
+      extraction_method: "og_site_name",
+      store_name: ogSiteName,
+    });
+    return { name: ogSiteName, confidence: "high" };
+  }
+
+  // Priority 3: Page title (first part before | or -)
+  const pageTitle = getTitleFromHtml(htmlText);
+  if (pageTitle) {
+    const titlePrefix = pageTitle.split(/\s*[\|—-]\s*/)[0].trim();
+    if (titlePrefix && titlePrefix.length >= 3 && titlePrefix.length <= 120) {
+      console.info("ANALYZE_DEAL_URL_STORE_EXTRACTED", {
+        extraction_method: "page_title",
+        store_name: titlePrefix,
+      });
+      return { name: titlePrefix, confidence: "medium" };
+    }
+  }
+
+  // Priority 4: Meta description (first meaningful phrase)
+  const metaDesc = normalizeText(getMetaContent(htmlText, "description"));
+  if (metaDesc && metaDesc.length >= 10 && metaDesc.length <= 150) {
+    const firstSentence = metaDesc.split(/[.!?]/)[0].trim();
+    const words = firstSentence.split(/\s+/).slice(0, 4).join(" ");
+    if (words.length >= 3 && words.length <= 60) {
+      console.info("ANALYZE_DEAL_URL_STORE_EXTRACTION_UNCERTAIN", {
+        extraction_method: "meta_description",
+        store_name: words,
+      });
+      return { name: words, confidence: "low" };
+    }
+  }
+
+  // Priority 5: Visible text near deal terms
+  const visibleText = stripHtmlTags(htmlText).slice(0, 8000);
+  const dealTermsRegex = /\b(deal|discount|offer|sale|save|price|coupon|promotion|today|limited|special|exclusive)\b/gi;
+  const matches = visibleText.matchAll(dealTermsRegex);
+  let nearestPhrase = "";
+
+  for (const match of matches) {
+    const start = Math.max(0, match.index - 100);
+    const end = Math.min(visibleText.length, (match.index || 0) + 100);
+    const context = visibleText.slice(start, end);
+
+    // Extract first capitalized phrase from context
+    const phraseMatch = context.match(/([A-Z][a-zA-Z\s&'-]{2,40}?)[\s.,:]/);
+    if (phraseMatch && phraseMatch[1].length >= 3 && phraseMatch[1].length <= 80) {
+      nearestPhrase = phraseMatch[1].trim();
+      break;
+    }
+  }
+
+  if (nearestPhrase) {
+    console.info("ANALYZE_DEAL_URL_STORE_EXTRACTION_UNCERTAIN", {
+      extraction_method: "visible_text",
+      store_name: nearestPhrase,
+    });
+    return { name: nearestPhrase, confidence: "low" };
+  }
+
+  // Priority 6: Domain name (source name)
+  const sourceName = toTitleCase(domainName.replace(/[-_]+/g, " ")) || "Source";
+  if (sourceName && sourceName.length >= 3) {
+    console.info("ANALYZE_DEAL_URL_STORE_EXTRACTION_UNCERTAIN", {
+      extraction_method: "domain_name",
+      store_name: sourceName,
+    });
+    return { name: sourceName, confidence: "low" };
+  }
+
+  return { name: "Store or Business", confidence: "low" };
+}
+
+
 function getLocalityQueryLabel(businessName: string, location: { detected_city: string; detected_state_abbr: string }) {
   const parts = [businessName, location.detected_city, location.detected_state_abbr].filter(Boolean);
   return parts.join(" ").trim();
@@ -667,6 +762,13 @@ serve(async (request: Request) => {
     const businessFromJsonLd = getJsonLdBusinessName(jsonLdBlocks);
     const businessName = businessFromJsonLd || sourceName;
 
+    // Enhanced store extraction with confidence levels
+    const { name: extractedStoreName, confidence: storeExtractionConfidence } = extractStoreOrBusinessName(
+      normalizedHtml,
+      jsonLdBlocks,
+      getDomainName(new URL(finalUrl))
+    );
+
     const combinedText = [title, description, visibleText, finalUrl].filter(Boolean).join(" ");
     const pricing = extractPricing(combinedText);
     const expiresAt = extractExpiration(combinedText);
@@ -779,6 +881,8 @@ serve(async (request: Request) => {
       source_url: finalUrl,
       extracted_title: normalizeText(title),
       extracted_business_name: normalizeText(businessName),
+      extracted_store_name: normalizeText(extractedStoreName),
+      store_extraction_confidence: storeExtractionConfidence,
       extracted_terms: normalizeText(description || visibleText.slice(0, 320)),
       sale_price: pricing.sale_price,
       regular_price: pricing.regular_price,
