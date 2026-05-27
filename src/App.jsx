@@ -2069,6 +2069,8 @@ export default function App() {
     source_url: "",
     display_title: "",
     business_name: "",
+    submitted_store_name_raw: "",
+    store_extraction_confidence: "",
     sale_terms: "",
     sale_price: "",
     regular_price: "",
@@ -14790,7 +14792,7 @@ export default function App() {
         ...prev,
         source_url: String(data?.source_url || sourceUrl || "").trim(),
         display_title: String(data?.extracted_title || prev.display_title || "").trim(),
-        business_name: String(data?.extracted_business_name || prev.business_name || "").trim(),
+        business_name: String(data?.extracted_store_name || prev.business_name || "").trim(),
         sale_terms: String(data?.extracted_terms || prev.sale_terms || "").trim(),
         sale_price: Number.isFinite(Number(data?.sale_price)) ? String(data.sale_price) : prev.sale_price,
         regular_price: Number.isFinite(Number(data?.regular_price)) ? String(data.regular_price) : prev.regular_price,
@@ -14811,11 +14813,26 @@ export default function App() {
         source_thumbnail_url: String(data?.source_thumbnail_url || "").trim(),
         source_image_url: String(data?.source_image_url || "").trim(),
         analysis_confidence: Number.isFinite(Number(data?.confidence)) ? String(data.confidence) : "",
+        store_extraction_confidence: String(data?.store_extraction_confidence || "").trim(),
       }));
 
       setOnlineLocalDealWarnings(extractedWarnings);
       setHasAnalyzedOnlineLocalDealUrl(true);
       setAnalyzedOnlineLocalDealSourceUrl(String(data?.source_url || sourceUrl || "").trim());
+
+      if (data?.store_extraction_confidence === "high") {
+        console.info("ANALYZE_DEAL_URL_STORE_EXTRACTED", {
+          source_url: String(data?.source_url || sourceUrl || "").trim() || null,
+          store_name: String(data?.extracted_store_name || "").trim() || null,
+          confidence: "high",
+        });
+      } else {
+        console.info("ANALYZE_DEAL_URL_STORE_EXTRACTION_UNCERTAIN", {
+          source_url: String(data?.source_url || sourceUrl || "").trim() || null,
+          store_name: String(data?.extracted_store_name || "").trim() || null,
+          confidence: String(data?.store_extraction_confidence || "low").trim(),
+        });
+      }
 
       console.info("USER_SUBMITTED_URL_DEAL_REVIEW_OPENED", {
         source_url: String(data?.source_url || sourceUrl || "").trim() || null,
@@ -14834,6 +14851,8 @@ export default function App() {
   };
 
   const resolveOnlineDealStoreId = () => {
+    // Store ID is now OPTIONAL - we don't require it to be set
+    // If a matched canonical store exists, use it; otherwise, store_id will be null
     const selectedStoreId = String(selectedStore?.id || "").trim();
     if (selectedStoreId) return selectedStoreId;
 
@@ -14894,9 +14913,24 @@ export default function App() {
       return;
     }
 
-    if (!resolvedStoreId) {
-      setOnlineLocalDealError("Choose or follow a local store before submitting this deal.");
+    const submittedStoreName = normalizeDraftText(onlineLocalDealDraft.submitted_store_name_raw);
+    const finalStoreName = businessName || submittedStoreName;
+    if (!finalStoreName) {
+      const message = "We need a store or business name so shoppers know where this deal came from.";
+      setOnlineLocalDealError(message);
+      console.info("USER_ONLINE_DEAL_SUBMIT_BLOCKED_MISSING_STORE_NAME", {
+        user_id: currentUserProfile?.id || null,
+        source_url: sourceUrl || null,
+      });
       return;
+    }
+
+    if (submittedStoreName && !businessName) {
+      console.info("USER_ONLINE_DEAL_MANUAL_STORE_ENTERED", {
+        user_id: currentUserProfile?.id || null,
+        source_url: sourceUrl || null,
+        store_name: submittedStoreName || null,
+      });
     }
 
     setIsSubmittingOnlineLocalDeal(true);
@@ -14921,7 +14955,7 @@ export default function App() {
       }
 
       const insertPayload = {
-        store_id: resolvedStoreId,
+        store_id: resolvedStoreId || null,
         posted_by: currentUserProfile.id,
         deal_kind: mapOnlineDealTypeToDealKind(normalizeDraftText(onlineLocalDealDraft.deal_type)),
         deal_scope: "storewide",
@@ -14929,8 +14963,9 @@ export default function App() {
         product_name: displayTitle,
         category: normalizeDraftText(onlineLocalDealDraft.deal_type) || "other",
         display_title: displayTitle,
-        display_subtitle: businessName || null,
-        business_name: businessName || null,
+        display_subtitle: finalStoreName,
+        business_name: businessName || submittedStoreName || null,
+        submitted_store_name_raw: submittedStoreName || null,
         sale_terms: saleTerms || null,
         sale_price: parseOptionalNumber(onlineLocalDealDraft.sale_price),
         regular_price: parseOptionalNumber(onlineLocalDealDraft.regular_price),
@@ -14981,15 +15016,32 @@ export default function App() {
         });
       }
 
+      console.info("USER_ONLINE_DEAL_SUBMIT_ALLOWED_WITHOUT_FOLLOW", {
+        user_id: String(currentUserProfile?.id || "").trim() || null,
+        source_url: sourceUrl,
+        has_followed_store: Boolean(resolvedStoreId),
+        store_id: resolvedStoreId || null,
+      });
+
+      console.info("USER_ONLINE_DEAL_VISIBILITY_CLASSIFIED", {
+        user_id: String(currentUserProfile?.id || "").trim() || null,
+        deal_visibility_type: draftVisibilityType,
+        local_relevance_type: draftLocalRelevanceType,
+        detected_city: normalizeDraftText(onlineLocalDealDraft.detected_city) || null,
+        detected_state_abbr: normalizeDraftText(onlineLocalDealDraft.detected_state_abbr) || null,
+      });
+
       await Promise.all([loadDealPosts(), loadMyDealActivity()]);
 
       setToast({ message: "Deal submitted. Shoppers can now verify it.", type: "success" });
       setError("");
 
-      console.info("USER_SUBMITTED_URL_DEAL_SAVE_SUCCESS", {
+      console.info("USER_ONLINE_DEAL_SAVE_SUCCESS", {
         deal_id: String(insertedDeal?.id || "").trim() || null,
         source_url: sourceUrl,
         has_photo_proof: Boolean(proofPhotoUrl),
+        store_name: finalStoreName || null,
+        store_id: resolvedStoreId || null,
       });
 
       closeOnlineLocalDealModal();
@@ -22868,17 +22920,45 @@ export default function App() {
                   }
                 />
 
-                <label style={styles.itemRequestFieldLabel}>Store or business (optional)</label>
-                <input
-                  style={styles.itemRequestModalInput}
-                  placeholder="Example: Walmart, Local Pizza Shop"
-                  value={onlineLocalDealDraft.business_name}
-                  onChange={(e) =>
-                    setOnlineLocalDealDraft((prev) => ({ ...prev, business_name: e.target.value }))
-                  }
-                />
+                {onlineLocalDealDraft.store_extraction_confidence === "high" ? (
+                  <div>
+                    <label style={styles.itemRequestFieldLabel}>Store or business name</label>
+                    <div style={{ ...styles.itemRequestModalInput, background: "#f0fdf4", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ flex: 1, color: "#15803d" }}>{onlineLocalDealDraft.business_name}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOnlineLocalDealDraft((prev) => ({ ...prev, store_extraction_confidence: "manual_edit" }))
+                        }
+                        style={{ background: "none", border: "none", cursor: "pointer", color: "#0284c7", fontSize: 12, fontWeight: 600, padding: "0 8px" }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label style={styles.itemRequestFieldLabel}>Store or business name</label>
+                    <p style={{ fontSize: 12, color: "#666", marginBottom: 8 }}>
+                      We need a store or business name so shoppers know where this deal came from.
+                    </p>
+                    <input
+                      style={styles.itemRequestModalInput}
+                      placeholder="Example: Walmart, Local Pizza Shop"
+                      value={onlineLocalDealDraft.business_name || onlineLocalDealDraft.submitted_store_name_raw}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setOnlineLocalDealDraft((prev) => ({
+                          ...prev,
+                          submitted_store_name_raw: nextValue,
+                          business_name: "",
+                        }));
+                      }}
+                    />
+                  </div>
+                )}
 
-                <label style={styles.itemRequestFieldLabel}>Deal details or terms (optional)</label>
+                <label style={styles.itemRequestFieldLabel}>Additional details (optional)</label>
                 <textarea
                   style={styles.itemRequestModalInput}
                   placeholder="Any restrictions, coupon terms, or notes"
