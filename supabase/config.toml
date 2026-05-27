@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.discover-local-deals]
 verify_jwt = false
+
+[functions.analyze-deal-url]
+verify_jwt = false
