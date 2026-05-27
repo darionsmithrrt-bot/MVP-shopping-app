@@ -105,6 +105,10 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function successResponse(payload: Record<string, unknown>): Response {
+  return jsonResponse({ success: true, ...payload }, 200);
+}
+
 function toFiniteNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
@@ -773,31 +777,13 @@ serve(async (req: Request) => {
       has_location_name: Boolean(locationName),
     });
 
-    const googlePayload = await fetchSerpApi("google", {
-      query,
-      limit,
-      locationName,
-      latitude,
-      longitude,
-    });
+    let googleDeals: DealRecord[] = [];
+    let weakGoogleResult = true;
+    let googleProviderError: string | null = null;
+    let shoppingProviderError: string | null = null;
 
-    let googleDeals = parseGoogleSearchDeals(googlePayload, limit);
-    console.info("DISCOVER_LOCAL_DEALS_SERPAPI_SUCCESS", {
-      engine: "google",
-      raw_result_count: Array.isArray(googlePayload?.organic_results)
-        ? googlePayload.organic_results.length
-        : 0,
-      parsed_deal_count: googleDeals.length,
-    });
-
-    const weakGoogleResult = googleDeals.length < Math.max(2, Math.ceil(limit / 4));
-    if (weakGoogleResult) {
-      console.info("DISCOVER_LOCAL_DEALS_SERPAPI_GOOGLE_SHOPPING_START", {
-        query,
-        limit,
-      });
-
-      const shoppingPayload = await fetchSerpApi("google_shopping", {
+    try {
+      const googlePayload = await fetchSerpApi("google", {
         query,
         limit,
         locationName,
@@ -805,17 +791,57 @@ serve(async (req: Request) => {
         longitude,
       });
 
-      const shoppingDeals = parseGoogleShoppingDeals(shoppingPayload, limit);
-
+      googleDeals = parseGoogleSearchDeals(googlePayload, limit);
       console.info("DISCOVER_LOCAL_DEALS_SERPAPI_SUCCESS", {
-        engine: "google_shopping",
-        raw_result_count: Array.isArray(shoppingPayload?.shopping_results)
-          ? shoppingPayload.shopping_results.length
+        engine: "google",
+        raw_result_count: Array.isArray(googlePayload?.organic_results)
+          ? googlePayload.organic_results.length
           : 0,
-        parsed_deal_count: shoppingDeals.length,
+        parsed_deal_count: googleDeals.length,
       });
 
-      googleDeals = dedupeDeals([...googleDeals, ...shoppingDeals], limit);
+      weakGoogleResult = googleDeals.length < Math.max(2, Math.ceil(limit / 4));
+    } catch (error) {
+      googleProviderError = error instanceof Error ? error.message : String(error);
+      console.warn("DISCOVER_LOCAL_DEALS_SERPAPI_NON_BLOCKING_ERROR", {
+        engine: "google",
+        message: googleProviderError,
+      });
+    }
+
+    if (weakGoogleResult) {
+      console.info("DISCOVER_LOCAL_DEALS_SERPAPI_GOOGLE_SHOPPING_START", {
+        query,
+        limit,
+      });
+
+      try {
+        const shoppingPayload = await fetchSerpApi("google_shopping", {
+          query,
+          limit,
+          locationName,
+          latitude,
+          longitude,
+        });
+
+        const shoppingDeals = parseGoogleShoppingDeals(shoppingPayload, limit);
+
+        console.info("DISCOVER_LOCAL_DEALS_SERPAPI_SUCCESS", {
+          engine: "google_shopping",
+          raw_result_count: Array.isArray(shoppingPayload?.shopping_results)
+            ? shoppingPayload.shopping_results.length
+            : 0,
+          parsed_deal_count: shoppingDeals.length,
+        });
+
+        googleDeals = dedupeDeals([...googleDeals, ...shoppingDeals], limit);
+      } catch (error) {
+        shoppingProviderError = error instanceof Error ? error.message : String(error);
+        console.warn("DISCOVER_LOCAL_DEALS_SERPAPI_NON_BLOCKING_ERROR", {
+          engine: "google_shopping",
+          message: shoppingProviderError,
+        });
+      }
     }
 
     const finalDeals = dedupeDeals(googleDeals, limit);
@@ -824,6 +850,25 @@ serve(async (req: Request) => {
       query,
       used_shopping_fallback: weakGoogleResult,
     });
+
+    if (finalDeals.length === 0 && googleProviderError && shoppingProviderError) {
+      console.warn("DISCOVER_LOCAL_DEALS_PROVIDER_DEGRADED_EMPTY", {
+        google_error: googleProviderError,
+        shopping_error: shoppingProviderError,
+      });
+
+      return successResponse({
+        source: "discover-local-deals",
+        latitude,
+        longitude,
+        radiusMiles,
+        deals: [],
+        provider: "serpapi",
+        cached: false,
+        degraded: true,
+        message: "Deal provider temporarily unavailable.",
+      });
+    }
 
     if (finalDeals.length === 0) {
       console.info("DISCOVER_LOCAL_DEALS_EMPTY", {
@@ -863,19 +908,20 @@ serve(async (req: Request) => {
       200,
     );
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
     console.error("DISCOVER_LOCAL_DEALS_ERROR", {
-      message: err instanceof Error ? err.message : String(err),
+      message: errorMessage,
       latency_ms: Date.now() - startTimeMs,
     });
 
-    return jsonResponse(
-      {
-        success: false,
-        source: "discover-local-deals",
-        message: "Unable to discover local deals right now.",
-        deals: [],
-      },
-      500,
-    );
+    return successResponse({
+      source: "discover-local-deals",
+      message: "Unable to discover local deals right now.",
+      deals: [],
+      provider: DEAL_SEARCH_PROVIDER,
+      cached: false,
+      degraded: true,
+      error_message: errorMessage,
+    });
   }
 });

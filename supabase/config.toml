@@ -1,2 +1,5 @@
 [functions.resolve-barcode-product]
 verify_jwt = false
+
+[functions.discover-local-deals]
+verify_jwt = false

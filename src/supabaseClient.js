@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 
 export const supabaseUrl = "https://gdgsjyawleacpazvkcvo.supabase.co";
 export const supabaseAnonKey = "sb_publishable_8UYslR_nlTURF1DLH4LqqA_WmZYHroE";
+export const supabaseFunctionAnonJwt =
+	import.meta.env.VITE_SUPABASE_LEGACY_ANON_JWT || supabaseAnonKey;
 
 console.log("SUPABASE URL IN FRONTEND:", supabaseUrl);
 console.log("SUPABASE ANON KEY PRESENT:", !!supabaseAnonKey);

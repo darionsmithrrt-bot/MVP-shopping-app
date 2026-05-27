@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Geolocation } from "@capacitor/geolocation";
 import { BrowserMultiFormatReader } from "@zxing/browser";
-import { supabase, supabaseAnonKey, supabaseUrl } from "./supabaseClient";
+import { supabase, supabaseAnonKey, supabaseFunctionAnonJwt, supabaseUrl } from "./supabaseClient";
 import {
   PRODUCT_IMAGE_BUCKET,
   LOCATION_SUBMISSION_POINTS,
@@ -14734,14 +14734,47 @@ export default function App() {
             ...(safeLocationName ? { locationName: safeLocationName } : {}),
           };
 
-          const { data: discoverData, error: discoverError } = await supabase.functions.invoke(
-            "discover-local-deals",
-            { body: discoverPayload }
-          );
-
-          if (discoverError) {
-            throw discoverError;
+          const functionAuthKey = String(supabaseFunctionAnonJwt || "");
+          const keyLooksLikeJwt = functionAuthKey.split(".").length === 3;
+          const keyLooksPublishable = functionAuthKey.startsWith("sb_publishable_");
+          console.info("LANDING_DEAL_DISCOVERY_AUTH_KEY_READY", {
+            has_key: Boolean(functionAuthKey),
+            looks_like_jwt: keyLooksLikeJwt,
+            looks_like_sb_publishable: keyLooksPublishable,
+          });
+          if (keyLooksPublishable) {
+            console.warn("LANDING_DEAL_DISCOVERY_AUTH_KEY_WARNING", {
+              message: "discover-local-deals may require legacy anon JWT or user JWT.",
+            });
           }
+
+          const discoverResponse = await fetch(`${supabaseUrl}/functions/v1/discover-local-deals`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: functionAuthKey,
+              Authorization: `Bearer ${functionAuthKey}`,
+            },
+            body: JSON.stringify(discoverPayload),
+          });
+
+          if (!discoverResponse.ok) {
+            const errorBody = await discoverResponse.json().catch(() => null);
+            const errorMessage =
+              (typeof errorBody?.message === "string" && errorBody.message) ||
+              (typeof errorBody?.error === "string" && errorBody.error) ||
+              discoverResponse.statusText ||
+              "Request failed";
+
+            console.warn("LANDING_DEAL_DISCOVERY_HTTP_ERROR", {
+              status: discoverResponse.status,
+              message: errorMessage,
+            });
+
+            throw new Error(errorMessage);
+          }
+
+          const discoverData = await discoverResponse.json().catch(() => ({}));
 
           const rawDiscoveryDeals = Array.isArray(discoverData?.deals) ? discoverData.deals : [];
           discoveredRows = rawDiscoveryDeals.map((deal, index) => {
