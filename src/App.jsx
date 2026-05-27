@@ -111,6 +111,9 @@ const AUTH_REDIRECT_URL =
   `${window.location.origin}/auth/confirmed`;
 
 const FORCE_PHASE_1_SMOKE_TEST = false;
+const DEAL_TABLE_SOURCE_PHOTO = "deal_posts";
+const DEAL_TABLE_SOURCE_ONLINE = "online_deal_posts";
+const DEAL_TABLE_SOURCE_APP_IDENTIFIED = "app_identified";
 const DEAL_POST_CREATED_POINTS = 5;
 const DEAL_CONFIRM_ACTIVE_POINTS = 2;
 const DEAL_MARK_ENDED_POINTS = 2;
@@ -2125,6 +2128,7 @@ export default function App() {
   const [isAnalyzingOnlineLocalDealUrl, setIsAnalyzingOnlineLocalDealUrl] = useState(false);
   const [hasAnalyzedOnlineLocalDealUrl, setHasAnalyzedOnlineLocalDealUrl] = useState(false);
   const [analyzedOnlineLocalDealSourceUrl, setAnalyzedOnlineLocalDealSourceUrl] = useState("");
+  const [onlineLocalDealAnalyzeData, setOnlineLocalDealAnalyzeData] = useState(null);
   const [onlineLocalDealWarnings, setOnlineLocalDealWarnings] = useState([]);
   const [isSubmittingOnlineLocalDeal, setIsSubmittingOnlineLocalDeal] = useState(false);
   const [onlineLocalDealError, setOnlineLocalDealError] = useState("");
@@ -5333,8 +5337,49 @@ export default function App() {
     }
 
     if (feedSource === "user_submitted_online") {
+      const availabilityStatus = String(deal?.availability_status || "").trim().toLowerCase();
+      if (status === "ended") {
+        return {
+          label: "Ended",
+          color: "#475569",
+          background: "#e2e8f0",
+          border: "#cbd5e1",
+        };
+      }
+      if (availabilityStatus === "verified_active") {
+        return {
+          label: "Verified active",
+          color: "#166534",
+          background: "#dcfce7",
+          border: "#86efac",
+        };
+      }
+      if (availabilityStatus === "likely_expired") {
+        return {
+          label: "Likely expired",
+          color: "#92400e",
+          background: "#fef3c7",
+          border: "#fcd34d",
+        };
+      }
+      if (availabilityStatus === "source_unavailable") {
+        return {
+          label: "Source unavailable",
+          color: "#991b1b",
+          background: "#fee2e2",
+          border: "#fca5a5",
+        };
+      }
+      if (availabilityStatus === "no_longer_exists") {
+        return {
+          label: "No longer available",
+          color: "#991b1b",
+          background: "#fee2e2",
+          border: "#fca5a5",
+        };
+      }
       return {
-        label: "Submitted by shopper",
+        label: "Needs shopper confirmation",
         color: "#155e75",
         background: "#cffafe",
         border: "#67e8f9",
@@ -14679,6 +14724,7 @@ export default function App() {
     setIsAnalyzingOnlineLocalDealUrl(false);
     setHasAnalyzedOnlineLocalDealUrl(false);
     setAnalyzedOnlineLocalDealSourceUrl("");
+    setOnlineLocalDealAnalyzeData(null);
     setOnlineLocalDealWarnings([]);
     setOnlineLocalDealDraft(createInitialOnlineLocalDealDraft());
   };
@@ -14750,6 +14796,72 @@ export default function App() {
     }
   };
 
+  const getReadableDomainFromSourceUrl = (sourceUrl) => {
+    const normalizedUrl = normalizeSourceUrlInput(sourceUrl);
+    if (!normalizedUrl) return "";
+
+    try {
+      const host = String(new URL(normalizedUrl).hostname || "").trim().toLowerCase();
+      if (!host) return "";
+      const withoutWww = host.replace(/^www\./i, "");
+      return withoutWww || host;
+    } catch {
+      return "";
+    }
+  };
+
+  const getAnalyzedStoreNameCandidate = (analyzeData) =>
+    normalizeDraftText(analyzeData?.extracted_store_name) ||
+    normalizeDraftText(analyzeData?.extracted_business_name) ||
+    normalizeDraftText(analyzeData?.source_name) ||
+    normalizeDraftText(analyzeData?.open_graph_site_name) ||
+    normalizeDraftText(analyzeData?.og_site_name) ||
+    normalizeDraftText(analyzeData?.site_name);
+
+  const resolveOnlineDealBusinessName = ({ draft, analyzeData, sourceUrl }) => {
+    const manualBusinessName = normalizeDraftText(draft?.submitted_store_name_raw);
+    const extractedStoreName = normalizeDraftText(analyzeData?.extracted_store_name) || normalizeDraftText(draft?.business_name);
+    const extractedBusinessName = normalizeDraftText(analyzeData?.extracted_business_name);
+    const sourceName = normalizeDraftText(analyzeData?.source_name);
+    const openGraphSiteName =
+      normalizeDraftText(analyzeData?.open_graph_site_name) ||
+      normalizeDraftText(analyzeData?.og_site_name) ||
+      normalizeDraftText(analyzeData?.site_name);
+    const readableDomain = getReadableDomainFromSourceUrl(sourceUrl || draft?.source_url || analyzeData?.source_url);
+
+    return (
+      manualBusinessName ||
+      extractedStoreName ||
+      extractedBusinessName ||
+      sourceName ||
+      openGraphSiteName ||
+      readableDomain ||
+      "Online deal source"
+    );
+  };
+
+  const normalizeOnlineDealPostForHome = (row) => {
+    const normalizedId = String(row?.id || "").trim();
+    return {
+      ...row,
+      id: normalizedId,
+      deal_table_source: DEAL_TABLE_SOURCE_ONLINE,
+      deal_feed_source: String(row?.deal_feed_source || "user_submitted_online").trim() || "user_submitted_online",
+      posted_by: String(row?.submitted_by || "").trim() || null,
+      source_name: normalizeDraftText(row?.source_name) || normalizeDraftText(row?.business_name) || "Online deal source",
+      display_subtitle: normalizeDraftText(row?.display_subtitle) || normalizeDraftText(row?.business_name) || "Online deal source",
+      proof_photo_url: normalizeDraftText(row?.proof_photo_url) || null,
+      source_url: normalizeDraftText(row?.source_url) || null,
+      local_relevance_type: normalizeDraftText(row?.local_relevance_type) || "online_but_locally_usable",
+      deal_visibility_type: normalizeDraftText(row?.deal_visibility_type) || "online_but_locally_usable",
+      distance_miles: toOptionalFiniteNumber(row?.distance_miles),
+      radius_verified: row?.radius_verified === true,
+      status: normalizeDraftText(row?.status) || "needs_confirmation",
+      availability_status: normalizeDraftText(row?.availability_status) || "needs_confirmation",
+      created_at: String(row?.created_at || new Date().toISOString()),
+    };
+  };
+
   const handleAnalyzeOnlineLocalDealUrl = async () => {
     const sourceUrl = normalizeSourceUrlInput(onlineLocalDealDraft.source_url);
 
@@ -14757,6 +14869,7 @@ export default function App() {
       setOnlineLocalDealError("Enter a valid deal URL to analyze.");
       setHasAnalyzedOnlineLocalDealUrl(false);
       setAnalyzedOnlineLocalDealSourceUrl("");
+      setOnlineLocalDealAnalyzeData(null);
       return;
     }
 
@@ -14788,37 +14901,53 @@ export default function App() {
         ? data.warnings.map((warning) => String(warning || "").trim()).filter(Boolean)
         : [];
 
-      setOnlineLocalDealDraft((prev) => ({
-        ...prev,
-        source_url: String(data?.source_url || sourceUrl || "").trim(),
-        display_title: String(data?.extracted_title || prev.display_title || "").trim(),
-        business_name: String(data?.extracted_store_name || prev.business_name || "").trim(),
-        sale_terms: String(data?.extracted_terms || prev.sale_terms || "").trim(),
-        sale_price: Number.isFinite(Number(data?.sale_price)) ? String(data.sale_price) : prev.sale_price,
-        regular_price: Number.isFinite(Number(data?.regular_price)) ? String(data.regular_price) : prev.regular_price,
-        discount_amount: Number.isFinite(Number(data?.discount_amount)) ? String(data.discount_amount) : prev.discount_amount,
-        discount_percent: Number.isFinite(Number(data?.discount_percent)) ? String(data.discount_percent) : prev.discount_percent,
-        expires_at: toDateInputValue(data?.expires_at || prev.expires_at),
-        local_relevance_type: String(data?.local_relevance_type || prev.local_relevance_type || "online_but_locally_usable").trim(),
-        deal_visibility_type: String(data?.deal_visibility_type || prev.deal_visibility_type || "local_radius_only").trim(),
-        detected_city: String(data?.detected_city || "").trim(),
-        detected_state_abbr: String(data?.detected_state_abbr || "").trim().toUpperCase(),
-        detected_state_name: String(data?.detected_state_name || "").trim(),
-        verified_latitude: Number.isFinite(Number(data?.verified_latitude)) ? String(data.verified_latitude) : "",
-        verified_longitude: Number.isFinite(Number(data?.verified_longitude)) ? String(data.verified_longitude) : "",
-        verified_place_name: String(data?.verified_place_name || "").trim(),
-        verified_address: String(data?.verified_address || "").trim(),
-        distance_miles: Number.isFinite(Number(data?.distance_miles)) ? String(data.distance_miles) : "",
-        radius_verified: data?.radius_verified === true,
-        source_thumbnail_url: String(data?.source_thumbnail_url || "").trim(),
-        source_image_url: String(data?.source_image_url || "").trim(),
-        analysis_confidence: Number.isFinite(Number(data?.confidence)) ? String(data.confidence) : "",
-        store_extraction_confidence: String(data?.store_extraction_confidence || "").trim(),
-      }));
+      setOnlineLocalDealDraft((prev) => {
+        const sourceUrlFromAnalysis = String(data?.source_url || sourceUrl || "").trim();
+        const extractedStoreName = getAnalyzedStoreNameCandidate(data);
+        const nextDraft = {
+          ...prev,
+          source_url: sourceUrlFromAnalysis,
+          display_title: String(data?.extracted_title || prev.display_title || "").trim(),
+          business_name: extractedStoreName,
+          submitted_store_name_raw: normalizeDraftText(prev.submitted_store_name_raw) || extractedStoreName,
+          sale_terms: String(data?.extracted_terms || prev.sale_terms || "").trim(),
+          sale_price: Number.isFinite(Number(data?.sale_price)) ? String(data.sale_price) : prev.sale_price,
+          regular_price: Number.isFinite(Number(data?.regular_price)) ? String(data.regular_price) : prev.regular_price,
+          discount_amount: Number.isFinite(Number(data?.discount_amount)) ? String(data.discount_amount) : prev.discount_amount,
+          discount_percent: Number.isFinite(Number(data?.discount_percent)) ? String(data.discount_percent) : prev.discount_percent,
+          expires_at: toDateInputValue(data?.expires_at || prev.expires_at),
+          local_relevance_type: String(data?.local_relevance_type || prev.local_relevance_type || "online_but_locally_usable").trim(),
+          deal_visibility_type: String(data?.deal_visibility_type || prev.deal_visibility_type || "local_radius_only").trim(),
+          detected_city: String(data?.detected_city || "").trim(),
+          detected_state_abbr: String(data?.detected_state_abbr || "").trim().toUpperCase(),
+          detected_state_name: String(data?.detected_state_name || "").trim(),
+          verified_latitude: Number.isFinite(Number(data?.verified_latitude)) ? String(data.verified_latitude) : "",
+          verified_longitude: Number.isFinite(Number(data?.verified_longitude)) ? String(data.verified_longitude) : "",
+          verified_place_name: String(data?.verified_place_name || "").trim(),
+          verified_address: String(data?.verified_address || "").trim(),
+          distance_miles: Number.isFinite(Number(data?.distance_miles)) ? String(data.distance_miles) : "",
+          radius_verified: data?.radius_verified === true,
+          source_thumbnail_url: String(data?.source_thumbnail_url || "").trim(),
+          source_image_url: String(data?.source_image_url || "").trim(),
+          analysis_confidence: Number.isFinite(Number(data?.confidence)) ? String(data.confidence) : "",
+          store_extraction_confidence: String(data?.store_extraction_confidence || "").trim(),
+        };
+        const resolvedBusinessName = resolveOnlineDealBusinessName({
+          draft: nextDraft,
+          analyzeData: data,
+          sourceUrl: sourceUrlFromAnalysis,
+        });
+        return {
+          ...nextDraft,
+          submitted_store_name_raw: normalizeDraftText(nextDraft.submitted_store_name_raw) || resolvedBusinessName,
+          display_subtitle: resolvedBusinessName,
+        };
+      });
 
       setOnlineLocalDealWarnings(extractedWarnings);
       setHasAnalyzedOnlineLocalDealUrl(true);
       setAnalyzedOnlineLocalDealSourceUrl(String(data?.source_url || sourceUrl || "").trim());
+      setOnlineLocalDealAnalyzeData(data);
 
       if (data?.store_extraction_confidence === "high") {
         console.info("ANALYZE_DEAL_URL_STORE_EXTRACTED", {
@@ -14844,31 +14973,11 @@ export default function App() {
       setOnlineLocalDealError(message);
       setHasAnalyzedOnlineLocalDealUrl(false);
       setAnalyzedOnlineLocalDealSourceUrl("");
+      setOnlineLocalDealAnalyzeData(null);
       setOnlineLocalDealWarnings([]);
     } finally {
       setIsAnalyzingOnlineLocalDealUrl(false);
     }
-  };
-
-  const resolveOnlineDealStoreId = () => {
-    // Store ID is now OPTIONAL - we don't require it to be set
-    // If a matched canonical store exists, use it; otherwise, store_id will be null
-    const selectedStoreId = String(selectedStore?.id || "").trim();
-    if (selectedStoreId) return selectedStoreId;
-
-    const followedStoreId = String(followedStoreIds?.[0] || "").trim();
-    if (followedStoreId) return followedStoreId;
-
-    const nearbyStoreId = String(nearbyStores?.[0]?.id || "").trim();
-    if (nearbyStoreId) return nearbyStoreId;
-
-    return "";
-  };
-
-  const mapOnlineDealTypeToDealKind = (dealType) => {
-    if (["grocery", "retail", "restaurant"].includes(dealType)) return "item_sale";
-    if (["local_service", "event", "online_but_locally_usable"].includes(dealType)) return "promotion";
-    return "unknown";
   };
 
   const handleSubmitOnlineLocalDeal = async () => {
@@ -14885,7 +14994,6 @@ export default function App() {
     const displayTitle = normalizeDraftText(onlineLocalDealDraft.display_title);
     const businessName = normalizeDraftText(onlineLocalDealDraft.business_name);
     const saleTerms = normalizeDraftText(onlineLocalDealDraft.sale_terms);
-    const resolvedStoreId = resolveOnlineDealStoreId();
     const draftVisibilityType = normalizeDraftText(onlineLocalDealDraft.deal_visibility_type) || "local_radius_only";
     const draftLocalRelevanceType = normalizeDraftText(onlineLocalDealDraft.local_relevance_type) || "online_but_locally_usable";
     const reviewedAsOnlineUsable =
@@ -14914,11 +15022,24 @@ export default function App() {
     }
 
     const submittedStoreName = normalizeDraftText(onlineLocalDealDraft.submitted_store_name_raw);
-    const finalStoreName = businessName || submittedStoreName;
+    const finalStoreName = resolveOnlineDealBusinessName({
+      draft: onlineLocalDealDraft,
+      analyzeData: onlineLocalDealAnalyzeData,
+      sourceUrl,
+    });
+
+    console.info("USER_ONLINE_DEAL_BUSINESS_NAME_RESOLVED", {
+      user_id: currentUserProfile?.id || null,
+      source_url: sourceUrl || null,
+      resolved_business_name: finalStoreName || null,
+      manually_entered_name: submittedStoreName || null,
+      extracted_business_name: businessName || null,
+    });
+
     if (!finalStoreName) {
       const message = "We need a store or business name so shoppers know where this deal came from.";
       setOnlineLocalDealError(message);
-      console.info("USER_ONLINE_DEAL_SUBMIT_BLOCKED_MISSING_STORE_NAME", {
+      console.info("USER_ONLINE_DEAL_SUBMIT_BLOCKED_MISSING_BUSINESS_NAME", {
         user_id: currentUserProfile?.id || null,
         source_url: sourceUrl || null,
       });
@@ -14955,33 +15076,26 @@ export default function App() {
       }
 
       const insertPayload = {
-        store_id: resolvedStoreId || null,
-        posted_by: currentUserProfile.id,
-        deal_kind: mapOnlineDealTypeToDealKind(normalizeDraftText(onlineLocalDealDraft.deal_type)),
-        deal_scope: "storewide",
-        promotion_type: "unknown",
-        product_name: displayTitle,
-        category: normalizeDraftText(onlineLocalDealDraft.deal_type) || "other",
+        submitted_by: currentUserProfile.id,
+        source_url: sourceUrl,
+        source_name: normalizeDraftText(onlineLocalDealAnalyzeData?.source_name) || getReadableDomainFromSourceUrl(sourceUrl) || null,
+        business_name: finalStoreName,
+        submitted_store_name_raw: submittedStoreName || null,
         display_title: displayTitle,
         display_subtitle: finalStoreName,
-        business_name: businessName || submittedStoreName || null,
-        submitted_store_name_raw: submittedStoreName || null,
         sale_terms: saleTerms || null,
         sale_price: parseOptionalNumber(onlineLocalDealDraft.sale_price),
         regular_price: parseOptionalNumber(onlineLocalDealDraft.regular_price),
         discount_amount: parseOptionalNumber(onlineLocalDealDraft.discount_amount),
         discount_percent: parseOptionalNumber(onlineLocalDealDraft.discount_percent),
         expires_at: normalizeDraftText(onlineLocalDealDraft.expires_at) || null,
-        status: "needs_confirmation",
-        needs_review: true,
-        ai_confidence: 0,
-        source: "user_submitted_online",
-        source_url: sourceUrl,
+        deal_type: normalizeDraftText(onlineLocalDealDraft.deal_type) || null,
         local_relevance_type: draftLocalRelevanceType,
         deal_visibility_type: draftVisibilityType,
         detected_city: normalizeDraftText(onlineLocalDealDraft.detected_city) || null,
         detected_state_abbr: normalizeDraftText(onlineLocalDealDraft.detected_state_abbr).toUpperCase() || null,
         detected_state_name: normalizeDraftText(onlineLocalDealDraft.detected_state_name) || null,
+        detected_location_text: normalizeDraftText(onlineLocalDealAnalyzeData?.detected_location_text) || null,
         verified_latitude: parseOptionalNumber(onlineLocalDealDraft.verified_latitude),
         verified_longitude: parseOptionalNumber(onlineLocalDealDraft.verified_longitude),
         verified_place_name: normalizeDraftText(onlineLocalDealDraft.verified_place_name) || null,
@@ -14990,14 +15104,20 @@ export default function App() {
         radius_verified: onlineLocalDealDraft.radius_verified === true,
         source_thumbnail_url: normalizeDraftText(onlineLocalDealDraft.source_thumbnail_url) || null,
         source_image_url: normalizeDraftText(onlineLocalDealDraft.source_image_url) || null,
+        status: "needs_confirmation",
+        availability_status: "needs_confirmation",
+        needs_review: true,
         deal_feed_source: "user_submitted_online",
-        proof_photo_url: proofPhotoUrl || "",
       };
 
+      if (proofPhotoUrl) {
+        insertPayload.proof_photo_url = proofPhotoUrl;
+      }
+
       const { data: insertedRows, error: insertError } = await supabase
-        .from("deal_posts")
+        .from(DEAL_TABLE_SOURCE_ONLINE)
         .insert([insertPayload])
-        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, business_name, sale_price, regular_price, discount_percent, discount_amount, sale_terms, source_url, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, deal_feed_source, expires_at, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
+        .select("*")
         .limit(1);
 
       if (insertError) {
@@ -15012,15 +15132,15 @@ export default function App() {
           if (insertedDealId && next.some((row) => String(row?.id || "").trim() === insertedDealId)) {
             return next;
           }
-          return [{ ...insertedDeal, deal_feed_source: "user_submitted_online" }, ...next];
+          return [normalizeOnlineDealPostForHome(insertedDeal), ...next];
         });
       }
 
       console.info("USER_ONLINE_DEAL_SUBMIT_ALLOWED_WITHOUT_FOLLOW", {
         user_id: String(currentUserProfile?.id || "").trim() || null,
         source_url: sourceUrl,
-        has_followed_store: Boolean(resolvedStoreId),
-        store_id: resolvedStoreId || null,
+        has_followed_store: false,
+        store_id: null,
       });
 
       console.info("USER_ONLINE_DEAL_VISIBILITY_CLASSIFIED", {
@@ -15041,14 +15161,14 @@ export default function App() {
         source_url: sourceUrl,
         has_photo_proof: Boolean(proofPhotoUrl),
         store_name: finalStoreName || null,
-        store_id: resolvedStoreId || null,
+        store_id: null,
       });
 
       closeOnlineLocalDealModal();
     } catch (submitError) {
       const message = submitError?.message || "Could not submit online local deal right now.";
       setOnlineLocalDealError(message);
-      console.warn("USER_SUBMITTED_URL_DEAL_SAVE_ERROR", {
+      console.warn("USER_ONLINE_DEAL_SAVE_ERROR", {
         message,
       });
     } finally {
@@ -15090,7 +15210,10 @@ export default function App() {
   const getLocalRelevanceLabel = (deal) => {
     const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
     const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
-    if (visibilityType === "national_online" || visibilityType === "online_but_locally_usable") {
+    if (visibilityType === "national_online") {
+      return "National online";
+    }
+    if (visibilityType === "online_but_locally_usable") {
       return "Online / usable locally";
     }
     if (relevanceType === "local_store_deal") return "Local store deal";
@@ -15466,7 +15589,7 @@ export default function App() {
 
     try {
       let query = supabase
-        .from("deal_posts")
+        .from(DEAL_TABLE_SOURCE_PHOTO)
         .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, business_name, sale_price, regular_price, discount_percent, discount_amount, sale_terms, source_url, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, deal_feed_source, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
         .in("status", ["active", "needs_confirmation", "ended", "expired", "flagged"])
         .order("created_at", { ascending: false })
@@ -15485,7 +15608,11 @@ export default function App() {
       }
 
       const rows = Array.isArray(data) ? data : [];
-      setDealPosts(rows);
+      setDealPosts(rows.map((row) => ({
+        ...row,
+        deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
+        deal_feed_source: String(row?.deal_feed_source || "user_posted"),
+      })));
 
       if (!rows.length) {
         if (!followedIds.length && selectedStoreId) {
@@ -15548,7 +15675,7 @@ export default function App() {
       try {
         if (normalizedNearbyStoreIds.length > 0) {
           const { data, error } = await supabase
-            .from("deal_posts")
+            .from(DEAL_TABLE_SOURCE_PHOTO)
             .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, business_name, sale_price, regular_price, discount_percent, discount_amount, sale_terms, source_url, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, deal_feed_source, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
             .in("status", ["active", "needs_confirmation"])
             .in("store_id", normalizedNearbyStoreIds)
@@ -15565,6 +15692,7 @@ export default function App() {
             distance_miles: toOptionalFiniteNumber(row?.distance_miles),
             store_latitude: toOptionalFiniteNumber(row?.store_latitude),
             store_longitude: toOptionalFiniteNumber(row?.store_longitude),
+            deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
             deal_feed_source: String(row?.deal_feed_source || "user_posted"),
           }));
         }
@@ -15583,6 +15711,23 @@ export default function App() {
         ...row,
         deal_feed_source: String(row?.deal_feed_source || "user_posted"),
       }));
+
+      let onlineDealRows = [];
+      try {
+        const { data, error } = await supabase
+          .from(DEAL_TABLE_SOURCE_ONLINE)
+          .select("id, submitted_by, source_url, source_name, business_name, submitted_store_name_raw, display_title, display_subtitle, sale_terms, sale_price, regular_price, discount_amount, discount_percent, expires_at, deal_type, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, detected_location_text, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, proof_photo_url, status, availability_status, needs_review, confirmation_count, still_active_count, expired_count, source_unavailable_count, no_longer_exists_count, wrong_location_count, flag_count, last_checked_at, last_verified_at, ended_at, deal_feed_source, created_at, updated_at")
+          .in("status", ["active", "needs_confirmation", "ended"])
+          .order("created_at", { ascending: false })
+          .limit(60);
+
+        if (error) throw error;
+        onlineDealRows = (Array.isArray(data) ? data : []).map(normalizeOnlineDealPostForHome);
+      } catch (onlineDealsError) {
+        console.warn("LANDING_ONLINE_DEAL_LOAD_ERROR_NON_BLOCKING", {
+          error: serializeErrorForLog(onlineDealsError),
+        });
+      }
 
       let discoveredRows = [];
       let discoverErrorMessage = null;
@@ -15694,6 +15839,7 @@ export default function App() {
               deal_url: String(deal?.deal_url || sourceUrl || "").trim() || null,
               source_thumbnail_url: sourceThumbnailUrl || null,
               source_image_url: sourceImageUrl || null,
+              deal_table_source: DEAL_TABLE_SOURCE_APP_IDENTIFIED,
               image_url: null,
               thumbnail_url: null,
               proof_photo_url: isAppIdentified ? null : proofPhotoUrl || null,
@@ -15737,12 +15883,13 @@ export default function App() {
         }
       }
 
-      const mergedRows = [...userPostedRows, ...discoveredRows];
+      const mergedRows = [...userPostedRows, ...onlineDealRows, ...discoveredRows];
 
       setHomeDeals(mergedRows);
 
       console.info("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
         user_posted_count: userPostedRows.length,
+        online_submitted_count: onlineDealRows.length,
         app_identified_count: discoveredRows.length,
         merged_count: mergedRows.length,
       });
@@ -16073,7 +16220,7 @@ export default function App() {
       };
 
       const { data: insertedDealRows, error: insertError } = await supabase
-        .from("deal_posts")
+        .from(DEAL_TABLE_SOURCE_PHOTO)
         .insert([insertPayload])
         .select("id")
         .limit(1);
@@ -17085,6 +17232,39 @@ export default function App() {
     return data;
   };
 
+  const submitOnlineDealConfirmation = async (onlineDealPostId, actionType, note = null) => {
+    if (!onlineDealPostId || !actionType) {
+      throw new Error("onlineDealPostId and actionType are required.");
+    }
+
+    const validActions = [
+      "still_active",
+      "used_this_deal",
+      "expired",
+      "deal_ended",
+      "source_unavailable",
+      "no_longer_exists",
+      "wrong_location",
+      "wrong_business",
+      "flag_review",
+    ];
+    if (!validActions.includes(actionType)) {
+      throw new Error(`Invalid actionType: ${actionType}`);
+    }
+
+    const { data, error } = await supabase.rpc("submit_online_deal_confirmation", {
+      p_online_deal_post_id: onlineDealPostId,
+      p_action_type: actionType,
+      p_note: note || null,
+    });
+
+    if (error) {
+      throw new Error(`Failed to submit online deal confirmation: ${error.message}`);
+    }
+
+    return data;
+  };
+
   const logDealPointsSchemaFollowUpNote = (missingColumns) => {
     const missing = Array.isArray(missingColumns) ? missingColumns.filter(Boolean) : [];
     if (!missing.length) return;
@@ -17290,11 +17470,25 @@ export default function App() {
     { key: "wrong_item_store", label: "Wrong item/store", actionType: "wrong_item", note: "home-card: wrong item/store" },
   ];
 
+  const ONLINE_HOME_DEAL_CARD_ACTIONS = [
+    { key: "open_deal", label: "Open deal", actionType: "open_deal", note: "home-card: open deal" },
+    { key: "used_this_deal", label: "I used this deal", actionType: "used_this_deal", note: "home-card: used this deal" },
+    { key: "still_active", label: "Still active", actionType: "still_active", note: "home-card: still active" },
+    { key: "expired", label: "Expired", actionType: "expired", note: "home-card: expired" },
+    { key: "deal_ended", label: "Deal ended", actionType: "deal_ended", note: "home-card: deal ended" },
+    { key: "source_unavailable", label: "Source unavailable", actionType: "source_unavailable", note: "home-card: source unavailable" },
+    { key: "no_longer_exists", label: "Deal no longer exists", actionType: "no_longer_exists", note: "home-card: no longer exists" },
+    { key: "wrong_location", label: "Wrong location/business", actionType: "wrong_location", note: "home-card: wrong location or business" },
+    { key: "flag_review", label: "Flag for review", actionType: "flag_review", note: "home-card: flag review" },
+  ];
+
   const handleHomeDealCardActionTap = async (dealPost, actionConfig) => {
+    const dealTableSource = String(dealPost?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
+    const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
     const dealPostId = String(dealPost?.id || "").trim();
     const actionType = String(actionConfig?.actionType || "").trim();
     const actionLabel = String(actionConfig?.label || actionType || "action").trim();
-    const ackKey = `${dealPostId}:${actionType}`;
+    const ackKey = `${dealTableSource}:${dealPostId}:${actionType}`;
 
     console.info("DEAL_CARD_ACTION_TAP", {
       deal_post_id: dealPostId || null,
@@ -17305,6 +17499,11 @@ export default function App() {
 
     if (!dealPostId || !actionType) {
       setToast({ message: "This deal action is unavailable right now.", type: "error" });
+      return;
+    }
+
+    if (isOnlineDealPost && actionType === "open_deal") {
+      handleOpenHomeDealSource(dealPost);
       return;
     }
 
@@ -17345,7 +17544,7 @@ export default function App() {
       return;
     }
 
-    if (!canConfirmDealPost(dealPost, actionType)) {
+    if (!isOnlineDealPost && !canConfirmDealPost(dealPost, actionType)) {
       setToast({ message: "You cannot submit this update for this deal.", type: "warning" });
       return;
     }
@@ -17361,28 +17560,40 @@ export default function App() {
     }));
 
     try {
-      const rpcResult = await submitDealPostConfirmation(
-        dealPostId,
-        actionType,
-        actionConfig?.note || null
-      );
+      const rpcResult = isOnlineDealPost
+        ? await submitOnlineDealConfirmation(
+          dealPostId,
+          actionType,
+          actionConfig?.note || null
+        )
+        : await submitDealPostConfirmation(
+          dealPostId,
+          actionType,
+          actionConfig?.note || null
+        );
 
       const updatedDeal = Array.isArray(rpcResult)
         ? (rpcResult[0] || null)
         : (rpcResult && typeof rpcResult === "object" ? rpcResult : null);
 
       if (updatedDeal?.id) {
+        const normalizedUpdatedDeal = isOnlineDealPost
+          ? normalizeOnlineDealPostForHome(updatedDeal)
+          : { ...updatedDeal };
+
         setHomeDeals((prev) => (prev || []).map((row) => (
           String(row?.id || "") === String(updatedDeal.id)
-            ? { ...row, ...updatedDeal }
+            ? { ...row, ...normalizedUpdatedDeal }
             : row
         )));
 
-        setDealPosts((prev) => (prev || []).map((row) => (
-          String(row?.id || "") === String(updatedDeal.id)
-            ? { ...row, ...updatedDeal }
-            : row
-        )));
+        if (!isOnlineDealPost) {
+          setDealPosts((prev) => (prev || []).map((row) => (
+            String(row?.id || "") === String(updatedDeal.id)
+              ? { ...row, ...updatedDeal }
+              : row
+          )));
+        }
       }
 
       await loadHomeFeedDeals();
@@ -22504,12 +22715,14 @@ export default function App() {
                     background: "#cffafe",
                     border: "#67e8f9",
                   });
-                  trustBadges.push({
-                    label: "Needs shopper confirmation",
-                    color: "#92400e",
-                    background: "#fef3c7",
-                    border: "#fcd34d",
-                  });
+                  if (badge?.label && badge.label !== "Submitted by shopper") {
+                    trustBadges.push({
+                      label: badge.label,
+                      color: badge.color,
+                      background: badge.background,
+                      border: badge.border,
+                    });
+                  }
                   if (hasPhotoProof) {
                     trustBadges.push({
                       label: "Photo verified",
@@ -22547,14 +22760,14 @@ export default function App() {
                 }
 
                 const dealPostId = String(deal?.id || "").trim();
+                const dealTableSource = String(deal?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
+                const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
                 const isUserPostedDeal = feedSource === "user_posted" || feedSource === "user_submitted_online";
                 const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
-                const isQuickActionAvailable = Boolean(primaryHomeDealAction) && isRealHomeDealPost;
-                const actionAckKey = isQuickActionAvailable
-                  ? `${dealPostId}:${String(primaryHomeDealAction?.actionType || "").trim()}`
-                  : "";
-                const isActionAcked = isQuickActionAvailable ? Boolean(homeDealActionAckByKey[actionAckKey]) : false;
-                const isActionBusy = isQuickActionAvailable ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
+                const actionConfigs = isRealHomeDealPost
+                  ? (isOnlineDealPost ? ONLINE_HOME_DEAL_CARD_ACTIONS : [primaryHomeDealAction].filter(Boolean))
+                  : [];
+                const isActionBusy = isRealHomeDealPost ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
 
                 return (
                   <div
@@ -22663,32 +22876,42 @@ export default function App() {
                           ) : null}
                         </div>
 
-                        {isQuickActionAvailable ? (
+                        {actionConfigs.length > 0 ? (
                           <div style={{ marginTop: 8 }}>
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleHomeDealCardActionTap(deal, primaryHomeDealAction);
-                              }}
-                              disabled={isActionBusy || isActionAcked}
-                              style={{
-                                ...cleanPillButton,
-                                width: "auto",
-                                minHeight: 30,
-                                marginBottom: 0,
-                                padding: "0 10px",
-                                fontSize: 11,
-                                fontWeight: 700,
-                                border: "1px solid #bbf7d0",
-                                boxShadow: "none",
-                                background: isActionAcked ? "#dcfce7" : "#f0fdf4",
-                                color: "#166534",
-                                opacity: isActionBusy ? 0.75 : 1,
-                              }}
-                            >
-                              {isActionBusy ? "Submitting..." : (isActionAcked ? "Submitted" : "Used this deal")}
-                            </button>
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              {actionConfigs.map((actionConfig) => {
+                                const actionType = String(actionConfig?.actionType || "").trim();
+                                const actionAckKey = `${dealTableSource}:${dealPostId}:${actionType}`;
+                                const isActionAcked = Boolean(homeDealActionAckByKey[actionAckKey]);
+                                return (
+                                  <button
+                                    key={`${dealPostId}:${actionConfig.key}`}
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      handleHomeDealCardActionTap(deal, actionConfig);
+                                    }}
+                                    disabled={isActionBusy || isActionAcked}
+                                    style={{
+                                      ...cleanPillButton,
+                                      width: "auto",
+                                      minHeight: 30,
+                                      marginBottom: 0,
+                                      padding: "0 10px",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      border: "1px solid #bbf7d0",
+                                      boxShadow: "none",
+                                      background: isActionAcked ? "#dcfce7" : "#f8fafc",
+                                      color: "#166534",
+                                      opacity: isActionBusy ? 0.75 : 1,
+                                    }}
+                                  >
+                                    {isActionBusy ? "Submitting..." : (isActionAcked ? "Submitted" : actionConfig.label)}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         ) : null}
                       </div>
@@ -22881,6 +23104,7 @@ export default function App() {
                     setOnlineLocalDealDraft((prev) => ({ ...prev, source_url: nextValue }));
                     setHasAnalyzedOnlineLocalDealUrl(false);
                     setAnalyzedOnlineLocalDealSourceUrl("");
+                    setOnlineLocalDealAnalyzeData(null);
                     setOnlineLocalDealWarnings([]);
                   }}
                 />
@@ -22920,43 +23144,30 @@ export default function App() {
                   }
                 />
 
-                {onlineLocalDealDraft.store_extraction_confidence === "high" ? (
-                  <div>
-                    <label style={styles.itemRequestFieldLabel}>Store or business name</label>
-                    <div style={{ ...styles.itemRequestModalInput, background: "#f0fdf4", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <span style={{ flex: 1, color: "#15803d" }}>{onlineLocalDealDraft.business_name}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOnlineLocalDealDraft((prev) => ({ ...prev, store_extraction_confidence: "manual_edit" }))
-                        }
-                        style={{ background: "none", border: "none", cursor: "pointer", color: "#0284c7", fontSize: 12, fontWeight: 600, padding: "0 8px" }}
-                      >
-                        Edit
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    <label style={styles.itemRequestFieldLabel}>Store or business name</label>
+                <div>
+                  <label style={styles.itemRequestFieldLabel}>Store or business name</label>
+                  {hasAnalyzedOnlineLocalDealUrl && !getAnalyzedStoreNameCandidate(onlineLocalDealAnalyzeData) ? (
                     <p style={{ fontSize: 12, color: "#666", marginBottom: 8 }}>
-                      We need a store or business name so shoppers know where this deal came from.
+                      We could not identify the business name automatically. Type it below.
                     </p>
-                    <input
-                      style={styles.itemRequestModalInput}
-                      placeholder="Example: Walmart, Local Pizza Shop"
-                      value={onlineLocalDealDraft.business_name || onlineLocalDealDraft.submitted_store_name_raw}
-                      onChange={(e) => {
-                        const nextValue = e.target.value;
-                        setOnlineLocalDealDraft((prev) => ({
-                          ...prev,
-                          submitted_store_name_raw: nextValue,
-                          business_name: "",
-                        }));
-                      }}
-                    />
-                  </div>
-                )}
+                  ) : null}
+                  <p style={{ fontSize: 12, color: "#666", marginBottom: 8 }}>
+                    We need a store or business name so shoppers know where this deal came from.
+                  </p>
+                  <input
+                    style={styles.itemRequestModalInput}
+                    placeholder="Example: Walmart, Local Pizza Shop"
+                    value={onlineLocalDealDraft.submitted_store_name_raw}
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setOnlineLocalDealDraft((prev) => ({
+                        ...prev,
+                        submitted_store_name_raw: nextValue,
+                        store_extraction_confidence: prev.store_extraction_confidence === "high" ? "manual_edit" : prev.store_extraction_confidence,
+                      }));
+                    }}
+                  />
+                </div>
 
                 <label style={styles.itemRequestFieldLabel}>Additional details (optional)</label>
                 <textarea
