@@ -16,9 +16,11 @@ const MIN_RADIUS_MILES = 1;
 const MAX_RADIUS_MILES = 100;
 const DEFAULT_CACHE_TTL_HOURS = 12;
 const CACHE_TABLE = "deal_discovery_cache";
+const DEAL_DISCOVERY_CACHE_VERSION = "radius_verified_v3";
 
 const DEAL_SEARCH_PROVIDER = (Deno.env.get("DEAL_SEARCH_PROVIDER") || "serpapi").trim().toLowerCase();
 const SERPAPI_API_KEY = (Deno.env.get("SERPAPI_API_KEY") || "").trim();
+const GOOGLE_PLACES_API_KEY = (Deno.env.get("GOOGLE_PLACES_API_KEY") || "").trim();
 const configuredCacheTtlHours = Number((Deno.env.get("DEAL_DISCOVERY_CACHE_TTL_HOURS") || "").trim());
 const CACHE_TTL_HOURS = Number.isFinite(configuredCacheTtlHours) && configuredCacheTtlHours > 0
   ? configuredCacheTtlHours
@@ -97,6 +99,14 @@ type DealRecord = {
   thumbnail_url?: string;
   proof_photo_url?: string | null;
   local_relevance_type?: LocalRelevanceType;
+  radius_verified?: boolean;
+  distance_miles?: number | null;
+  verified_latitude?: number | null;
+  verified_longitude?: number | null;
+  verified_place_name?: string | null;
+  verified_address?: string | null;
+  proximity_label?: string;
+  radius_reject_reason?: string | null;
   deal_display_mode?: DealDisplayMode;
   price_confidence?: PriceConfidence;
   found_at: string;
@@ -125,13 +135,51 @@ type DealClassification = {
   isNationallyUsableOnlineDeal: boolean;
 };
 
+type RequestedLocalityContext = {
+  raw_location_name: string;
+  requested_city: string;
+  requested_state_name: string;
+  requested_state_abbr: string;
+  requested_country: string;
+  latitude: number;
+  longitude: number;
+  radius_miles: number;
+};
+
+type LocalityClassification = {
+  local_relevance_type: LocalRelevanceType;
+  reject_reason?: "wrong_state" | "wrong_city" | "generic_directory" | "missing_source_url";
+  reason: string;
+  isNationallyUsableOnlineDeal: boolean;
+  isDirectoryLike: boolean;
+  requested_state_abbr: string;
+  requested_city: string;
+};
+
 type DealQualitySummary = {
-  raw_count: number;
-  kept_count: number;
-  rejected_nonlocal_count: number;
-  rejected_weak_generic_count: number;
-  price_cleaned_count: number;
-  by_local_relevance_type: Record<string, number>;
+  total_candidates: number;
+  returned_count: number;
+  rejected_wrong_state_count: number;
+  rejected_wrong_city_count: number;
+  rejected_generic_count: number;
+  rejected_out_of_radius_count: number;
+  rejected_unverified_distance_count: number;
+  returned_radius_verified_count: number;
+  returned_online_usable_count: number;
+  returned_by_local_relevance_type: Record<string, number>;
+  requested_radius_miles: number;
+  requested_state_abbr: string;
+  requested_city: string;
+};
+
+type RadiusVerificationResult = {
+  radius_verified: boolean;
+  verified_latitude: number | null;
+  verified_longitude: number | null;
+  verified_place_name: string | null;
+  verified_address: string | null;
+  distance_miles: number | null;
+  radius_reject_reason: string | null;
 };
 
 const STATE_NAME_TO_ABBREVIATION: Record<string, string> = {
@@ -196,6 +244,49 @@ const STATE_ABBREVIATION_TO_NAME: Record<string, string> = Object.entries(STATE_
   {} as Record<string, string>,
 );
 
+const CITY_STATE_REJECT_MAP: Record<string, string> = {
+  chesapeake: "VA",
+  "virginia beach": "VA",
+  lynnhaven: "VA",
+  miami: "FL",
+  orlando: "FL",
+  tampa: "FL",
+  jacksonville: "FL",
+  york: "SC",
+  columbia: "SC",
+  charleston: "SC",
+  dallas: "TX",
+  houston: "TX",
+  austin: "TX",
+  "san antonio": "TX",
+  "los angeles": "CA",
+  "san diego": "CA",
+  "las vegas": "NV",
+  phoenix: "AZ",
+  "new york": "NY",
+  chicago: "IL",
+  atlanta: "GA",
+  seattle: "WA",
+  denver: "CO",
+};
+
+const STATE_ABBREVIATION_PATTERN = "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC";
+const CITY_STATE_ABBR_PATTERN = new RegExp(`\\b([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+)*)\\s*,?\\s*(${STATE_ABBREVIATION_PATTERN})\\b`, "g");
+const ADDRESS_STATE_ABBR_PATTERN = new RegExp(`\\b\\d{1,6}\\s+[A-Za-z0-9.'-]+(?:\\s+[A-Za-z0-9.'-]+){0,6},\\s*[A-Za-z.'-]+(?:\\s+[A-Za-z.'-]+){0,3},\\s*(${STATE_ABBREVIATION_PATTERN})\\b`, "g");
+const GENERIC_DIRECTORY_TERMS = /\bdirectory\b|\blisting\b|\blocal listings\b|\bmap\b|\byellow pages\b|\bbusiness listing\b|\bhours\b|\breviews\b/i;
+const BROAD_NATIONAL_DEAL_SITES = [
+  "retailmenot.com",
+  "coupons.com",
+  "slickdeals.net",
+  "thekrazycouponlady.com",
+  "groupon.com",
+  "offers.com",
+  "dealnews.com",
+  "rakuten.com",
+  "honey.com",
+];
+const RUN_LOCALITY_GUARD_SELF_TESTS = (Deno.env.get("DISCOVER_LOCAL_DEALS_LOCALITY_GUARD_SELF_TEST") || "").trim().toLowerCase() === "true";
+
 const NATIONAL_ONLINE_DEAL_TERMS = [
   /\bonline only\b/i,
   /\bonline deal\b/i,
@@ -215,9 +306,163 @@ const RESTAURANT_TERMS = /\brestaurant|dining|takeout|delivery|pizza|burger|cafe
 const SERVICE_TERMS = /\bservice|repair|installation|cleaning|salon|spa|hvac|plumbing|auto service|tire|oil change|pet care|laundry\b/i;
 const EVENT_TERMS = /\bevent|concert|festival|ticket|admission|show|museum|zoo|aquarium|theme park|class|workshop|tour\b/i;
 const STORE_TERMS = /\bweekly ad|flyer|in-store|storewide|retail|grocery|supermarket|market|warehouse|outlet|coupon|sale|clearance|markdown|pickup|local coupon|near me|deal\b/i;
+const LOCAL_PHYSICAL_RELEVANCE_TYPES = new Set<LocalRelevanceType>([
+  "local_physical_deal",
+  "local_store_deal",
+  "local_restaurant_deal",
+  "local_service_deal",
+  "local_event_deal",
+]);
+
+const WRONG_LOCALITY_PATTERN = /\bchesapeake\b|\bvirginia\s+beach\b|\blynnhaven\b|\byork\s*,?\s*sc\b|\bmiami\s*,?\s*fl\b|\borlando\s*,?\s*fl\b|\bcolumbia\s*,?\s*sc\b|\bcharleston\s*,?\s*sc\b|\btampa\s*,?\s*fl\b|\bdallas\s*,?\s*tx\b|\bhouston\s*,?\s*tx\b|\baustin\s*,?\s*tx\b|\blos angeles\s*,?\s*ca\b|\bsan diego\s*,?\s*ca\b|\blas vegas\s*,?\s*nv\b|\bphoenix\s*,?\s*az\b/i;
+
+function isLocalPhysicalRelevanceType(value: string): boolean {
+  return LOCAL_PHYSICAL_RELEVANCE_TYPES.has(value as LocalRelevanceType);
+}
+
+function calculateDistanceMiles(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number | null {
+  if (
+    !Number.isFinite(lat1) ||
+    !Number.isFinite(lon1) ||
+    !Number.isFinite(lat2) ||
+    !Number.isFinite(lon2)
+  ) {
+    return null;
+  }
+
+  const earthRadiusMiles = 3958.8;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+
+  return earthRadiusMiles * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function extractStateAbbrFromAddress(value: string): string {
+  const normalized = normalizeText(value);
+  if (!normalized) return "";
+
+  for (const match of normalized.matchAll(CITY_STATE_ABBR_PATTERN)) {
+    const stateToken = String(match[2] || "").toUpperCase();
+    if (STATE_ABBREVIATION_TO_NAME[stateToken]) return stateToken;
+  }
+
+  for (const [stateName, abbr] of Object.entries(STATE_NAME_TO_ABBREVIATION)) {
+    if (new RegExp(`\\b${escapeRegex(stateName)}\\b`, "i").test(normalized)) {
+      return abbr;
+    }
+  }
+
+  return "";
+}
+
+function containsWrongLocalityPattern(text: string, requestedStateAbbr: string): boolean {
+  const lower = text.toLowerCase();
+  if (!WRONG_LOCALITY_PATTERN.test(lower)) return false;
+
+  if (!requestedStateAbbr) return true;
+  const explicitMentions = extractMentionedStateTokens(lower);
+  if (explicitMentions.some((token) => token !== requestedStateAbbr)) {
+    return true;
+  }
+
+  for (const [city, mappedState] of Object.entries(CITY_STATE_REJECT_MAP)) {
+    if (mappedState === requestedStateAbbr) continue;
+    if (new RegExp(`\\b${escapeRegex(city)}\\b`, "i").test(lower)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function buildDealIdentityTokens(
+  deal: {
+    businessName: string;
+    sourceName: string;
+    title: string;
+    sourceUrl: string;
+  },
+  requestedContext: RequestedLocalityContext,
+): string[] {
+  const stopWords = new Set([
+    "deal",
+    "deals",
+    "coupon",
+    "coupons",
+    "weekly",
+    "ad",
+    "sale",
+    "savings",
+    "offer",
+    "offers",
+    "local",
+    "near",
+    "best",
+    "top",
+    "store",
+    "market",
+    "grocery",
+    "restaurant",
+    "service",
+    "event",
+  ]);
+
+  for (const token of String(requestedContext.requested_city || "").toLowerCase().split(/\s+/)) {
+    if (token) stopWords.add(token);
+  }
+  if (requestedContext.requested_state_abbr) {
+    stopWords.add(requestedContext.requested_state_abbr.toLowerCase());
+  }
+
+  const sourceHost = normalizeText(deal.sourceUrl).toLowerCase();
+  const hostPrimaryToken = sourceHost
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .split(/[/?#]/)[0]
+    .split(".")
+    .filter(Boolean)[0] || "";
+
+  const rawTokens = `${deal.businessName} ${deal.sourceName} ${deal.title} ${hostPrimaryToken}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/g)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 4 && !stopWords.has(part));
+
+  return Array.from(new Set(rawTokens)).slice(0, 12);
+}
+
+function isLikelyGenericDirectoryWithoutLocalBusinessSignal(text: string, sourceUrl: string): boolean {
+  const combined = `${text} ${sourceUrl}`.toLowerCase();
+  const isDirectoryLike = GENERIC_DIRECTORY_TERMS.test(combined);
+  const hasLocalBusinessSignal = /\bstore\b|\bmarket\b|\boutlet\b|\bgrocery\b|\brestaurant\b|\bcafe\b|\bdeli\b|\bpharmacy\b|\bhardware\b|\bauto\b|\bshop\b/i.test(combined);
+  return isDirectoryLike && !hasLocalBusinessSignal;
+}
 
 function getTextForClassification(values: Array<string | undefined>): string {
   return values.filter(Boolean).join(" ").trim();
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeCityToken(value: string): string {
+  return normalizeText(value)
+    .toLowerCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function normalizeStateNameOrAbbreviation(value: string): string | undefined {
@@ -276,42 +521,292 @@ function extractMentionedCities(value: string): string[] {
   return Array.from(mentioned);
 }
 
-function isNationallyUsableOnlineDeal(value: string): boolean {
-  return NATIONAL_ONLINE_DEAL_TERMS.some((pattern) => pattern.test(value));
+function buildRequestedLocalityContext(input: {
+  locationName: string;
+  latitude: number | null | undefined;
+  longitude: number | null | undefined;
+  radiusMiles: number | null | undefined;
+}): RequestedLocalityContext {
+  const raw_location_name = normalizeText(input.locationName);
+  const lower = raw_location_name.toLowerCase();
+  const locationParts = raw_location_name
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const requested_city = normalizeCityToken(locationParts[0] || "");
+  let requested_state_name = "";
+  let requested_state_abbr = "";
+
+  for (const part of locationParts) {
+    const normalizedPart = part.toLowerCase();
+    const directAbbr = normalizeStateNameOrAbbreviation(part);
+    if (directAbbr) {
+      requested_state_abbr = directAbbr;
+      requested_state_name = STATE_ABBREVIATION_TO_NAME[directAbbr] || "";
+      break;
+    }
+
+    for (const [stateName, abbr] of Object.entries(STATE_NAME_TO_ABBREVIATION)) {
+      if (new RegExp(`\\b${escapeRegex(stateName)}\\b`, "i").test(normalizedPart)) {
+        requested_state_name = stateName;
+        requested_state_abbr = abbr;
+        break;
+      }
+    }
+    if (requested_state_abbr) break;
+  }
+
+  return {
+    raw_location_name,
+    requested_city,
+    requested_state_name,
+    requested_state_abbr,
+    requested_country: /\bunited states\b|\busa\b|\bus\b/i.test(lower) ? "united states" : "",
+    latitude: Number.isFinite(input.latitude) ? Number(input.latitude) : 0,
+    longitude: Number.isFinite(input.longitude) ? Number(input.longitude) : 0,
+    radius_miles: Number.isFinite(input.radiusMiles) ? Number(input.radiusMiles) : DEFAULT_RADIUS_MILES,
+  };
 }
 
-function isDirectoryLikePage(value: string, sourceUrl: string): boolean {
-  const lower = `${value} ${sourceUrl}`.toLowerCase();
-  return /\bdirectory\b|\byellow pages\b|\byelp\b|\bmapquest\b|\bbusiness listing\b|\blocations?\b|\bhours\b|\breviews?\b|\bchamber of commerce\b|\bnearby\b/.test(lower);
-}
+function extractCityStateMentions(text: string): Array<{ city: string; state: string }> {
+  const mentions: Array<{ city: string; state: string }> = [];
 
-function isDealLanguagePresent(value: string): boolean {
-  return hasDealLanguage(value);
-}
+  for (const match of text.matchAll(CITY_STATE_ABBR_PATTERN)) {
+    mentions.push({ city: normalizeCityToken(match[1] || ""), state: String(match[2] || "").toUpperCase() });
+  }
 
-function isClearlyNonLocalResult(
-  value: string,
-  sourceUrl: string,
-  requestedState: string | undefined,
-  mentionedStates: string[],
-  isDirectoryLike: boolean,
-  hasDealLanguageValue: boolean,
-): boolean {
-  if (!sourceUrl) return true;
-  if (isDirectoryLike && !hasDealLanguageValue) return true;
-
-  if (requestedState) {
-    const otherStates = mentionedStates.filter((state) => state !== requestedState);
-    if (otherStates.length > 0 && !isNationallyUsableOnlineDeal(value)) {
-      return true;
+  for (const [stateName, abbr] of Object.entries(STATE_NAME_TO_ABBREVIATION)) {
+    const pattern = new RegExp(`\\b([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+)*)\\s*,?\\s*${escapeRegex(stateName)}\\b`, "ig");
+    for (const match of text.matchAll(pattern)) {
+      mentions.push({ city: normalizeCityToken(match[1] || ""), state: abbr });
     }
   }
 
-  if (!hasDealLanguageValue && !isNationallyUsableOnlineDeal(value)) {
-    return true;
+  return mentions;
+}
+
+function extractMentionedStateTokens(text: string): string[] {
+  const tokens = new Set<string>();
+  const lower = text.toLowerCase();
+
+  for (const [stateName, abbr] of Object.entries(STATE_NAME_TO_ABBREVIATION)) {
+    const escaped = stateName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`, "i").test(lower)) tokens.add(abbr);
   }
 
-  return false;
+  for (const match of text.matchAll(CITY_STATE_ABBR_PATTERN)) {
+    tokens.add(String(match[2] || "").toUpperCase());
+  }
+
+  for (const match of text.matchAll(ADDRESS_STATE_ABBR_PATTERN)) {
+    tokens.add(String(match[1] || "").toUpperCase());
+  }
+
+  return Array.from(tokens);
+}
+
+function isNationallyUsableKeyword(text: string): boolean {
+  return /\bnationwide\b|\bonline\b|\bonline only\b|\ball stores\b|\ball locations\b|\bshipping\b|\bships to\b|\bnational\b|\bvalid online\b/i.test(text);
+}
+
+function isGenericDirectoryPage(text: string, sourceUrl: string): boolean {
+  const combined = `${text} ${sourceUrl}`.toLowerCase();
+  const hasDirectoryTerms = GENERIC_DIRECTORY_TERMS.test(combined);
+  const hasDealSpecificSignal = /\bweekly ad\b|\bpromo code\b|\bbuy one\b|\bbogo\b|\bclearance\b|\bexpires\b|\bvalid through\b/i.test(combined);
+  return hasDirectoryTerms && !hasDealSpecificSignal;
+}
+
+function isBroadNationalDealSite(urlValue: string): boolean {
+  try {
+    const host = new URL(urlValue).hostname.replace(/^www\./i, "").toLowerCase();
+    return BROAD_NATIONAL_DEAL_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+  } catch {
+    return false;
+  }
+}
+
+function isLocationSpecificFromUrl(urlValue: string): boolean {
+  const lower = normalizeText(urlValue).toLowerCase();
+  if (!lower) return false;
+  return /\/(?:city|store|stores|location|locations|deals|coupons)\//i.test(lower) || /\b(miami|orlando|tampa|jacksonville|york|columbia|charleston|dallas|houston|austin|san-antonio|los-angeles|san-diego|las-vegas|phoenix|new-york|chicago|atlanta|seattle|denver)\b/i.test(lower);
+}
+
+function mentionsKnownBadCityState(text: string, requestedState: string): { city: string; state: string } | null {
+  const lower = text.toLowerCase();
+  for (const [city, state] of Object.entries(CITY_STATE_REJECT_MAP)) {
+    if (state === requestedState) continue;
+    const cityPattern = new RegExp(`\\b${escapeRegex(city)}\\b`, "i");
+    const stateName = (STATE_ABBREVIATION_TO_NAME[state] || "").toLowerCase();
+    const statePattern = new RegExp(`\\b${escapeRegex(state)}\\b|\\b${escapeRegex(stateName)}\\b`, "i");
+    if (cityPattern.test(lower) && statePattern.test(lower)) {
+      return { city: normalizeCityToken(city), state };
+    }
+  }
+  return null;
+}
+
+function classifyDealLocalityStrict(deal: Record<string, unknown>, requestedLocality: RequestedLocalityContext): LocalityClassification {
+  const title = normalizeText(deal.display_title || deal.title || deal.product_name || deal.productName);
+  const subtitle = normalizeText(deal.display_subtitle || deal.subtitle || deal.sale_terms);
+  const saleTerms = normalizeText(deal.sale_terms || deal.display_subtitle || deal.subtitle);
+  const businessName = normalizeText(deal.business_name || deal.store_name);
+  const storeName = normalizeText(deal.store_name || deal.business_name);
+  const sourceName = normalizeText(deal.source_name || deal.business_name || deal.store_name);
+  const sourceUrl = normalizeText(deal.source_url || deal.deal_url);
+  const dealUrl = normalizeText(deal.deal_url || deal.source_url);
+  const combinedText = getTextForClassification([title, subtitle, saleTerms, businessName, storeName, sourceName, sourceUrl, dealUrl]);
+  const requestedState = requestedLocality.requested_state_abbr;
+  const requestedCity = normalizeCityToken(requestedLocality.requested_city);
+  const mentionedStates = extractMentionedStateTokens(combinedText);
+  const cityStateMentions = extractCityStateMentions(combinedText);
+  const knownBadCityState = mentionsKnownBadCityState(combinedText, requestedState);
+  const isNational = isNationallyUsableKeyword(combinedText);
+  const isDirectoryLike = isGenericDirectoryPage(combinedText, sourceUrl);
+  const sourceIsBroadNational = isBroadNationalDealSite(sourceUrl);
+  const locationSpecificByUrl = isLocationSpecificFromUrl(sourceUrl) || isLocationSpecificFromUrl(dealUrl);
+  const hasExplicitLocationSignal = cityStateMentions.length > 0 || Boolean(knownBadCityState);
+
+  if (!sourceUrl) {
+    return {
+      local_relevance_type: "nonlocal_reject",
+      reject_reason: "missing_source_url",
+      reason: "missing_source_url",
+      isNationallyUsableOnlineDeal: false,
+      isDirectoryLike,
+      requested_state_abbr: requestedState,
+      requested_city: requestedCity,
+    };
+  }
+
+  if (requestedState && mentionedStates.some((state) => state !== requestedState)) {
+    if (!(isNational && !hasExplicitLocationSignal && !locationSpecificByUrl)) {
+      return {
+        local_relevance_type: "nonlocal_reject",
+        reject_reason: "wrong_state",
+        reason: "wrong_state",
+        isNationallyUsableOnlineDeal: false,
+        isDirectoryLike,
+        requested_state_abbr: requestedState,
+        requested_city: requestedCity,
+      };
+    }
+  }
+
+  if (requestedState) {
+    const wrongCityWithWrongState = cityStateMentions.find((mention) => {
+      if (mention.state === requestedState) return false;
+      if (!requestedCity) return true;
+      return mention.city !== requestedCity;
+    });
+    if (wrongCityWithWrongState && !(isNational && !locationSpecificByUrl)) {
+      return {
+        local_relevance_type: "nonlocal_reject",
+        reject_reason: requestedCity && wrongCityWithWrongState.city !== requestedCity ? "wrong_city" : "wrong_state",
+        reason: requestedCity && wrongCityWithWrongState.city !== requestedCity ? "wrong_city" : "wrong_state",
+        isNationallyUsableOnlineDeal: false,
+        isDirectoryLike,
+        requested_state_abbr: requestedState,
+        requested_city: requestedCity,
+      };
+    }
+  }
+
+  if (knownBadCityState && !(isNational && !locationSpecificByUrl)) {
+    return {
+      local_relevance_type: "nonlocal_reject",
+      reject_reason: requestedCity && knownBadCityState.city !== requestedCity ? "wrong_city" : "wrong_state",
+      reason: requestedCity && knownBadCityState.city !== requestedCity ? "wrong_city" : "wrong_state",
+      isNationallyUsableOnlineDeal: false,
+      isDirectoryLike,
+      requested_state_abbr: requestedState,
+      requested_city: requestedCity,
+    };
+  }
+
+  if (isDirectoryLike && !hasExplicitLocationSignal && !(sourceIsBroadNational && !locationSpecificByUrl)) {
+    return {
+      local_relevance_type: "nonlocal_reject",
+      reject_reason: "generic_directory",
+      reason: "generic_directory",
+      isNationallyUsableOnlineDeal: false,
+      isDirectoryLike,
+      requested_state_abbr: requestedState,
+      requested_city: requestedCity,
+    };
+  }
+
+  if (isNational && !hasExplicitLocationSignal && !locationSpecificByUrl) {
+    return {
+      local_relevance_type: "online_but_locally_usable",
+      reason: "nationally_usable_online_offer",
+      isNationallyUsableOnlineDeal: true,
+      isDirectoryLike,
+      requested_state_abbr: requestedState,
+      requested_city: requestedCity,
+    };
+  }
+
+  return {
+    local_relevance_type: /restaurant|dining|takeout|delivery|pizza|burger|cafe|coffee|bistro|eatery|deli|bakery|bar|grill/i.test(combinedText)
+      ? "local_restaurant_deal"
+      : /service|repair|installation|cleaning|salon|spa|hvac|plumbing|auto service|tire|oil change|pet care|laundry/i.test(combinedText)
+        ? "local_service_deal"
+        : /event|concert|festival|ticket|admission|show|museum|zoo|aquarium|theme park|class|workshop|tour/i.test(combinedText)
+          ? "local_event_deal"
+          : /weekly ad|flyer|in-store|storewide|retail|grocery|supermarket|market|warehouse|outlet|coupon|sale|clearance|markdown|pickup|local coupon|near me|deal/i.test(combinedText)
+            ? "local_store_deal"
+            : "local_physical_deal",
+    reason: "local_signal",
+    isNationallyUsableOnlineDeal: false,
+    isDirectoryLike,
+    requested_state_abbr: requestedState,
+    requested_city: requestedCity,
+  };
+}
+
+function runLocalityGuardSelfTests(): void {
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: "Kailua-Kona, Hawaii, United States",
+    latitude: 19.64,
+    longitude: -155.9969,
+    radiusMiles: 20,
+  });
+  const candidates = [
+    "Miami, FL Deals, Coupons & Discounts",
+    "Bargain City Grocery | York SC",
+    "York, SC grocery deals",
+    "Florida restaurant coupons",
+    "Orlando weekly ad",
+  ];
+
+  const results = candidates.map((title) => {
+    const classification = classifyDealLocalityStrict(
+      {
+        display_title: title,
+        display_subtitle: title,
+        sale_terms: title,
+        business_name: "Synthetic",
+        store_name: "Synthetic",
+        source_name: "Synthetic",
+        source_url: "https://example.com/deals",
+        deal_url: "https://example.com/deals",
+      },
+      requestedLocality,
+    );
+    return {
+      title,
+      rejected: classification.local_relevance_type === "nonlocal_reject",
+      reject_reason: classification.reject_reason || null,
+    };
+  });
+
+  console.info("DISCOVER_LOCAL_DEALS_SELF_TEST", {
+    requested_state_abbr: requestedLocality.requested_state_abbr,
+    requested_city: requestedLocality.requested_city,
+    all_rejected: results.every((row) => row.rejected),
+    results,
+  });
 }
 
 function classifyLocalRelevance(input: {
@@ -329,107 +824,249 @@ function classifyLocalRelevance(input: {
     input.sourceUrl,
     input.dealUrl,
   ]);
-  const requestedState = extractMentionedStates(input.locationName)[0];
-  const mentionedStates = extractMentionedStates(combinedText);
-  const mentionedCities = extractMentionedCities(combinedText);
-  const hasDealLanguageValue = isDealLanguagePresent(combinedText);
-  const isDirectoryLike = isDirectoryLikePage(combinedText, input.sourceUrl);
-  const nationalOnline = isNationallyUsableOnlineDeal(combinedText);
-  const clearlyNonLocal = isClearlyNonLocalResult(
-    combinedText,
-    input.sourceUrl,
-    requestedState,
-    mentionedStates,
-    isDirectoryLike,
-    hasDealLanguageValue,
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: input.locationName,
+    latitude: 0,
+    longitude: 0,
+    radiusMiles: DEFAULT_RADIUS_MILES,
+  });
+  const strictClassification = classifyDealLocalityStrict(
+    {
+      display_title: input.title,
+      display_subtitle: input.snippet,
+      business_name: input.sourceName,
+      source_url: input.sourceUrl,
+      deal_url: input.dealUrl,
+      sale_terms: input.snippet,
+      store_name: input.sourceName,
+      source_name: input.sourceName,
+    },
+    requestedLocality,
   );
 
-  if (!input.sourceUrl) {
-    return {
-      localRelevanceType: "nonlocal_reject",
-      reason: "missing_source_url",
-      isClearlyNonLocal: true,
-      isWeakGeneric: true,
-      isNationallyUsableOnlineDeal: false,
-    };
-  }
-
-  if (clearlyNonLocal) {
-    return {
-      localRelevanceType: "nonlocal_reject",
-      reason: isDirectoryLike && !hasDealLanguageValue ? "directory_without_offer" : "different_state_or_generic_result",
-      isClearlyNonLocal: true,
-      isWeakGeneric: !hasDealLanguageValue || isDirectoryLike,
-      isNationallyUsableOnlineDeal: nationalOnline,
-    };
-  }
-
-  if (nationalOnline) {
-    return {
-      localRelevanceType: "online_but_locally_usable",
-      reason: "nationally_usable_online_offer",
-      isClearlyNonLocal: false,
-      isWeakGeneric: false,
-      isNationallyUsableOnlineDeal: true,
-    };
-  }
-
-  const lower = combinedText.toLowerCase();
-  const hasRestaurantCue = RESTAURANT_TERMS.test(lower);
-  const hasServiceCue = SERVICE_TERMS.test(lower);
-  const hasEventCue = EVENT_TERMS.test(lower);
-  const hasStoreCue = STORE_TERMS.test(lower);
-  const requestedLocationMatch = input.locationName && lower.includes(input.locationName.toLowerCase().split(",")[0].trim());
-  const hasLocalCityCue = mentionedCities.some((city) => input.locationName.toLowerCase().includes(city.toLowerCase()) || lower.includes(city.toLowerCase()));
-  const hasStateCue = Boolean(requestedState) && mentionedStates.includes(requestedState);
-
-  if (hasRestaurantCue) {
-    return {
-      localRelevanceType: "local_restaurant_deal",
-      reason: "restaurant_or_dining_offer",
-      isClearlyNonLocal: false,
-      isWeakGeneric: false,
-      isNationallyUsableOnlineDeal: false,
-    };
-  }
-
-  if (hasServiceCue) {
-    return {
-      localRelevanceType: "local_service_deal",
-      reason: "service_offer",
-      isClearlyNonLocal: false,
-      isWeakGeneric: false,
-      isNationallyUsableOnlineDeal: false,
-    };
-  }
-
-  if (hasEventCue) {
-    return {
-      localRelevanceType: "local_event_deal",
-      reason: "event_or_admission_offer",
-      isClearlyNonLocal: false,
-      isWeakGeneric: false,
-      isNationallyUsableOnlineDeal: false,
-    };
-  }
-
-  if (hasStoreCue || requestedLocationMatch || hasLocalCityCue || hasStateCue) {
-    return {
-      localRelevanceType: hasStoreCue ? "local_store_deal" : "local_physical_deal",
-      reason: hasStoreCue ? "store_or_coupon_language" : "local_location_signal",
-      isClearlyNonLocal: false,
-      isWeakGeneric: false,
-      isNationallyUsableOnlineDeal: false,
-    };
-  }
-
   return {
-    localRelevanceType: "nonlocal_reject",
-    reason: "generic_without_local_signal",
-    isClearlyNonLocal: false,
-    isWeakGeneric: true,
-    isNationallyUsableOnlineDeal: false,
+    localRelevanceType: strictClassification.local_relevance_type,
+    reason: strictClassification.reason || (isNationallyUsableOnlineDeal(combinedText) ? "nationally_usable_online_offer" : "local_signal"),
+    isClearlyNonLocal: strictClassification.local_relevance_type === "nonlocal_reject",
+    isWeakGeneric: strictClassification.local_relevance_type === "nonlocal_reject" || strictClassification.isDirectoryLike,
+    isNationallyUsableOnlineDeal: strictClassification.isNationallyUsableOnlineDeal,
   };
+}
+
+function isNationallyUsableOnlineDeal(value: string): boolean {
+  return NATIONAL_ONLINE_DEAL_TERMS.some((pattern) => pattern.test(value));
+}
+
+async function verifyDealPlaceWithinRadius(
+  deal: Record<string, unknown>,
+  requestedContext: RequestedLocalityContext,
+): Promise<RadiusVerificationResult> {
+  const fallback: RadiusVerificationResult = {
+    radius_verified: false,
+    verified_latitude: null,
+    verified_longitude: null,
+    verified_place_name: null,
+    verified_address: null,
+    distance_miles: null,
+    radius_reject_reason: "unverified_distance",
+  };
+
+  if (!GOOGLE_PLACES_API_KEY) {
+    return { ...fallback, radius_reject_reason: "google_places_unconfigured" };
+  }
+
+  if (!Number.isFinite(requestedContext.latitude) || !Number.isFinite(requestedContext.longitude)) {
+    return { ...fallback, radius_reject_reason: "missing_request_coordinates" };
+  }
+
+  const businessName = normalizeText(deal.business_name || deal.store_name || deal.source_name);
+  const sourceName = normalizeText(deal.source_name || deal.store_name || deal.business_name);
+  const title = normalizeText(deal.display_title || deal.title || deal.product_name || deal.productName);
+  const subtitle = normalizeText(deal.display_subtitle || deal.subtitle || deal.sale_terms);
+  const sourceUrl = normalizeText(deal.source_url || deal.deal_url);
+  const combinedText = `${title} ${subtitle} ${businessName} ${sourceName} ${sourceUrl}`.trim();
+  const requestedState = requestedContext.requested_state_abbr;
+  const identityTokens = buildDealIdentityTokens(
+    {
+      businessName: businessName || "",
+      sourceName: sourceName || "",
+      title: title || "",
+      sourceUrl: sourceUrl || "",
+    },
+    requestedContext,
+  );
+
+  if (!businessName && !sourceName && !title) {
+    return { ...fallback, radius_reject_reason: "missing_business_identity" };
+  }
+
+  if (containsWrongLocalityPattern(combinedText, requestedState)) {
+    return { ...fallback, radius_reject_reason: "wrong_city_or_state_pattern" };
+  }
+
+  if (isLikelyGenericDirectoryWithoutLocalBusinessSignal(combinedText, sourceUrl)) {
+    return { ...fallback, radius_reject_reason: "generic_directory_unverified" };
+  }
+
+  const queryParts = [
+    businessName || sourceName || title,
+    requestedContext.requested_city,
+    requestedContext.requested_state_abbr,
+    "deal coupon weekly ad",
+  ].filter(Boolean);
+  const query = queryParts.join(" ").trim();
+
+  if (!query) {
+    return { ...fallback, radius_reject_reason: "empty_place_query" };
+  }
+
+  console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_START", {
+    deal_id: String(deal.id || "").trim() || null,
+    query_preview: truncate(query, 160),
+    requested_city: requestedContext.requested_city,
+    requested_state_abbr: requestedContext.requested_state_abbr,
+    radius_miles: requestedContext.radius_miles,
+  });
+
+  try {
+    const searchParams = new URLSearchParams({
+      query,
+      location: `${requestedContext.latitude},${requestedContext.longitude}`,
+      region: "us",
+      key: GOOGLE_PLACES_API_KEY,
+    });
+
+    if (requestedContext.radius_miles <= 31) {
+      const radiusMeters = Math.floor(requestedContext.radius_miles * 1609.34);
+      searchParams.set("radius", String(Math.max(1600, radiusMeters)));
+    }
+
+    const response = await fetch(`https://maps.googleapis.com/maps/api/place/textsearch/json?${searchParams.toString()}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_FAILED", {
+        deal_id: String(deal.id || "").trim() || null,
+        reason: "google_places_http_error",
+        status: response.status,
+      });
+      return { ...fallback, radius_reject_reason: "google_places_http_error" };
+    }
+
+    const status = normalizeText((payload as Record<string, unknown>)?.status).toUpperCase();
+    if (status && status !== "OK" && status !== "ZERO_RESULTS") {
+      console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_FAILED", {
+        deal_id: String(deal.id || "").trim() || null,
+        reason: "google_places_status_error",
+        google_status: status,
+      });
+      return { ...fallback, radius_reject_reason: "google_places_status_error" };
+    }
+
+    const results = Array.isArray((payload as Record<string, unknown>)?.results)
+      ? (payload as Record<string, unknown>).results as Array<Record<string, unknown>>
+      : [];
+
+    if (!results.length) {
+      console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_FAILED", {
+        deal_id: String(deal.id || "").trim() || null,
+        reason: "no_place_match",
+      });
+      return { ...fallback, radius_reject_reason: "no_place_match" };
+    }
+
+    let bestInRadius: RadiusVerificationResult | null = null;
+    let sawWrongState = false;
+    let sawDistanceOutsideRadius = false;
+    let sawPlaceNameMismatch = false;
+
+    for (const result of results.slice(0, 6)) {
+      const geometry = (result.geometry || {}) as Record<string, unknown>;
+      const location = (geometry.location || {}) as Record<string, unknown>;
+      const verifiedLatitude = toFiniteNumber(location.lat);
+      const verifiedLongitude = toFiniteNumber(location.lng);
+      const formattedAddress = normalizeText(result.formatted_address);
+      const placeName = normalizeText(result.name || businessName || sourceName || title);
+
+      const distanceMiles = calculateDistanceMiles(
+        requestedContext.latitude,
+        requestedContext.longitude,
+        Number(verifiedLatitude),
+        Number(verifiedLongitude),
+      );
+
+      const placeStateAbbr = extractStateAbbrFromAddress(formattedAddress);
+      if (requestedState && placeStateAbbr && placeStateAbbr !== requestedState) {
+        sawWrongState = true;
+        continue;
+      }
+
+      if (!Number.isFinite(distanceMiles)) continue;
+
+      if (identityTokens.length > 0) {
+        const placeText = `${placeName} ${formattedAddress}`.toLowerCase();
+        const overlap = identityTokens.filter((token) => placeText.includes(token));
+        if (overlap.length === 0) {
+          sawPlaceNameMismatch = true;
+          continue;
+        }
+      }
+
+      if (distanceMiles > requestedContext.radius_miles) {
+        sawDistanceOutsideRadius = true;
+        continue;
+      }
+
+      const candidate: RadiusVerificationResult = {
+        radius_verified: true,
+        verified_latitude: verifiedLatitude,
+        verified_longitude: verifiedLongitude,
+        verified_place_name: placeName || null,
+        verified_address: formattedAddress || null,
+        distance_miles: Number(distanceMiles.toFixed(2)),
+        radius_reject_reason: null,
+      };
+
+      if (!bestInRadius || Number(candidate.distance_miles || Infinity) < Number(bestInRadius.distance_miles || Infinity)) {
+        bestInRadius = candidate;
+      }
+    }
+
+    if (bestInRadius) {
+      console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_SUCCESS", {
+        deal_id: String(deal.id || "").trim() || null,
+        distance_miles: bestInRadius.distance_miles,
+        verified_place_name: bestInRadius.verified_place_name,
+      });
+      return bestInRadius;
+    }
+
+    const rejectReason = sawWrongState
+      ? "wrong_state"
+      : sawDistanceOutsideRadius
+        ? "out_of_radius"
+        : sawPlaceNameMismatch
+          ? "place_name_mismatch"
+        : "unverified_distance";
+
+    console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_FAILED", {
+      deal_id: String(deal.id || "").trim() || null,
+      reason: rejectReason,
+    });
+
+    return { ...fallback, radius_reject_reason: rejectReason };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.info("DISCOVER_LOCAL_DEALS_RADIUS_VERIFICATION_FAILED", {
+      deal_id: String(deal.id || "").trim() || null,
+      reason: "google_places_request_failed",
+      message,
+    });
+    return { ...fallback, radius_reject_reason: "google_places_request_failed" };
+  }
 }
 
 function cleanPriceFields(deal: DealRecord): {
@@ -527,29 +1164,39 @@ function stripRetailCreativeFields(deal: DealRecord): DealRecord {
   };
 }
 
-function finalizeDealRecords(
+async function finalizeDealRecords(
   deals: DealRecord[],
   input: {
     locationName: string;
     latitude: number;
     longitude: number;
+    radiusMiles: number;
   },
   limit: number,
-): {
+): Promise<{
   deals: DealRecord[];
   summary: DealQualitySummary;
-} {
+}> {
   console.info("DISCOVER_LOCAL_DEALS_CLASSIFICATION_START", {
     input_location_name: input.locationName,
     input_latitude: input.latitude,
     input_longitude: input.longitude,
+    input_radius_miles: input.radiusMiles,
     candidate_count: deals.length,
   });
 
+  const requestedLocality = buildRequestedLocalityContext(input);
+  console.info("DISCOVER_LOCAL_DEALS_LOCALITY_CONTEXT", requestedLocality);
+
   const finalizedDeals: DealRecord[] = [];
   const countsByType: Record<string, number> = {};
-  let rejectedNonlocalCount = 0;
-  let rejectedWeakGenericCount = 0;
+  let rejectedWrongStateCount = 0;
+  let rejectedWrongCityCount = 0;
+  let rejectedGenericDirectoryCount = 0;
+  let rejectedOutOfRadiusCount = 0;
+  let rejectedUnverifiedDistanceCount = 0;
+  let returnedRadiusVerifiedCount = 0;
+  let returnedOnlineUsableCount = 0;
   let priceCleanedCount = 0;
 
   for (const rawDeal of deals) {
@@ -560,9 +1207,10 @@ function finalizeDealRecords(
     const title = stripHtml(normalizeText(rawDeal.display_title || rawDeal.product_name || rawDeal.store_name));
     const subtitle = stripHtml(normalizeText(rawDeal.display_subtitle || rawDeal.sale_terms));
     const sourceName = stripHtml(normalizeText(rawDeal.source_name || rawDeal.business_name || rawDeal.store_name));
+    const combinedText = `${title} ${subtitle} ${sourceName} ${sourceUrl} ${dealUrl}`.trim();
 
     if (!sourceUrl || !dealUrl) {
-      rejectedWeakGenericCount += 1;
+      rejectedGenericDirectoryCount += 1;
       console.info("DISCOVER_LOCAL_DEALS_REJECT_WEAK_GENERIC", {
         id: rawDeal.id,
         reason: "missing_source_url",
@@ -581,25 +1229,43 @@ function finalizeDealRecords(
     });
 
     if (classification.localRelevanceType === "nonlocal_reject") {
-      if (classification.isClearlyNonLocal) {
-        rejectedNonlocalCount += 1;
-        console.info("DISCOVER_LOCAL_DEALS_REJECT_NONLOCAL", {
+      if (classification.reason === "wrong_state") {
+        rejectedWrongStateCount += 1;
+        console.info("DISCOVER_LOCAL_DEALS_WRONG_STATE_REJECT", {
           id: rawDeal.id,
-          reason: classification.reason,
+          title,
+          source_url: sourceUrl,
+        });
+      } else if (classification.reason === "wrong_city") {
+        rejectedWrongCityCount += 1;
+        console.info("DISCOVER_LOCAL_DEALS_WRONG_CITY_REJECT", {
+          id: rawDeal.id,
           title,
           source_url: sourceUrl,
         });
       } else {
-        rejectedWeakGenericCount += 1;
-        console.info("DISCOVER_LOCAL_DEALS_REJECT_WEAK_GENERIC", {
+        rejectedGenericDirectoryCount += 1;
+        console.info("DISCOVER_LOCAL_DEALS_GENERIC_DIRECTORY_REJECT", {
           id: rawDeal.id,
-          reason: classification.reason,
           title,
           source_url: sourceUrl,
         });
       }
+      console.info("DISCOVER_LOCAL_DEALS_REJECT_NONLOCAL", {
+        id: rawDeal.id,
+        reason: classification.reason,
+        title,
+        source_url: sourceUrl,
+      });
       continue;
     }
+
+    console.info("DISCOVER_LOCAL_DEALS_LOCALITY_GUARD_PASSED", {
+      id: rawDeal.id,
+      title,
+      source_url: sourceUrl,
+      local_relevance_type: classification.localRelevanceType,
+    });
 
     const cleanedPrices = cleanPriceFields({
       ...rawDeal,
@@ -622,6 +1288,67 @@ function finalizeDealRecords(
       proof_photo_url: rawDeal.deal_feed_source === "app_identified" ? null : priceCleanedDeal.proof_photo_url || null,
     });
 
+    const isLocalPhysicalDeal = isLocalPhysicalRelevanceType(classification.localRelevanceType);
+    const isOnlineLocallyUsable = classification.localRelevanceType === "online_but_locally_usable";
+
+    let radiusVerification: RadiusVerificationResult = {
+      radius_verified: false,
+      verified_latitude: null,
+      verified_longitude: null,
+      verified_place_name: null,
+      verified_address: null,
+      distance_miles: null,
+      radius_reject_reason: null,
+    };
+
+    let proximityLabel = "";
+
+    if (isLocalPhysicalDeal) {
+      radiusVerification = await verifyDealPlaceWithinRadius(
+        {
+          ...normalizedDeal,
+          local_relevance_type: classification.localRelevanceType,
+        },
+        requestedLocality,
+      );
+
+      if (!radiusVerification.radius_verified) {
+        const rejectReason = String(radiusVerification.radius_reject_reason || "unverified_distance");
+        if (rejectReason === "wrong_state") {
+          rejectedWrongStateCount += 1;
+        } else if (rejectReason === "wrong_city") {
+          rejectedWrongCityCount += 1;
+        } else if (rejectReason === "out_of_radius") {
+          rejectedOutOfRadiusCount += 1;
+          console.info("DISCOVER_LOCAL_DEALS_REJECT_OUT_OF_RADIUS", {
+            id: rawDeal.id,
+            title,
+            source_url: sourceUrl,
+            radius_reject_reason: rejectReason,
+          });
+        } else {
+          rejectedUnverifiedDistanceCount += 1;
+          console.info("DISCOVER_LOCAL_DEALS_REJECT_UNVERIFIED_DISTANCE", {
+            id: rawDeal.id,
+            title,
+            source_url: sourceUrl,
+            radius_reject_reason: rejectReason,
+          });
+        }
+        continue;
+      }
+
+      returnedRadiusVerifiedCount += 1;
+      proximityLabel = `Within ${Number(radiusVerification.distance_miles || 0).toFixed(1)} mi`;
+    } else if (isOnlineLocallyUsable) {
+      if (containsWrongLocalityPattern(combinedText, requestedLocality.requested_state_abbr)) {
+        rejectedWrongStateCount += 1;
+        continue;
+      }
+      returnedOnlineUsableCount += 1;
+      proximityLabel = "Online / usable locally";
+    }
+
     if (cleanedPrices.wasCleaned) {
       priceCleanedCount += 1;
       console.info("DISCOVER_LOCAL_DEALS_PRICE_CLEANED", {
@@ -634,6 +1361,14 @@ function finalizeDealRecords(
     finalizedDeals.push({
       ...normalizedDeal,
       local_relevance_type: classification.localRelevanceType,
+      radius_verified: isLocalPhysicalDeal ? true : false,
+      distance_miles: isLocalPhysicalDeal ? radiusVerification.distance_miles : null,
+      verified_latitude: isLocalPhysicalDeal ? radiusVerification.verified_latitude : null,
+      verified_longitude: isLocalPhysicalDeal ? radiusVerification.verified_longitude : null,
+      verified_place_name: isLocalPhysicalDeal ? radiusVerification.verified_place_name : null,
+      verified_address: isLocalPhysicalDeal ? radiusVerification.verified_address : null,
+      proximity_label: proximityLabel || (isOnlineLocallyUsable ? "Online / usable locally" : ""),
+      radius_reject_reason: null,
       deal_display_mode: buildDealDisplayMode(normalizedDeal),
       price_confidence: normalizedDeal.price_confidence || cleanedPrices.deal.price_confidence || "unknown",
       proof_photo_url: null,
@@ -661,24 +1396,44 @@ function finalizeDealRecords(
   }
 
   console.info("DISCOVER_LOCAL_DEALS_FINAL_QUALITY_COUNTS", {
-    raw_count: deals.length,
-    kept_count: finalizedDeals.length,
-    rejected_nonlocal_count: rejectedNonlocalCount,
-    rejected_weak_generic_count: rejectedWeakGenericCount,
+    total_candidates: deals.length,
+    returned_count: finalizedDeals.length,
+    rejected_wrong_state_count: rejectedWrongStateCount,
+    rejected_wrong_city_count: rejectedWrongCityCount,
+    rejected_generic_count: rejectedGenericDirectoryCount,
+    rejected_out_of_radius_count: rejectedOutOfRadiusCount,
+    rejected_unverified_distance_count: rejectedUnverifiedDistanceCount,
+    returned_radius_verified_count: returnedRadiusVerifiedCount,
+    returned_online_usable_count: returnedOnlineUsableCount,
     price_cleaned_count: priceCleanedCount,
-    by_local_relevance_type: countsByType,
+    returned_by_local_relevance_type: countsByType,
+    requested_radius_miles: requestedLocality.radius_miles,
+    requested_state_abbr: requestedLocality.requested_state_abbr,
+    requested_city: requestedLocality.requested_city,
   });
+
+  const summary: DealQualitySummary = {
+    total_candidates: deals.length,
+    returned_count: finalizedDeals.length,
+    rejected_wrong_state_count: rejectedWrongStateCount,
+    rejected_wrong_city_count: rejectedWrongCityCount,
+    rejected_generic_count: rejectedGenericDirectoryCount,
+    rejected_out_of_radius_count: rejectedOutOfRadiusCount,
+    rejected_unverified_distance_count: rejectedUnverifiedDistanceCount,
+    returned_radius_verified_count: returnedRadiusVerifiedCount,
+    returned_online_usable_count: returnedOnlineUsableCount,
+    returned_by_local_relevance_type: countsByType,
+    requested_radius_miles: requestedLocality.radius_miles,
+    requested_state_abbr: requestedLocality.requested_state_abbr,
+    requested_city: requestedLocality.requested_city,
+  };
+
+  console.info("DISCOVER_LOCAL_DEALS_QUALITY_SUMMARY", summary);
+  console.info("DISCOVER_LOCAL_DEALS_RADIUS_QUALITY_SUMMARY", summary);
 
   return {
     deals: dedupeDeals(finalizedDeals, limit),
-    summary: {
-      raw_count: deals.length,
-      kept_count: finalizedDeals.length,
-      rejected_nonlocal_count: rejectedNonlocalCount,
-      rejected_weak_generic_count: rejectedWeakGenericCount,
-      price_cleaned_count: priceCleanedCount,
-      by_local_relevance_type: countsByType,
-    },
+    summary,
   };
 }
 
@@ -1030,6 +1785,7 @@ function buildCacheKey(input: {
   dealCategories: string[];
 }): string {
   const fingerprint = JSON.stringify({
+    version: DEAL_DISCOVERY_CACHE_VERSION,
     latitude: Number(input.latitude.toFixed(3)),
     longitude: Number(input.longitude.toFixed(3)),
     radiusMiles: Number(input.radiusMiles.toFixed(1)),
@@ -1037,7 +1793,7 @@ function buildCacheKey(input: {
     searchTerm: input.searchTerm.toLowerCase(),
     dealCategories: input.dealCategories,
   });
-  return `discover_local_deals:${hashString(fingerprint)}`;
+  return `discover_local_deals:${DEAL_DISCOVERY_CACHE_VERSION}:${hashString(fingerprint)}`;
 }
 
 async function readDealsCache(cacheKey: string): Promise<DealRecord[] | null> {
@@ -1247,6 +2003,12 @@ serve(async (req: Request) => {
     const searchTerm = normalizeText(body.searchTerm);
     const dealCategories = sanitizeDealCategories(body.dealCategories);
     const forceRefresh = toBoolean(body.forceRefresh);
+    const requestedLocality = buildRequestedLocalityContext({
+      locationName,
+      latitude,
+      longitude,
+      radiusMiles,
+    });
 
     const hasValidLatitude = latitude !== null && latitude >= -90 && latitude <= 90;
     const hasValidLongitude = longitude !== null && longitude >= -180 && longitude <= 180;
@@ -1304,6 +2066,14 @@ serve(async (req: Request) => {
       provider: DEAL_SEARCH_PROVIDER,
       cache_enabled: Boolean(supabase),
     });
+    console.info("DISCOVER_LOCAL_DEALS_CACHE_VERSION", {
+      cache_version: DEAL_DISCOVERY_CACHE_VERSION,
+    });
+    console.info("DISCOVER_LOCAL_DEALS_LOCALITY_CONTEXT", requestedLocality);
+
+    if (RUN_LOCALITY_GUARD_SELF_TESTS) {
+      runLocalityGuardSelfTests();
+    }
 
     const query = buildBroadLocalDealQuery({
       locationName,
@@ -1330,12 +2100,13 @@ serve(async (req: Request) => {
     if (!forceRefresh) {
       const cachedDeals = await readDealsCache(cacheKey);
       if (cachedDeals && cachedDeals.length > 0) {
-        const finalCachedResult = finalizeDealRecords(
+        const finalCachedResult = await finalizeDealRecords(
           cachedDeals,
           {
             locationName,
             latitude,
             longitude,
+            radiusMiles,
           },
           limit,
         );
@@ -1438,12 +2209,13 @@ serve(async (req: Request) => {
       }
     }
 
-    const finalDealResult = finalizeDealRecords(
+    const finalDealResult = await finalizeDealRecords(
       googleDeals,
       {
         locationName,
         latitude,
         longitude,
+        radiusMiles,
       },
       limit,
     );

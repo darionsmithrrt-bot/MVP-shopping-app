@@ -117,6 +117,275 @@ const DEAL_MARK_ENDED_POINTS = 2;
 const DEAL_FLAG_REVIEW_POINTS = 1;
 const LOCAL_STORE_RADIUS_MILES = 75;
 const HOME_RADIUS_OPTIONS = [10, 15, 20, 50];
+const LOCALITY_GUARD_STATE_TO_ABBR = {
+  alabama: "AL",
+  alaska: "AK",
+  arizona: "AZ",
+  arkansas: "AR",
+  california: "CA",
+  colorado: "CO",
+  connecticut: "CT",
+  delaware: "DE",
+  florida: "FL",
+  georgia: "GA",
+  hawaii: "HI",
+  idaho: "ID",
+  illinois: "IL",
+  indiana: "IN",
+  iowa: "IA",
+  kansas: "KS",
+  kentucky: "KY",
+  louisiana: "LA",
+  maine: "ME",
+  maryland: "MD",
+  massachusetts: "MA",
+  michigan: "MI",
+  minnesota: "MN",
+  mississippi: "MS",
+  missouri: "MO",
+  montana: "MT",
+  nebraska: "NE",
+  nevada: "NV",
+  "new hampshire": "NH",
+  "new jersey": "NJ",
+  "new mexico": "NM",
+  "new york": "NY",
+  "north carolina": "NC",
+  "north dakota": "ND",
+  ohio: "OH",
+  oklahoma: "OK",
+  oregon: "OR",
+  pennsylvania: "PA",
+  "rhode island": "RI",
+  "south carolina": "SC",
+  "south dakota": "SD",
+  tennessee: "TN",
+  texas: "TX",
+  utah: "UT",
+  vermont: "VT",
+  virginia: "VA",
+  washington: "WA",
+  "west virginia": "WV",
+  wisconsin: "WI",
+  wyoming: "WY",
+  "district of columbia": "DC",
+};
+
+function extractRequestedStateAbbr(locationName) {
+  const normalized = String(locationName || "").trim().toLowerCase();
+  if (!normalized) return "";
+
+  for (const [stateName, abbr] of Object.entries(LOCALITY_GUARD_STATE_TO_ABBR)) {
+    if (normalized.includes(stateName) || new RegExp(`\\b${abbr}\\b`, "i").test(normalized)) {
+      return abbr;
+    }
+  }
+
+  return "";
+}
+
+function filterDiscoveredDealsForRequestedLocality(deals, input) {
+  const requestedStateAbbr = extractRequestedStateAbbr(input?.locationName);
+  const requestedCity = String(input?.locationName || "").trim().toLowerCase().split(/[,/|-]+/)[0].trim();
+  const requestedStateName = Object.entries(LOCALITY_GUARD_STATE_TO_ABBR).find(([, abbr]) => abbr === requestedStateAbbr)?.[0] || "";
+  const requestedRadiusMiles = Number(input?.radiusMiles);
+  const normalizedDeals = Array.isArray(deals) ? deals : [];
+  const localPhysicalTypes = new Set([
+    "local_physical_deal",
+    "local_store_deal",
+    "local_restaurant_deal",
+    "local_service_deal",
+    "local_event_deal",
+  ]);
+  const wrongLocalityPattern = /\bchesapeake\b|\bvirginia\s+beach\b|\blynnhaven\b|\byork\s*,?\s*sc\b|\bmiami\s*,?\s*fl\b|\borlando\s*,?\s*fl\b|\bcolumbia\s*,?\s*sc\b|\bcharleston\s*,?\s*sc\b|\btampa\b|\bdallas\b|\bhouston\b|\baustin\b|\blos angeles\b|\bsan diego\b|\blas vegas\b|\bphoenix\b|\bchicago\b|\batlanta\b|\bseattle\b|\bdenver\b/i;
+
+  console.info("LANDING_CLIENT_RADIUS_GUARD_START", {
+    requested_location_name: String(input?.locationName || "").trim(),
+    requested_state_abbr: requestedStateAbbr,
+    requested_city: requestedCity,
+    latitude: input?.latitude ?? null,
+    longitude: input?.longitude ?? null,
+    radius_miles: input?.radiusMiles ?? null,
+    candidate_count: normalizedDeals.length,
+  });
+
+  const filteredDeals = normalizedDeals.filter((deal, index) => {
+    const feedSource = String(deal?.deal_feed_source || "").trim();
+    if (feedSource !== "app_identified") {
+      return true;
+    }
+
+    const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
+    const distanceMiles = Number(deal?.distance_miles ?? deal?.distanceMiles);
+    const radiusVerified = deal?.radius_verified === true;
+
+    if (String(deal?.local_relevance_type || "").trim() === "nonlocal_reject") {
+      console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+        index,
+        reason: "upstream_nonlocal_reject",
+        deal_id: String(deal?.id || "").trim(),
+      });
+      return false;
+    }
+
+    const combinedText = [
+      deal?.display_title,
+      deal?.display_subtitle,
+      deal?.sale_terms,
+      deal?.source_name,
+      deal?.business_name,
+      deal?.store_name,
+      deal?.source_url,
+      deal?.deal_url,
+    ]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    if (localPhysicalTypes.has(relevanceType)) {
+      if (!radiusVerified) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "radius_not_verified",
+          deal_id: String(deal?.id || "").trim(),
+          local_relevance_type: relevanceType,
+        });
+        return false;
+      }
+
+      if (!Number.isFinite(distanceMiles)) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "distance_missing",
+          deal_id: String(deal?.id || "").trim(),
+          local_relevance_type: relevanceType,
+        });
+        return false;
+      }
+
+      if (Number.isFinite(requestedRadiusMiles) && distanceMiles > requestedRadiusMiles) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "distance_out_of_radius",
+          deal_id: String(deal?.id || "").trim(),
+          local_relevance_type: relevanceType,
+          distance_miles: distanceMiles,
+          requested_radius_miles: requestedRadiusMiles,
+        });
+        return false;
+      }
+
+      return true;
+    }
+
+    if (relevanceType === "online_but_locally_usable") {
+      if (wrongLocalityPattern.test(combinedText)) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "online_wrong_locality_pattern",
+          deal_id: String(deal?.id || "").trim(),
+        });
+        return false;
+      }
+
+      const mentionMatches = [];
+      for (const [stateName, stateAbbr] of Object.entries(LOCALITY_GUARD_STATE_TO_ABBR)) {
+        if (new RegExp(`\\b${stateName.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}\\b`, "i").test(combinedText)) {
+          mentionMatches.push(stateAbbr);
+        }
+      }
+      for (const match of combinedText.matchAll(/\b(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/g)) {
+        mentionMatches.push(String(match[1] || "").toUpperCase());
+      }
+
+      if (requestedStateAbbr && mentionMatches.some((stateAbbr) => stateAbbr !== requestedStateAbbr)) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "online_wrong_state",
+          deal_id: String(deal?.id || "").trim(),
+          requested_state_abbr: requestedStateAbbr,
+        });
+        return false;
+      }
+
+      return true;
+    }
+
+    const mentionMatches = [];
+    for (const [stateName, stateAbbr] of Object.entries(LOCALITY_GUARD_STATE_TO_ABBR)) {
+      if (new RegExp(`\\b${stateName.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}\\b`, "i").test(combinedText)) {
+        mentionMatches.push(stateAbbr);
+      }
+    }
+    for (const match of combinedText.matchAll(/\b(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/g)) {
+      mentionMatches.push(String(match[1] || "").toUpperCase());
+    }
+
+    const hasNationalOnlineCue = /\bonline\b|\bnationwide\b|\ball stores\b|\ball locations\b|\bshipping\b|\bships to\b/i.test(combinedText);
+    const hasGenericDirectoryCue = /\bdirectory\b|\byelp\b|\byellow pages\b|\bmapquest\b|\bhours\b|\blisting\b|\breviews?\b/i.test(combinedText);
+    const hasDealLanguage = /\bdeal\b|\bsale\b|\boffer\b|\bdiscount\b|\bcoupon\b|\bsavings?\b|\bprice\b/i.test(combinedText);
+    const hasExplicitWrongCityStatePattern = /\byork\s*,?\s*sc\b|\bmiami\s*,?\s*fl\b|\borlando\s*,?\s*fl\b|\bcolumbia\s*,?\s*sc\b|\bcharleston\s*,?\s*sc\b/i.test(combinedText);
+
+    if (requestedStateAbbr === "HI") {
+      if (/\byork\s*,?\s*sc\b|\bsouth carolina\b|\bmiami\s*,?\s*fl\b|\bflorida\b/i.test(combinedText)) {
+        console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+          index,
+          reason: "hawaii_explicit_nonlocal_block",
+          deal_id: String(deal?.id || "").trim(),
+          combined_text: combinedText.slice(0, 220),
+        });
+        return false;
+      }
+    }
+
+    if (requestedStateAbbr && mentionMatches.some((stateAbbr) => stateAbbr !== requestedStateAbbr) && !hasNationalOnlineCue) {
+      console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+        index,
+        reason: "wrong_state",
+        deal_id: String(deal?.id || "").trim(),
+        requested_state_abbr: requestedStateAbbr,
+        requested_state_name: requestedStateName,
+        combined_text: combinedText.slice(0, 220),
+      });
+      return false;
+    }
+
+    if (requestedCity && !combinedText.includes(requestedCity) && (hasExplicitWrongCityStatePattern || /\bmiami\b|\byork\b|\borlando\b|\btampa\b|\bdallas\b|\bhouston\b|\baustin\b|\blos angeles\b|\bsan diego\b|\blas vegas\b|\bphoenix\b|\bchicago\b|\batlanta\b|\bseattle\b|\bdenver\b/i.test(combinedText)) && !hasNationalOnlineCue) {
+      console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+        index,
+        reason: "wrong_city",
+        deal_id: String(deal?.id || "").trim(),
+        requested_city: requestedCity,
+        combined_text: combinedText.slice(0, 220),
+      });
+      return false;
+    }
+
+    if (hasGenericDirectoryCue && !hasDealLanguage && !hasNationalOnlineCue) {
+      console.info("LANDING_CLIENT_RADIUS_GUARD_REJECT", {
+        index,
+        reason: "generic_directory",
+        deal_id: String(deal?.id || "").trim(),
+        combined_text: combinedText.slice(0, 220),
+      });
+      return false;
+    }
+
+    return true;
+  });
+
+  console.info("LANDING_CLIENT_RADIUS_GUARD_RESULT", {
+    requested_location_name: String(input?.locationName || "").trim(),
+    requested_state_abbr: requestedStateAbbr,
+    requested_state_name: requestedStateName,
+    requested_city: requestedCity,
+    input_count: normalizedDeals.length,
+    output_count: filteredDeals.length,
+  });
+
+  return filteredDeals;
+}
 
 const PHOTO_ROLE_SEQUENCE = [
   { key: "product_label", label: "Product front label" },
@@ -4945,13 +5214,33 @@ export default function App() {
     const status = String(deal?.status || "").toLowerCase();
     const confirmationCount = Number(deal?.confirmation_count || 0);
     const feedSource = String(deal?.deal_feed_source || "").toLowerCase();
+    const relevanceType = String(deal?.local_relevance_type || "").toLowerCase();
+    const stampedDistanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
     const sourceText = [deal?.source, deal?.origin, deal?.deal_scope]
       .map((value) => String(value || "").toLowerCase())
       .join(" ");
 
     if (feedSource === "app_identified") {
+      if (relevanceType === "online_but_locally_usable") {
+        return {
+          label: "Online / usable locally",
+          color: "#1e3a8a",
+          background: "#dbeafe",
+          border: "#93c5fd",
+        };
+      }
+
+      if (deal?.radius_verified === true && Number.isFinite(stampedDistanceMiles) && stampedDistanceMiles >= 0) {
+        return {
+          label: `Within ${stampedDistanceMiles.toFixed(1)} mi`,
+          color: "#1e3a8a",
+          background: "#dbeafe",
+          border: "#93c5fd",
+        };
+      }
+
       return {
-        label: "Found nearby",
+        label: "Needs shopper confirmation",
         color: "#1e3a8a",
         background: "#dbeafe",
         border: "#93c5fd",
@@ -14317,7 +14606,7 @@ export default function App() {
     if (relevanceType === "local_restaurant_deal") return "Local restaurant deal";
     if (relevanceType === "local_service_deal") return "Local service deal";
     if (relevanceType === "local_event_deal") return "Local event deal";
-    if (relevanceType === "online_but_locally_usable") return "Online / locally usable";
+    if (relevanceType === "online_but_locally_usable") return "Online / usable locally";
     if (relevanceType === "local_physical_deal") return "Local deal";
     return "";
   };
@@ -14860,19 +15149,36 @@ export default function App() {
           const discoverData = await discoverResponse.json().catch(() => ({}));
 
           const rawDiscoveryDeals = Array.isArray(discoverData?.deals) ? discoverData.deals : [];
-          discoveredRows = rawDiscoveryDeals.map((deal, index) => {
+          const filteredDiscoveryDeals = filterDiscoveredDealsForRequestedLocality(rawDiscoveryDeals, {
+            locationName: safeLocationName,
+            latitude,
+            longitude,
+            radiusMiles: homeRadiusMiles,
+          });
+
+          discoveredRows = filteredDiscoveryDeals.map((deal, index) => {
             const displayTitle = String(deal?.display_title || deal?.title || deal?.product_name || deal?.productName || `Local deal ${index + 1}`).trim() || `Local deal ${index + 1}`;
             const displaySubtitle = String(deal?.display_subtitle || deal?.subtitle || deal?.sale_terms || "").trim();
             const sourceThumbnailUrl = String(deal?.source_thumbnail_url || deal?.thumbnail_url || "").trim();
             const sourceImageUrl = String(deal?.source_image_url || deal?.image_url || "").trim();
-            const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
+            const feedSource = String(deal?.deal_feed_source || "").trim();
+            const isAppIdentified = feedSource === "app_identified";
+            const upstreamProofPhotoUrl = String(deal?.proof_photo_url || "").trim();
+            const proofPhotoUrl = isAppIdentified ? "" : upstreamProofPhotoUrl;
             const dealSourceName = String(deal?.source_name || deal?.business_name || deal?.store_name || "").trim();
             const businessName = String(deal?.business_name || deal?.store_name || dealSourceName || "").trim();
             const storeName = String(deal?.store_name || deal?.business_name || dealSourceName || "Store").trim() || "Store";
             const sourceUrl = String(deal?.source_url || deal?.deal_url || "").trim();
             const createdAt = String(deal?.created_at || deal?.found_at || new Date().toISOString());
 
-            if ((sourceThumbnailUrl || sourceImageUrl) && !proofPhotoUrl) {
+            if (isAppIdentified && upstreamProofPhotoUrl) {
+              console.info("APP_IDENTIFIED_DEAL_PHOTO_PROOF_NOT_ASSUMED", {
+                deal_id: String(deal?.id || "").trim() || `discover-${index}`,
+                has_upstream_proof_photo_url: Boolean(upstreamProofPhotoUrl),
+                has_source_thumbnail_url: Boolean(sourceThumbnailUrl),
+                has_source_image_url: Boolean(sourceImageUrl),
+              });
+            } else if ((sourceThumbnailUrl || sourceImageUrl) && !proofPhotoUrl) {
               console.info("APP_IDENTIFIED_DEAL_PHOTO_PROOF_NOT_ASSUMED", {
                 deal_id: String(deal?.id || "").trim() || `discover-${index}`,
                 has_source_thumbnail_url: Boolean(sourceThumbnailUrl),
@@ -14899,8 +15205,15 @@ export default function App() {
               source_image_url: sourceImageUrl || null,
               image_url: null,
               thumbnail_url: null,
-              proof_photo_url: proofPhotoUrl || null,
+              proof_photo_url: isAppIdentified ? null : proofPhotoUrl || null,
               local_relevance_type: String(deal?.local_relevance_type || "").trim() || null,
+              radius_verified: deal?.radius_verified === true,
+              distance_miles: toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles),
+              verified_latitude: toOptionalFiniteNumber(deal?.verified_latitude),
+              verified_longitude: toOptionalFiniteNumber(deal?.verified_longitude),
+              verified_place_name: String(deal?.verified_place_name || "").trim() || null,
+              verified_address: String(deal?.verified_address || "").trim() || null,
+              proximity_label: String(deal?.proximity_label || "").trim() || null,
               deal_display_mode: String(deal?.deal_display_mode || "").trim() || null,
               price_confidence: String(deal?.price_confidence || "").trim() || null,
               found_at: String(deal?.found_at || createdAt),
@@ -19225,7 +19538,58 @@ export default function App() {
   ]);
 
   const getHomeDealDistanceLabel = (deal) => {
+    const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
+    const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
+    const isAppIdentified = feedSource === "app_identified";
+    const isOnlineUsable = relevanceType === "online_but_locally_usable";
+    const isLocalPhysical = [
+      "local_physical_deal",
+      "local_store_deal",
+      "local_restaurant_deal",
+      "local_service_deal",
+      "local_event_deal",
+    ].includes(relevanceType);
+    const stampedProximityLabel = String(deal?.proximity_label || "").trim();
     const stampedDistanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
+
+    if (isAppIdentified && isOnlineUsable) {
+      const label = "Online / usable locally";
+      console.info("LANDING_DEAL_PROXIMITY_LABEL_RESOLVED", {
+        deal_id: String(deal?.id || "").trim() || null,
+        source: "online_locally_usable",
+        label,
+      });
+      return label;
+    }
+
+    if (isAppIdentified && isLocalPhysical) {
+      if (deal?.radius_verified === true && Number.isFinite(stampedDistanceMiles) && stampedDistanceMiles >= 0) {
+        const label = `Within ${stampedDistanceMiles.toFixed(1)} mi`;
+        console.info("LANDING_DEAL_PROXIMITY_LABEL_RESOLVED", {
+          deal_id: String(deal?.id || "").trim() || null,
+          source: "radius_verified_distance",
+          label,
+        });
+        return label;
+      }
+
+      console.info("LANDING_DEAL_PROXIMITY_LABEL_RESOLVED", {
+        deal_id: String(deal?.id || "").trim() || null,
+        source: "radius_guard_hidden",
+        label: "",
+      });
+      return "";
+    }
+
+    if (stampedProximityLabel) {
+      console.info("LANDING_DEAL_PROXIMITY_LABEL_RESOLVED", {
+        deal_id: String(deal?.id || "").trim() || null,
+        source: "upstream_proximity_label",
+        label: stampedProximityLabel,
+      });
+      return stampedProximityLabel;
+    }
+
     if (Number.isFinite(stampedDistanceMiles) && stampedDistanceMiles >= 0) {
       return `${stampedDistanceMiles.toFixed(1)} mi away`;
     }
@@ -19249,7 +19613,7 @@ export default function App() {
       return false;
     });
 
-    if (!matchedStore) return "Distance unavailable";
+    if (!matchedStore) return "";
     const distanceMiles = getStoreDistanceMiles(matchedStore);
     return Number.isFinite(distanceMiles) ? `${distanceMiles.toFixed(1)} mi away` : "Nearby";
   };
@@ -21532,18 +21896,23 @@ export default function App() {
                 const trustBadges = [];
 
                 if (isAppIdentified) {
-                  trustBadges.push({
-                    label: "Found nearby",
-                    color: "#1e3a8a",
-                    background: "#dbeafe",
-                    border: "#93c5fd",
-                  });
-                  trustBadges.push({
-                    label: "Needs shopper confirmation",
-                    color: "#92400e",
-                    background: "#fef3c7",
-                    border: "#fcd34d",
-                  });
+                  const appBadge = getHomeDealBadge(deal);
+                  if (appBadge?.label) {
+                    trustBadges.push({
+                      label: appBadge.label,
+                      color: appBadge.color,
+                      background: appBadge.background,
+                      border: appBadge.border,
+                    });
+                  }
+                  if (!appBadge?.label || appBadge.label !== "Needs shopper confirmation") {
+                    trustBadges.push({
+                      label: "Needs shopper confirmation",
+                      color: "#92400e",
+                      background: "#fef3c7",
+                      border: "#fcd34d",
+                    });
+                  }
                   if (hasPhotoProof) {
                     trustBadges.push({
                       label: "Photo verified",
