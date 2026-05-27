@@ -1378,6 +1378,9 @@ const getLocalDealSavingsMetrics = (deal) => {
   const regularPrice = toOptionalFiniteNumber(deal?.regular_price ?? deal?.regularPrice);
   const explicitAmount = toOptionalFiniteNumber(deal?.discount_amount ?? deal?.estimated_savings ?? deal?.estimatedSavings);
   const explicitPercent = toOptionalFiniteNumber(deal?.discount_percent ?? deal?.discountPercent);
+  const hasKnownPrice =
+    (Number.isFinite(salePrice) && salePrice > 0) ||
+    (Number.isFinite(regularPrice) && regularPrice > 0);
 
   const savingsAmount = Number.isFinite(explicitAmount) && explicitAmount > 0
     ? explicitAmount
@@ -1394,6 +1397,7 @@ const getLocalDealSavingsMetrics = (deal) => {
   return {
     savingsAmount: Number.isFinite(savingsAmount) ? savingsAmount : 0,
     savingsPercent: Number.isFinite(savingsPercent) ? savingsPercent : 0,
+    hasKnownPrice,
   };
 };
 
@@ -1424,7 +1428,7 @@ const buildLocalDealRankingSnapshot = (deal, { userLatitude = null, userLongitud
   const confirmationCount = Math.max(0, Number(deal?.confirmation_count || 0));
   const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
   const distanceMiles = getLocalDealDistanceMiles(deal, userLatitude, userLongitude);
-  const { savingsAmount, savingsPercent } = getLocalDealSavingsMetrics(deal);
+  const { savingsAmount, savingsPercent, hasKnownPrice } = getLocalDealSavingsMetrics(deal);
   const createdAtMs = toTimestampOrZero(
     deal?.created_at || deal?.posted_at || deal?.found_at || deal?.updated_at
   );
@@ -1507,6 +1511,7 @@ const buildLocalDealRankingSnapshot = (deal, { userLatitude = null, userLongitud
     distanceMiles,
     savingsAmount,
     savingsPercent,
+    hasKnownPrice,
     createdAtMs,
     expiresAtMs,
     hasExpiry,
@@ -1544,6 +1549,9 @@ const rankLocalDeals = (deals, { sortBy = "best_deals", userLatitude = null, use
         }
         if (a.ranking.savingsPercent !== b.ranking.savingsPercent) {
           return b.ranking.savingsPercent - a.ranking.savingsPercent;
+        }
+        if (a.ranking.hasKnownPrice !== b.ranking.hasKnownPrice) {
+          return Number(b.ranking.hasKnownPrice) - Number(a.ranking.hasKnownPrice);
         }
       }
 
@@ -1805,6 +1813,7 @@ export default function App() {
   const [isRunningPhase2SmokeTest, setIsRunningPhase2SmokeTest] = useState(false);
   const [phase2SmokeTestReport, setPhase2SmokeTestReport] = useState([]);
   const hasLoggedDealPointsSchemaFollowUpRef = useRef(false);
+  const homeUnknownPriceLogRef = useRef(new Set());
 
   // Architecture boundary aliases:
   // - desiredShoppingListItems: user intent list (store-neutral)
@@ -4898,6 +4907,38 @@ export default function App() {
 
       return normalizedSort;
     });
+  }, []);
+
+  const handleOpenHomeDealSource = useCallback((deal) => {
+    const sourceUrl = getDealSourceUrl(deal);
+    const dealId = String(deal?.id || "").trim() || null;
+
+    if (!sourceUrl) {
+      console.info("DEAL_CARD_SOURCE_MISSING", {
+        deal_id: dealId,
+      });
+      return;
+    }
+
+    console.info("DEAL_CARD_OPEN_SOURCE", {
+      deal_id: dealId,
+      source_url: sourceUrl,
+      native_platform: Capacitor.isNativePlatform(),
+    });
+
+    try {
+      const popup = window.open(sourceUrl, "_blank", "noopener,noreferrer");
+      if (!popup) {
+        window.location.assign(sourceUrl);
+      }
+    } catch (openError) {
+      console.warn("DEAL_CARD_OPEN_SOURCE_ERROR", {
+        deal_id: dealId,
+        source_url: sourceUrl,
+        message: openError?.message || String(openError),
+      });
+      window.location.assign(sourceUrl);
+    }
   }, []);
 
   const getHomeDealBadge = useCallback((deal) => {
@@ -14261,6 +14302,26 @@ export default function App() {
     return `$${parsed.toFixed(2)}`;
   };
 
+  const getDealSourceUrl = (deal) => {
+    const preferredUrl = String(deal?.source_url || "").trim();
+    const fallbackUrl = String(deal?.deal_url || "").trim();
+    const candidate = preferredUrl || fallbackUrl;
+    if (!candidate) return "";
+    if (!/^https?:\/\//i.test(candidate)) return "";
+    return candidate;
+  };
+
+  const getLocalRelevanceLabel = (deal) => {
+    const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
+    if (relevanceType === "local_store_deal") return "Local store deal";
+    if (relevanceType === "local_restaurant_deal") return "Local restaurant deal";
+    if (relevanceType === "local_service_deal") return "Local service deal";
+    if (relevanceType === "local_event_deal") return "Local event deal";
+    if (relevanceType === "online_but_locally_usable") return "Online / locally usable";
+    if (relevanceType === "local_physical_deal") return "Local deal";
+    return "";
+  };
+
   const formatDealPostedTime = (value) => {
     const timestamp = Date.parse(String(value || ""));
     if (!Number.isFinite(timestamp)) return formatTimestamp(value);
@@ -14282,22 +14343,44 @@ export default function App() {
     "Deal needs review";
 
   const getDealCardPriceSummary = (deal) => {
-    const salePriceText = formatCurrencyValue(deal?.sale_price);
-    const regularPriceText = formatCurrencyValue(deal?.regular_price);
+    const salePrice = parseOptionalNumber(deal?.sale_price);
+    const regularPrice = parseOptionalNumber(deal?.regular_price);
+    const salePriceText = Number.isFinite(salePrice) && salePrice > 0
+      ? formatCurrencyValue(salePrice)
+      : null;
+    const regularPriceText = Number.isFinite(regularPrice) && regularPrice > 0 && (!Number.isFinite(salePrice) || regularPrice > salePrice)
+      ? formatCurrencyValue(regularPrice)
+      : null;
     const discountPercent = parseOptionalNumber(deal?.discount_percent);
     const discountAmount = parseOptionalNumber(deal?.discount_amount);
+    const displayMode = String(deal?.deal_display_mode || "").trim().toLowerCase();
 
     let discountText = "";
     if (Number.isFinite(discountPercent) && discountPercent > 0) {
       discountText = `${Math.round(discountPercent)}% off`;
     } else if (Number.isFinite(discountAmount) && discountAmount > 0) {
-      discountText = `${formatCurrencyValue(discountAmount)} off`;
+      discountText = `Save ${formatCurrencyValue(discountAmount)}`;
+    }
+
+    let fallbackLabel = "";
+    if (!salePriceText && !regularPriceText && !discountText) {
+      if (displayMode === "view_offer") {
+        fallbackLabel = "View offer";
+      } else if (displayMode === "savings_varies") {
+        fallbackLabel = "Savings varies";
+      } else if (displayMode === "priced_deal") {
+        fallbackLabel = "Deal details available";
+      } else {
+        fallbackLabel = "View offer";
+      }
     }
 
     return {
       salePriceText,
       regularPriceText,
       discountText,
+      fallbackLabel,
+      displayMode,
     };
   };
 
@@ -14780,12 +14863,22 @@ export default function App() {
           discoveredRows = rawDiscoveryDeals.map((deal, index) => {
             const displayTitle = String(deal?.display_title || deal?.title || deal?.product_name || deal?.productName || `Local deal ${index + 1}`).trim() || `Local deal ${index + 1}`;
             const displaySubtitle = String(deal?.display_subtitle || deal?.subtitle || deal?.sale_terms || "").trim();
-            const imageUrl = String(deal?.image_url || deal?.thumbnail_url || deal?.proof_photo_url || "").trim();
+            const sourceThumbnailUrl = String(deal?.source_thumbnail_url || deal?.thumbnail_url || "").trim();
+            const sourceImageUrl = String(deal?.source_image_url || deal?.image_url || "").trim();
+            const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
             const dealSourceName = String(deal?.source_name || deal?.business_name || deal?.store_name || "").trim();
             const businessName = String(deal?.business_name || deal?.store_name || dealSourceName || "").trim();
             const storeName = String(deal?.store_name || deal?.business_name || dealSourceName || "Store").trim() || "Store";
             const sourceUrl = String(deal?.source_url || deal?.deal_url || "").trim();
             const createdAt = String(deal?.created_at || deal?.found_at || new Date().toISOString());
+
+            if ((sourceThumbnailUrl || sourceImageUrl) && !proofPhotoUrl) {
+              console.info("APP_IDENTIFIED_DEAL_PHOTO_PROOF_NOT_ASSUMED", {
+                deal_id: String(deal?.id || "").trim() || `discover-${index}`,
+                has_source_thumbnail_url: Boolean(sourceThumbnailUrl),
+                has_source_image_url: Boolean(sourceImageUrl),
+              });
+            }
 
             return {
               ...deal,
@@ -14801,9 +14894,15 @@ export default function App() {
               discount_percent: toOptionalFiniteNumber(deal?.discount_percent ?? deal?.discountPercent),
               sale_terms: String(deal?.sale_terms || deal?.saleTerms || displaySubtitle || "").trim() || null,
               source_url: sourceUrl || null,
-              image_url: imageUrl || null,
-              thumbnail_url: String(deal?.thumbnail_url || deal?.image_url || deal?.imageUrl || imageUrl || "").trim() || null,
-              proof_photo_url: imageUrl || String(deal?.thumbnail_url || "").trim() || null,
+              deal_url: String(deal?.deal_url || sourceUrl || "").trim() || null,
+              source_thumbnail_url: sourceThumbnailUrl || null,
+              source_image_url: sourceImageUrl || null,
+              image_url: null,
+              thumbnail_url: null,
+              proof_photo_url: proofPhotoUrl || null,
+              local_relevance_type: String(deal?.local_relevance_type || "").trim() || null,
+              deal_display_mode: String(deal?.deal_display_mode || "").trim() || null,
+              price_confidence: String(deal?.price_confidence || "").trim() || null,
               found_at: String(deal?.found_at || createdAt),
               created_at: createdAt,
               deal_feed_source: "app_identified",
@@ -19069,43 +19168,61 @@ export default function App() {
     .filter((store) => isStoreWithinLocalRadius(store, homeRadiusMiles))
     .slice(0, 12);
 
-  const homeDealsTotalSaved = (homeDeals || []).reduce((sum, deal) => {
+  const getDealEligibleSavingsAmount = (deal) => {
     const explicitDiscount = Number(deal?.discount_amount || 0);
     if (Number.isFinite(explicitDiscount) && explicitDiscount > 0) {
-      return sum + explicitDiscount;
+      return explicitDiscount;
     }
 
     const salePrice = Number(deal?.sale_price);
     const regularPrice = Number(deal?.regular_price);
     if (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > salePrice) {
-      return sum + (regularPrice - salePrice);
+      return regularPrice - salePrice;
     }
 
-    return sum;
-  }, 0);
+    return 0;
+  };
+
+  const homeEligibleSavingsTotal = (homeDeals || []).reduce(
+    (sum, deal) => sum + getDealEligibleSavingsAmount(deal),
+    0
+  );
 
   const monthStart = new Date();
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
   const monthStartMs = monthStart.getTime();
 
-  const homeDealsSavedThisMonth = (homeDeals || []).reduce((sum, deal) => {
+  const homeEligibleSavingsThisMonth = (homeDeals || []).reduce((sum, deal) => {
     const createdAtMs = Date.parse(String(deal?.created_at || ""));
     if (!Number.isFinite(createdAtMs) || createdAtMs < monthStartMs) return sum;
-
-    const explicitDiscount = Number(deal?.discount_amount || 0);
-    if (Number.isFinite(explicitDiscount) && explicitDiscount > 0) {
-      return sum + explicitDiscount;
-    }
-
-    const salePrice = Number(deal?.sale_price);
-    const regularPrice = Number(deal?.regular_price);
-    if (Number.isFinite(salePrice) && Number.isFinite(regularPrice) && regularPrice > salePrice) {
-      return sum + (regularPrice - salePrice);
-    }
-
-    return sum;
+    return sum + getDealEligibleSavingsAmount(deal);
   }, 0);
+
+  const homeActualSavedTotal = useMemo(() => {
+    const candidates = [
+      currentUserProfile?.actual_saved_total,
+      currentUserProfile?.total_saved,
+      currentUserProfile?.total_savings,
+      currentUserProfile?.savings_total,
+      currentUserProfile?.confirmed_savings_total,
+    ];
+
+    for (const value of candidates) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+
+    return 0;
+  }, [
+    currentUserProfile?.actual_saved_total,
+    currentUserProfile?.confirmed_savings_total,
+    currentUserProfile?.savings_total,
+    currentUserProfile?.total_saved,
+    currentUserProfile?.total_savings,
+  ]);
 
   const getHomeDealDistanceLabel = (deal) => {
     const stampedDistanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
@@ -19253,6 +19370,30 @@ export default function App() {
       });
     }
   }, [activeScreen, useHomePlaceholderDeals]);
+
+  useEffect(() => {
+    if (activeScreen !== "landing") return;
+
+    console.info("ELIGIBLE_SAVINGS_SUMMARY_CALCULATED", {
+      eligible_savings_total: Number(homeEligibleSavingsTotal.toFixed(2)),
+      eligible_savings_this_month: Number(homeEligibleSavingsThisMonth.toFixed(2)),
+      home_deal_count: Array.isArray(homeDeals) ? homeDeals.length : 0,
+      rendered_deal_count: Array.isArray(homeDealsToRender) ? homeDealsToRender.length : 0,
+    });
+
+    console.info("ACTUAL_SAVED_NOT_INFLATED_BY_DISCOVERED_DEALS", {
+      actual_saved_total: Number(homeActualSavedTotal.toFixed(2)),
+      app_identified_count: (homeDeals || []).filter((deal) => String(deal?.deal_feed_source || "") === "app_identified").length,
+      counted_source: "profile_saved_totals_only",
+    });
+  }, [
+    activeScreen,
+    homeDeals,
+    homeDealsToRender,
+    homeEligibleSavingsThisMonth,
+    homeEligibleSavingsTotal,
+    homeActualSavedTotal,
+  ]);
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
@@ -21224,27 +21365,31 @@ export default function App() {
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 10, alignItems: "stretch" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>Total Saved</div>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>Eligible Savings Nearby</div>
                 <div style={{ fontSize: 30, fontWeight: 900, color: "#16a34a", lineHeight: 1.05 }}>
-                  {formatCurrencyValue(homeDealsTotalSaved) || "$0.00"}
+                  {formatCurrencyValue(homeEligibleSavingsTotal) || "$0.00"}
                 </div>
-                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>All time</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>Potential nearby</div>
               </div>
 
               <div style={{ width: 1, background: "#e2e8f0" }} />
 
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>This Month</div>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 4, fontWeight: 600 }}>This Month Eligible</div>
                 <div style={{ fontSize: 30, fontWeight: 900, color: "#16a34a", lineHeight: 1.05 }}>
-                  {formatCurrencyValue(homeDealsSavedThisMonth) || "$0.00"}
+                  {formatCurrencyValue(homeEligibleSavingsThisMonth) || "$0.00"}
                 </div>
                 <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>{homeSummaryMonthLabel}</div>
               </div>
             </div>
 
+            <div style={{ marginTop: 7, fontSize: 11, color: "#64748b" }}>
+              Actual saved (confirmed use): <strong>{formatCurrencyValue(homeActualSavedTotal) || "$0.00"}</strong>
+            </div>
+
             <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 6, color: "#16a34a", fontSize: 11, fontWeight: 700 }}>
               <span aria-hidden="true" style={{ fontSize: 12 }}>↗</span>
-              <span>Verified savings are updating near you</span>
+              <span>Potential nearby savings are updating from active deal leads</span>
             </div>
 
             <div
@@ -21312,7 +21457,7 @@ export default function App() {
 
           <div style={{ textAlign: "left", marginBottom: 12 }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
-              Verified Savings Near You
+              Eligible Savings Near You
             </div>
             <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10 }}>
               Local savings sorted by value, proximity, and freshness.
@@ -21364,7 +21509,7 @@ export default function App() {
             <div style={{ display: "grid", gap: 8 }}>
               {homeDealsToRender.slice(0, 8).map((deal, index) => {
                 const dealTitle = getDealCardTitle(deal);
-                const { salePriceText, regularPriceText } = getDealCardPriceSummary(deal);
+                const { salePriceText, regularPriceText, discountText, fallbackLabel, displayMode } = getDealCardPriceSummary(deal);
                 const storeName = getHomeDealBusinessLabel(deal);
                 const badge = getHomeDealBadge(deal);
                 const distanceLabel = getHomeDealDistanceLabel(deal);
@@ -21379,24 +21524,62 @@ export default function App() {
                 const feedSource = String(deal?.deal_feed_source || "");
                 const isAppIdentified = feedSource === "app_identified";
                 const hasPhotoProof = Boolean(String(deal?.proof_photo_url || "").trim());
-                const trustLabel = isAppIdentified ? "Found nearby" : (hasPhotoProof ? "Photo Verified" : "Verified");
-                const trustPillTone = isAppIdentified
-                  ? {
-                    color: "#475569",
-                    background: "#f1f5f9",
-                    border: "#cbd5e1",
-                  }
-                  : hasPhotoProof
-                    ? {
+                const sourceUrl = getDealSourceUrl(deal);
+                const localRelevanceLabel = getLocalRelevanceLabel(deal);
+                const hasKnownDisplayPrice = Boolean(salePriceText || regularPriceText || discountText);
+                const primaryPriceText = salePriceText || fallbackLabel || "Deal details available";
+                const openLabel = sourceUrl ? (fallbackLabel || "Open deal") : "Deal details available";
+                const trustBadges = [];
+
+                if (isAppIdentified) {
+                  trustBadges.push({
+                    label: "Found nearby",
+                    color: "#1e3a8a",
+                    background: "#dbeafe",
+                    border: "#93c5fd",
+                  });
+                  trustBadges.push({
+                    label: "Needs shopper confirmation",
+                    color: "#92400e",
+                    background: "#fef3c7",
+                    border: "#fcd34d",
+                  });
+                  if (hasPhotoProof) {
+                    trustBadges.push({
+                      label: "Photo verified",
                       color: "#166534",
                       background: "#dcfce7",
                       border: "#86efac",
-                    }
-                    : {
-                      color: badge.color,
-                      background: badge.background,
-                      border: badge.border,
-                    };
+                    });
+                  }
+                } else if (hasPhotoProof) {
+                  trustBadges.push({
+                    label: "Photo verified",
+                    color: "#166534",
+                    background: "#dcfce7",
+                    border: "#86efac",
+                  });
+                } else {
+                  trustBadges.push({
+                    label: badge.label,
+                    color: badge.color,
+                    background: badge.background,
+                    border: badge.border,
+                  });
+                }
+
+                if (!hasKnownDisplayPrice) {
+                  const unknownPriceLogKey = `${String(deal?.id || index)}:${displayMode || "unknown"}`;
+                  if (!homeUnknownPriceLogRef.current.has(unknownPriceLogKey)) {
+                    homeUnknownPriceLogRef.current.add(unknownPriceLogKey);
+                    console.info("DEAL_CARD_UNKNOWN_PRICE_DISPLAY_MODE", {
+                      deal_id: String(deal?.id || "").trim() || `home-deal-${index}`,
+                      display_mode: displayMode || "unknown",
+                      fallback_label: primaryPriceText,
+                    });
+                  }
+                }
+
                 const dealPostId = String(deal?.id || "").trim();
                 const isUserPostedDeal = feedSource === "user_posted";
                 const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
@@ -21410,12 +21593,22 @@ export default function App() {
                 return (
                   <div
                     key={String(deal?.id || deal?.created_at || `${dealTitle}-${index}`)}
+                    role={sourceUrl ? "button" : undefined}
+                    tabIndex={sourceUrl ? 0 : undefined}
+                    onClick={sourceUrl ? () => handleOpenHomeDealSource(deal) : undefined}
+                    onKeyDown={sourceUrl ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        handleOpenHomeDealSource(deal);
+                      }
+                    } : undefined}
                     style={{
                       background: "#ffffff",
                       border: "1px solid #e2e8f0",
                       borderRadius: 14,
                       boxShadow: "0 8px 20px rgba(15, 23, 42, 0.06)",
                       padding: 10,
+                      cursor: sourceUrl ? "pointer" : "default",
                     }}
                   >
                     <div style={{ display: "grid", gridTemplateColumns: "72px 1fr", gap: 10 }}>
@@ -21452,7 +21645,11 @@ export default function App() {
                               {storeName}
                             </div>
                           </div>
-                          {savingsAmount > 0 ? (
+                          {discountText ? (
+                            <div style={{ fontSize: 12, fontWeight: 800, color: "#166534", whiteSpace: "nowrap" }}>
+                              {discountText}
+                            </div>
+                          ) : savingsAmount > 0 ? (
                             <div style={{ fontSize: 12, fontWeight: 800, color: "#166534", whiteSpace: "nowrap" }}>
                               Save {formatCurrencyValue(savingsAmount)}
                             </div>
@@ -21460,32 +21657,41 @@ export default function App() {
                         </div>
 
                         <div style={{ display: "flex", gap: 7, alignItems: "baseline", flexWrap: "wrap", marginTop: 6 }}>
-                          <span style={{ fontSize: 20, fontWeight: 900, color: "#16a34a", lineHeight: 1 }}>
-                            {salePriceText || "Price pending"}
+                          <span style={{ fontSize: hasKnownDisplayPrice ? 20 : 14, fontWeight: 900, color: "#16a34a", lineHeight: 1.2 }}>
+                            {primaryPriceText}
                           </span>
                           {regularPriceText ? (
                             <span style={{ fontSize: 12, color: "#94a3b8", textDecoration: "line-through" }}>
                               {regularPriceText}
                             </span>
                           ) : null}
+                          {sourceUrl ? (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#0f766e" }}>{openLabel}</span>
+                          ) : null}
                         </div>
 
                         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              borderRadius: 999,
-                              padding: "3px 8px",
-                              fontSize: 10,
-                              fontWeight: 700,
-                              color: trustPillTone.color,
-                              background: trustPillTone.background,
-                              border: `1px solid ${trustPillTone.border}`,
-                            }}
-                          >
-                            {trustLabel}
-                          </span>
+                          {trustBadges.map((trustBadge) => (
+                            <span
+                              key={`${dealPostId || dealTitle}-${trustBadge.label}`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                borderRadius: 999,
+                                padding: "3px 8px",
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: trustBadge.color,
+                                background: trustBadge.background,
+                                border: `1px solid ${trustBadge.border}`,
+                              }}
+                            >
+                              {trustBadge.label}
+                            </span>
+                          ))}
+                          {localRelevanceLabel ? (
+                            <span style={{ fontSize: 10, color: "#64748b" }}>{localRelevanceLabel}</span>
+                          ) : null}
                           {distanceLabel ? (
                             <span style={{ fontSize: 10, color: "#94a3b8" }}>{distanceLabel}</span>
                           ) : null}
@@ -21495,7 +21701,10 @@ export default function App() {
                           <div style={{ marginTop: 8 }}>
                             <button
                               type="button"
-                              onClick={() => handleHomeDealCardActionTap(deal, primaryHomeDealAction)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleHomeDealCardActionTap(deal, primaryHomeDealAction);
+                              }}
                               disabled={isActionBusy || isActionAcked}
                               style={{
                                 ...cleanPillButton,

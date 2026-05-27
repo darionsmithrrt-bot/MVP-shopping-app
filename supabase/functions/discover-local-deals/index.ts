@@ -91,12 +91,596 @@ type DealRecord = {
   deal_url?: string;
   source_url?: string;
   source_name?: string;
+  source_thumbnail_url?: string | null;
+  source_image_url?: string | null;
   image_url?: string;
   thumbnail_url?: string;
+  proof_photo_url?: string | null;
+  local_relevance_type?: LocalRelevanceType;
+  deal_display_mode?: DealDisplayMode;
+  price_confidence?: PriceConfidence;
   found_at: string;
   deal_feed_source: "app_identified";
   status: "needs_confirmation";
 };
+
+type LocalRelevanceType =
+  | "local_physical_deal"
+  | "local_store_deal"
+  | "local_restaurant_deal"
+  | "local_service_deal"
+  | "local_event_deal"
+  | "online_but_locally_usable"
+  | "nonlocal_reject";
+
+type DealDisplayMode = "priced_deal" | "view_offer" | "savings_varies";
+
+type PriceConfidence = "high" | "medium" | "low" | "unknown";
+
+type DealClassification = {
+  localRelevanceType: LocalRelevanceType;
+  reason: string;
+  isClearlyNonLocal: boolean;
+  isWeakGeneric: boolean;
+  isNationallyUsableOnlineDeal: boolean;
+};
+
+type DealQualitySummary = {
+  raw_count: number;
+  kept_count: number;
+  rejected_nonlocal_count: number;
+  rejected_weak_generic_count: number;
+  price_cleaned_count: number;
+  by_local_relevance_type: Record<string, number>;
+};
+
+const STATE_NAME_TO_ABBREVIATION: Record<string, string> = {
+  alabama: "AL",
+  alaska: "AK",
+  arizona: "AZ",
+  arkansas: "AR",
+  california: "CA",
+  colorado: "CO",
+  connecticut: "CT",
+  delaware: "DE",
+  florida: "FL",
+  georgia: "GA",
+  hawaii: "HI",
+  idaho: "ID",
+  illinois: "IL",
+  indiana: "IN",
+  iowa: "IA",
+  kansas: "KS",
+  kentucky: "KY",
+  louisiana: "LA",
+  maine: "ME",
+  maryland: "MD",
+  massachusetts: "MA",
+  michigan: "MI",
+  minnesota: "MN",
+  mississippi: "MS",
+  missouri: "MO",
+  montana: "MT",
+  nebraska: "NE",
+  nevada: "NV",
+  "new hampshire": "NH",
+  "new jersey": "NJ",
+  "new mexico": "NM",
+  "new york": "NY",
+  "north carolina": "NC",
+  "north dakota": "ND",
+  ohio: "OH",
+  oklahoma: "OK",
+  oregon: "OR",
+  pennsylvania: "PA",
+  "rhode island": "RI",
+  "south carolina": "SC",
+  "south dakota": "SD",
+  tennessee: "TN",
+  texas: "TX",
+  utah: "UT",
+  vermont: "VT",
+  virginia: "VA",
+  washington: "WA",
+  "west virginia": "WV",
+  wisconsin: "WI",
+  wyoming: "WY",
+  "district of columbia": "DC",
+};
+
+const STATE_ABBREVIATION_TO_NAME: Record<string, string> = Object.entries(STATE_NAME_TO_ABBREVIATION).reduce(
+  (accumulator, [name, abbreviation]) => {
+    accumulator[abbreviation] = name;
+    return accumulator;
+  },
+  {} as Record<string, string>,
+);
+
+const NATIONAL_ONLINE_DEAL_TERMS = [
+  /\bonline only\b/i,
+  /\bonline deal\b/i,
+  /\bweb only\b/i,
+  /\bship(?:s|ping)? to\b/i,
+  /\bnationwide\b/i,
+  /\ball stores\b/i,
+  /\ball locations\b/i,
+  /\bchain[-\s]?wide\b/i,
+  /\bstore[-\s]?wide\b/i,
+  /\bfree shipping\b/i,
+  /\bavailable online\b/i,
+  /\bonline purchase\b/i,
+];
+
+const RESTAURANT_TERMS = /\brestaurant|dining|takeout|delivery|pizza|burger|cafe|coffee|bistro|eatery|deli|bakery|bar|grill\b/i;
+const SERVICE_TERMS = /\bservice|repair|installation|cleaning|salon|spa|hvac|plumbing|auto service|tire|oil change|pet care|laundry\b/i;
+const EVENT_TERMS = /\bevent|concert|festival|ticket|admission|show|museum|zoo|aquarium|theme park|class|workshop|tour\b/i;
+const STORE_TERMS = /\bweekly ad|flyer|in-store|storewide|retail|grocery|supermarket|market|warehouse|outlet|coupon|sale|clearance|markdown|pickup|local coupon|near me|deal\b/i;
+
+function getTextForClassification(values: Array<string | undefined>): string {
+  return values.filter(Boolean).join(" ").trim();
+}
+
+function normalizeStateNameOrAbbreviation(value: string): string | undefined {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+
+  if (STATE_NAME_TO_ABBREVIATION[normalized]) {
+    return STATE_NAME_TO_ABBREVIATION[normalized];
+  }
+
+  const upper = normalized.toUpperCase();
+  if (STATE_ABBREVIATION_TO_NAME[upper]) {
+    return upper;
+  }
+
+  return undefined;
+}
+
+function extractMentionedStates(value: string): string[] {
+  const mentioned = new Set<string>();
+  const lower = value.toLowerCase();
+
+  for (const [stateName, abbreviation] of Object.entries(STATE_NAME_TO_ABBREVIATION)) {
+    const escapedName = stateName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escapedName}\\b`, "i").test(lower)) {
+      mentioned.add(abbreviation);
+    }
+  }
+
+  for (const match of value.matchAll(/\b([A-Z]{2})\b/g)) {
+    const abbreviation = normalizeStateNameOrAbbreviation(match[1]);
+    if (abbreviation) {
+      mentioned.add(abbreviation);
+    }
+  }
+
+  return Array.from(mentioned);
+}
+
+function extractMentionedCities(value: string): string[] {
+  const mentioned = new Set<string>();
+  const cityPatterns = [
+    /(?:^|[\s,;()])(?:in|near|around|at)\s+([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*)/g,
+    /([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*)\s*,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/g,
+  ];
+
+  for (const pattern of cityPatterns) {
+    for (const match of value.matchAll(pattern)) {
+      const city = normalizeText(match[1]).replace(/\s+/g, " ");
+      if (city && city.length >= 2) {
+        mentioned.add(city);
+      }
+    }
+  }
+
+  return Array.from(mentioned);
+}
+
+function isNationallyUsableOnlineDeal(value: string): boolean {
+  return NATIONAL_ONLINE_DEAL_TERMS.some((pattern) => pattern.test(value));
+}
+
+function isDirectoryLikePage(value: string, sourceUrl: string): boolean {
+  const lower = `${value} ${sourceUrl}`.toLowerCase();
+  return /\bdirectory\b|\byellow pages\b|\byelp\b|\bmapquest\b|\bbusiness listing\b|\blocations?\b|\bhours\b|\breviews?\b|\bchamber of commerce\b|\bnearby\b/.test(lower);
+}
+
+function isDealLanguagePresent(value: string): boolean {
+  return hasDealLanguage(value);
+}
+
+function isClearlyNonLocalResult(
+  value: string,
+  sourceUrl: string,
+  requestedState: string | undefined,
+  mentionedStates: string[],
+  isDirectoryLike: boolean,
+  hasDealLanguageValue: boolean,
+): boolean {
+  if (!sourceUrl) return true;
+  if (isDirectoryLike && !hasDealLanguageValue) return true;
+
+  if (requestedState) {
+    const otherStates = mentionedStates.filter((state) => state !== requestedState);
+    if (otherStates.length > 0 && !isNationallyUsableOnlineDeal(value)) {
+      return true;
+    }
+  }
+
+  if (!hasDealLanguageValue && !isNationallyUsableOnlineDeal(value)) {
+    return true;
+  }
+
+  return false;
+}
+
+function classifyLocalRelevance(input: {
+  locationName: string;
+  title: string;
+  snippet: string;
+  sourceName: string;
+  sourceUrl: string;
+  dealUrl: string;
+}): DealClassification {
+  const combinedText = getTextForClassification([
+    input.title,
+    input.snippet,
+    input.sourceName,
+    input.sourceUrl,
+    input.dealUrl,
+  ]);
+  const requestedState = extractMentionedStates(input.locationName)[0];
+  const mentionedStates = extractMentionedStates(combinedText);
+  const mentionedCities = extractMentionedCities(combinedText);
+  const hasDealLanguageValue = isDealLanguagePresent(combinedText);
+  const isDirectoryLike = isDirectoryLikePage(combinedText, input.sourceUrl);
+  const nationalOnline = isNationallyUsableOnlineDeal(combinedText);
+  const clearlyNonLocal = isClearlyNonLocalResult(
+    combinedText,
+    input.sourceUrl,
+    requestedState,
+    mentionedStates,
+    isDirectoryLike,
+    hasDealLanguageValue,
+  );
+
+  if (!input.sourceUrl) {
+    return {
+      localRelevanceType: "nonlocal_reject",
+      reason: "missing_source_url",
+      isClearlyNonLocal: true,
+      isWeakGeneric: true,
+      isNationallyUsableOnlineDeal: false,
+    };
+  }
+
+  if (clearlyNonLocal) {
+    return {
+      localRelevanceType: "nonlocal_reject",
+      reason: isDirectoryLike && !hasDealLanguageValue ? "directory_without_offer" : "different_state_or_generic_result",
+      isClearlyNonLocal: true,
+      isWeakGeneric: !hasDealLanguageValue || isDirectoryLike,
+      isNationallyUsableOnlineDeal: nationalOnline,
+    };
+  }
+
+  if (nationalOnline) {
+    return {
+      localRelevanceType: "online_but_locally_usable",
+      reason: "nationally_usable_online_offer",
+      isClearlyNonLocal: false,
+      isWeakGeneric: false,
+      isNationallyUsableOnlineDeal: true,
+    };
+  }
+
+  const lower = combinedText.toLowerCase();
+  const hasRestaurantCue = RESTAURANT_TERMS.test(lower);
+  const hasServiceCue = SERVICE_TERMS.test(lower);
+  const hasEventCue = EVENT_TERMS.test(lower);
+  const hasStoreCue = STORE_TERMS.test(lower);
+  const requestedLocationMatch = input.locationName && lower.includes(input.locationName.toLowerCase().split(",")[0].trim());
+  const hasLocalCityCue = mentionedCities.some((city) => input.locationName.toLowerCase().includes(city.toLowerCase()) || lower.includes(city.toLowerCase()));
+  const hasStateCue = Boolean(requestedState) && mentionedStates.includes(requestedState);
+
+  if (hasRestaurantCue) {
+    return {
+      localRelevanceType: "local_restaurant_deal",
+      reason: "restaurant_or_dining_offer",
+      isClearlyNonLocal: false,
+      isWeakGeneric: false,
+      isNationallyUsableOnlineDeal: false,
+    };
+  }
+
+  if (hasServiceCue) {
+    return {
+      localRelevanceType: "local_service_deal",
+      reason: "service_offer",
+      isClearlyNonLocal: false,
+      isWeakGeneric: false,
+      isNationallyUsableOnlineDeal: false,
+    };
+  }
+
+  if (hasEventCue) {
+    return {
+      localRelevanceType: "local_event_deal",
+      reason: "event_or_admission_offer",
+      isClearlyNonLocal: false,
+      isWeakGeneric: false,
+      isNationallyUsableOnlineDeal: false,
+    };
+  }
+
+  if (hasStoreCue || requestedLocationMatch || hasLocalCityCue || hasStateCue) {
+    return {
+      localRelevanceType: hasStoreCue ? "local_store_deal" : "local_physical_deal",
+      reason: hasStoreCue ? "store_or_coupon_language" : "local_location_signal",
+      isClearlyNonLocal: false,
+      isWeakGeneric: false,
+      isNationallyUsableOnlineDeal: false,
+    };
+  }
+
+  return {
+    localRelevanceType: "nonlocal_reject",
+    reason: "generic_without_local_signal",
+    isClearlyNonLocal: false,
+    isWeakGeneric: true,
+    isNationallyUsableOnlineDeal: false,
+  };
+}
+
+function cleanPriceFields(deal: DealRecord): {
+  deal: DealRecord;
+  wasCleaned: boolean;
+} {
+  let wasCleaned = false;
+  const cleanedDeal: DealRecord = { ...deal };
+
+  const salePrice = typeof cleanedDeal.sale_price === "number" && cleanedDeal.sale_price > 0 ? Number(cleanedDeal.sale_price.toFixed(2)) : undefined;
+  if (salePrice !== cleanedDeal.sale_price) {
+    wasCleaned = true;
+  }
+  if (salePrice === undefined) {
+    delete cleanedDeal.sale_price;
+  } else {
+    cleanedDeal.sale_price = salePrice;
+  }
+
+  const regularPrice = typeof cleanedDeal.regular_price === "number" && cleanedDeal.regular_price > 0 ? Number(cleanedDeal.regular_price.toFixed(2)) : undefined;
+  if (regularPrice !== cleanedDeal.regular_price) {
+    wasCleaned = true;
+  }
+  if (regularPrice === undefined) {
+    delete cleanedDeal.regular_price;
+  } else {
+    cleanedDeal.regular_price = regularPrice;
+  }
+
+  const discountAmount = typeof cleanedDeal.discount_amount === "number" && cleanedDeal.discount_amount > 0 ? Number(cleanedDeal.discount_amount.toFixed(2)) : undefined;
+  if (discountAmount !== cleanedDeal.discount_amount) {
+    wasCleaned = true;
+  }
+  if (discountAmount === undefined) {
+    delete cleanedDeal.discount_amount;
+  } else {
+    cleanedDeal.discount_amount = discountAmount;
+  }
+
+  const discountPercent = typeof cleanedDeal.discount_percent === "number" && cleanedDeal.discount_percent > 0 ? Number(cleanedDeal.discount_percent.toFixed(2)) : undefined;
+  if (discountPercent !== cleanedDeal.discount_percent) {
+    wasCleaned = true;
+  }
+  if (discountPercent === undefined) {
+    delete cleanedDeal.discount_percent;
+  } else {
+    cleanedDeal.discount_percent = discountPercent;
+  }
+
+  if (cleanedDeal.sale_price && cleanedDeal.regular_price) {
+    cleanedDeal.price_confidence = "high";
+  } else if (cleanedDeal.sale_price || cleanedDeal.regular_price) {
+    cleanedDeal.price_confidence = "medium";
+  } else if (cleanedDeal.discount_amount || cleanedDeal.discount_percent) {
+    cleanedDeal.price_confidence = "low";
+  } else {
+    cleanedDeal.price_confidence = "unknown";
+  }
+
+  return { deal: cleanedDeal, wasCleaned };
+}
+
+function buildDealDisplayMode(deal: DealRecord): DealDisplayMode {
+  if ((deal.sale_price && deal.sale_price > 0) || (deal.regular_price && deal.regular_price > 0)) {
+    return "priced_deal";
+  }
+
+  const combinedText = getTextForClassification([
+    deal.display_title,
+    deal.display_subtitle,
+    deal.sale_terms,
+    deal.source_name,
+    deal.store_name,
+    deal.business_name,
+  ]);
+
+  if (hasDealLanguage(combinedText)) {
+    return "savings_varies";
+  }
+
+  return "view_offer";
+}
+
+function stripRetailCreativeFields(deal: DealRecord): DealRecord {
+  const sourceThumbnailUrl = normalizeSerpUrl(deal.source_thumbnail_url || deal.thumbnail_url);
+  const sourceImageUrl = normalizeSerpUrl(deal.source_image_url || deal.image_url);
+
+  return {
+    ...deal,
+    source_thumbnail_url: sourceThumbnailUrl || undefined,
+    source_image_url: sourceImageUrl || undefined,
+    proof_photo_url: null,
+    image_url: null,
+    thumbnail_url: null,
+  };
+}
+
+function finalizeDealRecords(
+  deals: DealRecord[],
+  input: {
+    locationName: string;
+    latitude: number;
+    longitude: number;
+  },
+  limit: number,
+): {
+  deals: DealRecord[];
+  summary: DealQualitySummary;
+} {
+  console.info("DISCOVER_LOCAL_DEALS_CLASSIFICATION_START", {
+    input_location_name: input.locationName,
+    input_latitude: input.latitude,
+    input_longitude: input.longitude,
+    candidate_count: deals.length,
+  });
+
+  const finalizedDeals: DealRecord[] = [];
+  const countsByType: Record<string, number> = {};
+  let rejectedNonlocalCount = 0;
+  let rejectedWeakGenericCount = 0;
+  let priceCleanedCount = 0;
+
+  for (const rawDeal of deals) {
+    if (finalizedDeals.length >= limit) break;
+
+    const sourceUrl = normalizeSerpUrl(rawDeal.source_url || rawDeal.deal_url);
+    const dealUrl = normalizeSerpUrl(rawDeal.deal_url || rawDeal.source_url);
+    const title = stripHtml(normalizeText(rawDeal.display_title || rawDeal.product_name || rawDeal.store_name));
+    const subtitle = stripHtml(normalizeText(rawDeal.display_subtitle || rawDeal.sale_terms));
+    const sourceName = stripHtml(normalizeText(rawDeal.source_name || rawDeal.business_name || rawDeal.store_name));
+
+    if (!sourceUrl || !dealUrl) {
+      rejectedWeakGenericCount += 1;
+      console.info("DISCOVER_LOCAL_DEALS_REJECT_WEAK_GENERIC", {
+        id: rawDeal.id,
+        reason: "missing_source_url",
+        title,
+      });
+      continue;
+    }
+
+    const classification = classifyLocalRelevance({
+      locationName: input.locationName,
+      title,
+      snippet: subtitle,
+      sourceName,
+      sourceUrl,
+      dealUrl,
+    });
+
+    if (classification.localRelevanceType === "nonlocal_reject") {
+      if (classification.isClearlyNonLocal) {
+        rejectedNonlocalCount += 1;
+        console.info("DISCOVER_LOCAL_DEALS_REJECT_NONLOCAL", {
+          id: rawDeal.id,
+          reason: classification.reason,
+          title,
+          source_url: sourceUrl,
+        });
+      } else {
+        rejectedWeakGenericCount += 1;
+        console.info("DISCOVER_LOCAL_DEALS_REJECT_WEAK_GENERIC", {
+          id: rawDeal.id,
+          reason: classification.reason,
+          title,
+          source_url: sourceUrl,
+        });
+      }
+      continue;
+    }
+
+    const cleanedPrices = cleanPriceFields({
+      ...rawDeal,
+      source_url: sourceUrl,
+      deal_url: dealUrl,
+      display_title: title || rawDeal.display_title,
+      display_subtitle: subtitle || rawDeal.display_subtitle,
+      source_name: sourceName || rawDeal.source_name,
+      local_relevance_type: classification.localRelevanceType,
+      deal_display_mode: buildDealDisplayMode(rawDeal),
+      price_confidence: rawDeal.price_confidence || "unknown",
+      proof_photo_url: rawDeal.deal_feed_source === "app_identified" ? null : rawDeal.proof_photo_url || null,
+    });
+
+    const priceCleanedDeal = cleanedPrices.deal;
+    const normalizedDeal = stripRetailCreativeFields({
+      ...priceCleanedDeal,
+      local_relevance_type: classification.localRelevanceType,
+      deal_display_mode: buildDealDisplayMode(priceCleanedDeal),
+      proof_photo_url: rawDeal.deal_feed_source === "app_identified" ? null : priceCleanedDeal.proof_photo_url || null,
+    });
+
+    if (cleanedPrices.wasCleaned) {
+      priceCleanedCount += 1;
+      console.info("DISCOVER_LOCAL_DEALS_PRICE_CLEANED", {
+        id: normalizedDeal.id,
+        title: normalizedDeal.display_title,
+        source_url: normalizedDeal.source_url,
+      });
+    }
+
+    finalizedDeals.push({
+      ...normalizedDeal,
+      local_relevance_type: classification.localRelevanceType,
+      deal_display_mode: buildDealDisplayMode(normalizedDeal),
+      price_confidence: normalizedDeal.price_confidence || cleanedPrices.deal.price_confidence || "unknown",
+      proof_photo_url: null,
+      deal_feed_source: "app_identified",
+      status: "needs_confirmation",
+    });
+
+    countsByType[classification.localRelevanceType] = (countsByType[classification.localRelevanceType] || 0) + 1;
+    console.info("DISCOVER_LOCAL_DEALS_CLASSIFIED", {
+      id: normalizedDeal.id,
+      title: normalizedDeal.display_title,
+      source_url: normalizedDeal.source_url,
+      local_relevance_type: classification.localRelevanceType,
+      deal_display_mode: normalizedDeal.deal_display_mode,
+      price_confidence: normalizedDeal.price_confidence,
+    });
+
+    if (classification.localRelevanceType === "online_but_locally_usable") {
+      console.info("DISCOVER_LOCAL_DEALS_ONLINE_LOCALLY_USABLE", {
+        id: normalizedDeal.id,
+        title: normalizedDeal.display_title,
+        source_url: normalizedDeal.source_url,
+      });
+    }
+  }
+
+  console.info("DISCOVER_LOCAL_DEALS_FINAL_QUALITY_COUNTS", {
+    raw_count: deals.length,
+    kept_count: finalizedDeals.length,
+    rejected_nonlocal_count: rejectedNonlocalCount,
+    rejected_weak_generic_count: rejectedWeakGenericCount,
+    price_cleaned_count: priceCleanedCount,
+    by_local_relevance_type: countsByType,
+  });
+
+  return {
+    deals: dedupeDeals(finalizedDeals, limit),
+    summary: {
+      raw_count: deals.length,
+      kept_count: finalizedDeals.length,
+      rejected_nonlocal_count: rejectedNonlocalCount,
+      rejected_weak_generic_count: rejectedWeakGenericCount,
+      price_cleaned_count: priceCleanedCount,
+      by_local_relevance_type: countsByType,
+    },
+  };
+}
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -746,9 +1330,18 @@ serve(async (req: Request) => {
     if (!forceRefresh) {
       const cachedDeals = await readDealsCache(cacheKey);
       if (cachedDeals && cachedDeals.length > 0) {
+        const finalCachedResult = finalizeDealRecords(
+          cachedDeals,
+          {
+            locationName,
+            latitude,
+            longitude,
+          },
+          limit,
+        );
         console.info("DISCOVER_LOCAL_DEALS_CACHE_HIT", {
           cache_key: cacheKey,
-          deal_count: cachedDeals.length,
+          deal_count: finalCachedResult.deals.length,
         });
         return jsonResponse(
           {
@@ -757,7 +1350,8 @@ serve(async (req: Request) => {
             latitude,
             longitude,
             radiusMiles,
-            deals: cachedDeals.slice(0, limit),
+            deals: finalCachedResult.deals.slice(0, limit),
+            quality_summary: finalCachedResult.summary,
             provider: "serpapi",
             cached: true,
           },
@@ -844,14 +1438,22 @@ serve(async (req: Request) => {
       }
     }
 
-    const finalDeals = dedupeDeals(googleDeals, limit);
+    const finalDealResult = finalizeDealRecords(
+      googleDeals,
+      {
+        locationName,
+        latitude,
+        longitude,
+      },
+      limit,
+    );
     console.info("DISCOVER_LOCAL_DEALS_PARSED", {
-      deal_count: finalDeals.length,
+      deal_count: finalDealResult.deals.length,
       query,
       used_shopping_fallback: weakGoogleResult,
     });
 
-    if (finalDeals.length === 0 && googleProviderError && shoppingProviderError) {
+    if (finalDealResult.deals.length === 0 && googleProviderError && shoppingProviderError) {
       console.warn("DISCOVER_LOCAL_DEALS_PROVIDER_DEGRADED_EMPTY", {
         google_error: googleProviderError,
         shopping_error: shoppingProviderError,
@@ -870,7 +1472,7 @@ serve(async (req: Request) => {
       });
     }
 
-    if (finalDeals.length === 0) {
+    if (finalDealResult.deals.length === 0) {
       console.info("DISCOVER_LOCAL_DEALS_EMPTY", {
         query,
         radiusMiles,
@@ -891,7 +1493,7 @@ serve(async (req: Request) => {
         requestQuery: query,
         limit,
       },
-      finalDeals,
+      finalDealResult.deals,
     );
 
     return jsonResponse(
@@ -901,7 +1503,8 @@ serve(async (req: Request) => {
         latitude,
         longitude,
         radiusMiles,
-        deals: finalDeals,
+        deals: finalDealResult.deals,
+        quality_summary: finalDealResult.summary,
         provider: "serpapi",
         cached: false,
       },
