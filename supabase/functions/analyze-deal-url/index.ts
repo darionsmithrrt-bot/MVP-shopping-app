@@ -42,6 +42,8 @@ type AnalyzeResult = {
   extracted_title: string;
   extracted_business_name: string;
   extracted_store_name: string;
+  suggested_business_name: string;
+  suggested_location_query: string;
   store_extraction_confidence: "low" | "medium" | "high";
   extracted_terms: string;
   sale_price: number | null;
@@ -768,6 +770,7 @@ serve(async (request: Request) => {
       jsonLdBlocks,
       getDomainName(new URL(finalUrl))
     );
+    const suggestedBusinessName = normalizeText(extractedStoreName) || normalizeText(businessName) || sourceName;
 
     const combinedText = [title, description, visibleText, finalUrl].filter(Boolean).join(" ");
     const pricing = extractPricing(combinedText);
@@ -775,6 +778,9 @@ serve(async (request: Request) => {
     const location = detectLocation(combinedText);
     const viewerStateAbbr = detectViewerState(viewerLocationName);
     const hasNationalSignals = hasNationalOnlineSignals(combinedText);
+    const suggestedLocationQuery =
+      getLocalityQueryLabel(suggestedBusinessName, location) ||
+      (viewerLocationName ? `${suggestedBusinessName} near ${viewerLocationName}` : suggestedBusinessName);
 
     console.info("ANALYZE_DEAL_URL_EXTRACTION_SUCCESS", {
       source_url: finalUrl,
@@ -882,6 +888,8 @@ serve(async (request: Request) => {
       extracted_title: normalizeText(title),
       extracted_business_name: normalizeText(businessName),
       extracted_store_name: normalizeText(extractedStoreName),
+      suggested_business_name: suggestedBusinessName,
+      suggested_location_query: normalizeText(suggestedLocationQuery),
       store_extraction_confidence: storeExtractionConfidence,
       extracted_terms: normalizeText(description || visibleText.slice(0, 320)),
       sale_price: pricing.sale_price,

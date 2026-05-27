@@ -1630,6 +1630,14 @@ const ONLINE_LOCALITY_TYPE_OPTIONS = [
   "online_but_locally_usable",
 ];
 
+const ONLINE_LOCATION_SELECTION_OPTIONS = [
+  { value: "suggested_store", label: "Suggested nearby/canonical store" },
+  { value: "manual_place", label: "Manual place/location" },
+  { value: "online_but_locally_usable", label: "Online / usable locally" },
+  { value: "national_online", label: "National online" },
+  { value: "needs_location_review", label: "Needs location review" },
+];
+
 const toOptionalFiniteNumber = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -2082,7 +2090,19 @@ export default function App() {
     expires_at: "",
     deal_type: "grocery",
     local_relevance_type: "online_but_locally_usable",
-    deal_visibility_type: "local_radius_only",
+    deal_visibility_type: "needs_location_review",
+    location_selection_mode: "suggested_store",
+    suggested_business_name: "",
+    suggested_location_query: "",
+    selected_redeem_store_id: "",
+    selected_redeem_place_name: "",
+    selected_redeem_address: "",
+    selected_redeem_city: "",
+    selected_redeem_state_abbr: "",
+    selected_redeem_state: "",
+    selected_redeem_latitude: "",
+    selected_redeem_longitude: "",
+    selected_location_source: "user_selected",
     detected_city: "",
     detected_state_abbr: "",
     detected_state_name: "",
@@ -14749,6 +14769,17 @@ export default function App() {
     }
 
     setOnlineLocalDealError("");
+    setOnlineLocalDealDraft((prev) => ({
+      ...prev,
+      selected_redeem_store_id: normalizeDraftText(selectedStore?.id) || prev.selected_redeem_store_id,
+      selected_redeem_place_name: normalizeDraftText(selectedStore?.name) || prev.selected_redeem_place_name,
+      selected_redeem_address: normalizeDraftText(selectedStore?.address) || prev.selected_redeem_address,
+      selected_redeem_city: normalizeDraftText(selectedStore?.city) || prev.selected_redeem_city,
+      selected_redeem_state_abbr: normalizeDraftText(selectedStore?.state).toUpperCase() || prev.selected_redeem_state_abbr,
+      selected_redeem_latitude: parseOptionalNumber(selectedStore?.latitude) != null ? String(selectedStore.latitude) : prev.selected_redeem_latitude,
+      selected_redeem_longitude: parseOptionalNumber(selectedStore?.longitude) != null ? String(selectedStore.longitude) : prev.selected_redeem_longitude,
+      selected_location_source: normalizeDraftText(selectedStore?.id) ? "nearby_store_match" : prev.selected_location_source,
+    }));
     setShowOnlineLocalDealModal(true);
     console.info("USER_ONLINE_DEAL_FORM_OPENED", {
       user_id: String(currentUserProfile?.id || "").trim() || null,
@@ -14840,8 +14871,88 @@ export default function App() {
     );
   };
 
+  const resolveOnlineDealLocationDraft = ({ draft, selectedStoreRow }) => {
+    const mode = normalizeDraftText(draft?.location_selection_mode) || "needs_location_review";
+
+    if (mode === "online_but_locally_usable" || mode === "national_online" || mode === "needs_location_review") {
+      return {
+        mode,
+        hasLocation: false,
+        locationPayload: null,
+      };
+    }
+
+    const selectedStore = selectedStoreRow && selectedStoreRow.id ? selectedStoreRow : null;
+
+    const placeName =
+      normalizeDraftText(draft?.selected_redeem_place_name) ||
+      normalizeDraftText(selectedStore?.name) ||
+      normalizeDraftText(draft?.verified_place_name) ||
+      normalizeDraftText(draft?.business_name) ||
+      "";
+
+    const address =
+      normalizeDraftText(draft?.selected_redeem_address) ||
+      normalizeDraftText(selectedStore?.address) ||
+      normalizeDraftText(draft?.verified_address) ||
+      null;
+
+    const city =
+      normalizeDraftText(draft?.selected_redeem_city) ||
+      normalizeDraftText(selectedStore?.city) ||
+      normalizeDraftText(draft?.detected_city) ||
+      null;
+
+    const stateAbbr =
+      normalizeDraftText(draft?.selected_redeem_state_abbr).toUpperCase() ||
+      normalizeDraftText(selectedStore?.state).toUpperCase() ||
+      normalizeDraftText(draft?.detected_state_abbr).toUpperCase() ||
+      null;
+
+    const stateName =
+      normalizeDraftText(draft?.selected_redeem_state) ||
+      normalizeDraftText(draft?.detected_state_name) ||
+      null;
+
+    const latitude =
+      parseOptionalNumber(draft?.selected_redeem_latitude) ??
+      parseOptionalNumber(selectedStore?.latitude) ??
+      parseOptionalNumber(draft?.verified_latitude);
+
+    const longitude =
+      parseOptionalNumber(draft?.selected_redeem_longitude) ??
+      parseOptionalNumber(selectedStore?.longitude) ??
+      parseOptionalNumber(draft?.verified_longitude);
+
+    const locationPayload = {
+      store_id: normalizeDraftText(draft?.selected_redeem_store_id) || normalizeDraftText(selectedStore?.id) || null,
+      place_name: placeName,
+      business_name: normalizeDraftText(draft?.business_name) || null,
+      address,
+      city,
+      state: stateName,
+      state_abbr: stateAbbr,
+      latitude,
+      longitude,
+      location_source: normalizeDraftText(draft?.selected_location_source) || (selectedStore ? "nearby_store_match" : "manual_review"),
+      radius_verified: true,
+      confidence: 0.8,
+    };
+
+    const hasValidLocation = Boolean(
+      locationPayload.place_name && Number.isFinite(latitude) && Number.isFinite(longitude)
+    );
+
+    return {
+      mode,
+      hasLocation: hasValidLocation,
+      locationPayload,
+    };
+  };
+
   const normalizeOnlineDealPostForHome = (row) => {
     const normalizedId = String(row?.id || "").trim();
+    const nearestDistance = toOptionalFiniteNumber(row?.nearest_distance_miles ?? row?.distance_miles);
     return {
       ...row,
       id: normalizedId,
@@ -14853,9 +14964,16 @@ export default function App() {
       proof_photo_url: normalizeDraftText(row?.proof_photo_url) || null,
       source_url: normalizeDraftText(row?.source_url) || null,
       local_relevance_type: normalizeDraftText(row?.local_relevance_type) || "online_but_locally_usable",
-      deal_visibility_type: normalizeDraftText(row?.deal_visibility_type) || "online_but_locally_usable",
-      distance_miles: toOptionalFiniteNumber(row?.distance_miles),
+      deal_visibility_type: normalizeDraftText(row?.deal_visibility_type) || "needs_location_review",
+      nearest_location_id: normalizeDraftText(row?.nearest_location_id) || null,
+      nearest_place_name: normalizeDraftText(row?.nearest_place_name) || null,
+      nearest_address: normalizeDraftText(row?.nearest_address) || null,
+      nearest_city: normalizeDraftText(row?.nearest_city) || null,
+      nearest_state_abbr: normalizeDraftText(row?.nearest_state_abbr) || null,
+      distance_miles: nearestDistance,
+      nearest_distance_miles: nearestDistance,
       radius_verified: row?.radius_verified === true,
+      proximity_label: normalizeDraftText(row?.proximity_label) || null,
       status: normalizeDraftText(row?.status) || "needs_confirmation",
       availability_status: normalizeDraftText(row?.availability_status) || "needs_confirmation",
       created_at: String(row?.created_at || new Date().toISOString()),
@@ -14909,6 +15027,8 @@ export default function App() {
           source_url: sourceUrlFromAnalysis,
           display_title: String(data?.extracted_title || prev.display_title || "").trim(),
           business_name: extractedStoreName,
+          suggested_business_name: String(data?.suggested_business_name || extractedStoreName || "").trim(),
+          suggested_location_query: String(data?.suggested_location_query || "").trim(),
           submitted_store_name_raw: normalizeDraftText(prev.submitted_store_name_raw) || extractedStoreName,
           sale_terms: String(data?.extracted_terms || prev.sale_terms || "").trim(),
           sale_price: Number.isFinite(Number(data?.sale_price)) ? String(data.sale_price) : prev.sale_price,
@@ -14917,7 +15037,14 @@ export default function App() {
           discount_percent: Number.isFinite(Number(data?.discount_percent)) ? String(data.discount_percent) : prev.discount_percent,
           expires_at: toDateInputValue(data?.expires_at || prev.expires_at),
           local_relevance_type: String(data?.local_relevance_type || prev.local_relevance_type || "online_but_locally_usable").trim(),
-          deal_visibility_type: String(data?.deal_visibility_type || prev.deal_visibility_type || "local_radius_only").trim(),
+          deal_visibility_type: String(data?.deal_visibility_type || prev.deal_visibility_type || "needs_location_review").trim(),
+          location_selection_mode: String(
+            data?.deal_visibility_type === "national_online"
+              ? "national_online"
+              : data?.deal_visibility_type === "online_but_locally_usable"
+                ? "online_but_locally_usable"
+                : "suggested_store"
+          ).trim(),
           detected_city: String(data?.detected_city || "").trim(),
           detected_state_abbr: String(data?.detected_state_abbr || "").trim().toUpperCase(),
           detected_state_name: String(data?.detected_state_name || "").trim(),
@@ -14925,6 +15052,16 @@ export default function App() {
           verified_longitude: Number.isFinite(Number(data?.verified_longitude)) ? String(data.verified_longitude) : "",
           verified_place_name: String(data?.verified_place_name || "").trim(),
           verified_address: String(data?.verified_address || "").trim(),
+          selected_redeem_place_name: String(data?.verified_place_name || extractedStoreName || prev.selected_redeem_place_name || "").trim(),
+          selected_redeem_address: String(data?.verified_address || prev.selected_redeem_address || "").trim(),
+          selected_redeem_city: String(data?.detected_city || prev.selected_redeem_city || "").trim(),
+          selected_redeem_state_abbr: String(data?.detected_state_abbr || prev.selected_redeem_state_abbr || "").trim().toUpperCase(),
+          selected_redeem_state: String(data?.detected_state_name || prev.selected_redeem_state || "").trim(),
+          selected_redeem_latitude: Number.isFinite(Number(data?.verified_latitude)) ? String(data.verified_latitude) : prev.selected_redeem_latitude,
+          selected_redeem_longitude: Number.isFinite(Number(data?.verified_longitude)) ? String(data.verified_longitude) : prev.selected_redeem_longitude,
+          selected_location_source: Number.isFinite(Number(data?.verified_latitude)) && Number.isFinite(Number(data?.verified_longitude))
+            ? "url_extracted"
+            : prev.selected_location_source,
           distance_miles: Number.isFinite(Number(data?.distance_miles)) ? String(data.distance_miles) : "",
           radius_verified: data?.radius_verified === true,
           source_thumbnail_url: String(data?.source_thumbnail_url || "").trim(),
@@ -14994,12 +15131,33 @@ export default function App() {
     const displayTitle = normalizeDraftText(onlineLocalDealDraft.display_title);
     const businessName = normalizeDraftText(onlineLocalDealDraft.business_name);
     const saleTerms = normalizeDraftText(onlineLocalDealDraft.sale_terms);
-    const draftVisibilityType = normalizeDraftText(onlineLocalDealDraft.deal_visibility_type) || "local_radius_only";
+    const draftVisibilityType = normalizeDraftText(onlineLocalDealDraft.deal_visibility_type) || "needs_location_review";
     const draftLocalRelevanceType = normalizeDraftText(onlineLocalDealDraft.local_relevance_type) || "online_but_locally_usable";
     const reviewedAsOnlineUsable =
       draftLocalRelevanceType === "online_but_locally_usable" ||
       draftVisibilityType === "online_but_locally_usable" ||
       draftVisibilityType === "national_online";
+    const resolvedLocation = resolveOnlineDealLocationDraft({
+      draft: onlineLocalDealDraft,
+      selectedStoreRow: selectedStore,
+    });
+
+    const isNationalMode = resolvedLocation.mode === "national_online";
+    const isOnlineUsableMode = resolvedLocation.mode === "online_but_locally_usable";
+    const isLocalLocationMode = resolvedLocation.mode === "suggested_store" || resolvedLocation.mode === "manual_place";
+
+    const effectiveVisibilityType = isNationalMode
+      ? "national_online"
+      : isOnlineUsableMode
+        ? "online_but_locally_usable"
+        : (isLocalLocationMode && resolvedLocation.hasLocation)
+          ? "local_radius_only"
+          : "needs_location_review";
+
+    const effectiveLocalRelevanceType =
+      effectiveVisibilityType === "local_radius_only"
+        ? (draftLocalRelevanceType === "online_but_locally_usable" ? "local_store_deal" : draftLocalRelevanceType)
+        : "online_but_locally_usable";
 
     if (!sourceUrl) {
       setOnlineLocalDealError("Enter a valid deal URL to submit.");
@@ -15016,8 +15174,13 @@ export default function App() {
       return;
     }
 
-    if (draftVisibilityType === "needs_location_review" && !reviewedAsOnlineUsable) {
-      setOnlineLocalDealError("Deal appears outside your selected area. Mark it as online/locally usable before submitting.");
+    if (isLocalLocationMode && !resolvedLocation.hasLocation) {
+      setOnlineLocalDealError("Select where shoppers can redeem this deal, or mark it as online/national.");
+      return;
+    }
+
+    if (effectiveVisibilityType === "needs_location_review" && !reviewedAsOnlineUsable) {
+      setOnlineLocalDealError("Deal needs a verified redeemable location or online/national visibility before it can appear in Deals Near Me.");
       return;
     }
 
@@ -15061,8 +15224,10 @@ export default function App() {
       user_id: String(currentUserProfile?.id || "").trim() || null,
       source_url: sourceUrl,
       has_photo_proof: Boolean(onlineLocalDealPhotoFile),
-      local_relevance_type: draftLocalRelevanceType,
-      deal_visibility_type: draftVisibilityType,
+      local_relevance_type: effectiveLocalRelevanceType,
+      deal_visibility_type: effectiveVisibilityType,
+      location_selection_mode: resolvedLocation.mode,
+      has_linked_location: resolvedLocation.hasLocation,
     });
 
     try {
@@ -15090,8 +15255,8 @@ export default function App() {
         discount_percent: parseOptionalNumber(onlineLocalDealDraft.discount_percent),
         expires_at: normalizeDraftText(onlineLocalDealDraft.expires_at) || null,
         deal_type: normalizeDraftText(onlineLocalDealDraft.deal_type) || null,
-        local_relevance_type: draftLocalRelevanceType,
-        deal_visibility_type: draftVisibilityType,
+        local_relevance_type: effectiveLocalRelevanceType,
+        deal_visibility_type: effectiveVisibilityType,
         detected_city: normalizeDraftText(onlineLocalDealDraft.detected_city) || null,
         detected_state_abbr: normalizeDraftText(onlineLocalDealDraft.detected_state_abbr).toUpperCase() || null,
         detected_state_name: normalizeDraftText(onlineLocalDealDraft.detected_state_name) || null,
@@ -15106,7 +15271,7 @@ export default function App() {
         source_image_url: normalizeDraftText(onlineLocalDealDraft.source_image_url) || null,
         status: "needs_confirmation",
         availability_status: "needs_confirmation",
-        needs_review: true,
+        needs_review: effectiveVisibilityType === "needs_location_review",
         deal_feed_source: "user_submitted_online",
       };
 
@@ -15125,6 +15290,22 @@ export default function App() {
       }
 
       const insertedDeal = insertedRows?.[0];
+
+      if (insertedDeal?.id && resolvedLocation.hasLocation && resolvedLocation.locationPayload) {
+        const locationInsertPayload = {
+          online_deal_post_id: insertedDeal.id,
+          ...resolvedLocation.locationPayload,
+        };
+
+        const { error: locationInsertError } = await supabase
+          .from("online_deal_locations")
+          .insert([locationInsertPayload]);
+
+        if (locationInsertError) {
+          throw new Error(locationInsertError.message || "Could not save redeemable location for this online deal.");
+        }
+      }
+
       if (insertedDeal) {
         setHomeDeals((prev) => {
           const next = Array.isArray(prev) ? prev : [];
@@ -15145,13 +15326,22 @@ export default function App() {
 
       console.info("USER_ONLINE_DEAL_VISIBILITY_CLASSIFIED", {
         user_id: String(currentUserProfile?.id || "").trim() || null,
-        deal_visibility_type: draftVisibilityType,
-        local_relevance_type: draftLocalRelevanceType,
+        deal_visibility_type: effectiveVisibilityType,
+        local_relevance_type: effectiveLocalRelevanceType,
         detected_city: normalizeDraftText(onlineLocalDealDraft.detected_city) || null,
         detected_state_abbr: normalizeDraftText(onlineLocalDealDraft.detected_state_abbr) || null,
       });
 
-      await Promise.all([loadDealPosts(), loadMyDealActivity()]);
+      await Promise.all([
+        loadDealPosts(),
+        loadMyDealActivity(),
+        loadHomeFeedDeals({
+          latitude: userLocation?.latitude,
+          longitude: userLocation?.longitude,
+          locationName: homeAreaLabel,
+          nearbyStoreRows: nearbyStores,
+        }),
+      ]);
 
       setToast({ message: "Deal submitted. Shoppers can now verify it.", type: "success" });
       setError("");
@@ -15714,15 +15904,28 @@ export default function App() {
 
       let onlineDealRows = [];
       try {
-        const { data, error } = await supabase
-          .from(DEAL_TABLE_SOURCE_ONLINE)
-          .select("id, submitted_by, source_url, source_name, business_name, submitted_store_name_raw, display_title, display_subtitle, sale_terms, sale_price, regular_price, discount_amount, discount_percent, expires_at, deal_type, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, detected_location_text, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, proof_photo_url, status, availability_status, needs_review, confirmation_count, still_active_count, expired_count, source_unavailable_count, no_longer_exists_count, wrong_location_count, flag_count, last_checked_at, last_verified_at, ended_at, deal_feed_source, created_at, updated_at")
-          .in("status", ["active", "needs_confirmation", "ended"])
-          .order("created_at", { ascending: false })
-          .limit(60);
+        if (hasGpsContext) {
+          const { data, error } = await supabase.rpc("get_nearby_online_deals", {
+            p_latitude: latitude,
+            p_longitude: longitude,
+            p_radius_miles: Number(homeRadiusMiles || 20),
+            p_limit: 60,
+          });
 
-        if (error) throw error;
-        onlineDealRows = (Array.isArray(data) ? data : []).map(normalizeOnlineDealPostForHome);
+          if (error) throw error;
+          onlineDealRows = (Array.isArray(data) ? data : []).map(normalizeOnlineDealPostForHome);
+        } else {
+          const { data, error } = await supabase
+            .from(DEAL_TABLE_SOURCE_ONLINE)
+            .select("id, submitted_by, source_url, source_name, business_name, submitted_store_name_raw, display_title, display_subtitle, sale_terms, sale_price, regular_price, discount_amount, discount_percent, expires_at, deal_type, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, detected_location_text, source_thumbnail_url, source_image_url, proof_photo_url, status, availability_status, needs_review, still_active_count, expired_count, source_unavailable_count, no_longer_exists_count, wrong_location_count, wrong_business_count, flag_count, last_checked_at, last_verified_at, ended_at, deal_feed_source, created_at, updated_at")
+            .in("status", ["active", "needs_confirmation"])
+            .in("deal_visibility_type", ["online_but_locally_usable", "national_online"])
+            .order("created_at", { ascending: false })
+            .limit(60);
+
+          if (error) throw error;
+          onlineDealRows = (Array.isArray(data) ? data : []).map(normalizeOnlineDealPostForHome);
+        }
       } catch (onlineDealsError) {
         console.warn("LANDING_ONLINE_DEAL_LOAD_ERROR_NON_BLOCKING", {
           error: serializeErrorForLog(onlineDealsError),
@@ -15936,7 +16139,11 @@ export default function App() {
     try {
       const userId = String(currentUserProfile.id);
 
-      const [{ data: postedDeals, error: postedDealsError }, { data: confirmations, error: confirmationsError }] = await Promise.all([
+      const [
+        { data: postedDeals, error: postedDealsError },
+        { data: confirmations, error: confirmationsError },
+        { data: onlinePostedDeals, error: onlinePostedDealsError },
+      ] = await Promise.all([
         supabase
           .from("deal_posts")
           .select("id, posted_by, display_title, product_name, deal_kind, status, store_id, created_at, expires_at, proof_photo_url, still_active_count, ended_count, flag_count, stores(name)")
@@ -15949,12 +16156,43 @@ export default function App() {
           .eq("user_id", userId)
           .order("created_at", { ascending: false })
           .limit(20),
+        supabase
+          .from(DEAL_TABLE_SOURCE_ONLINE)
+          .select("id, submitted_by, display_title, business_name, status, deal_visibility_type, created_at, expires_at, proof_photo_url, still_active_count, expired_count, no_longer_exists_count, source_unavailable_count, flag_count")
+          .eq("submitted_by", userId)
+          .order("created_at", { ascending: false })
+          .limit(20),
       ]);
 
       if (postedDealsError) throw postedDealsError;
       if (confirmationsError) throw confirmationsError;
+      if (onlinePostedDealsError) throw onlinePostedDealsError;
 
-      setMyPostedDeals(Array.isArray(postedDeals) ? postedDeals : []);
+      const normalizedPhotoDeals = Array.isArray(postedDeals) ? postedDeals : [];
+      const normalizedOnlineDeals = (Array.isArray(onlinePostedDeals) ? onlinePostedDeals : []).map((row) => ({
+        id: row.id,
+        posted_by: row.submitted_by,
+        display_title: row.display_title,
+        product_name: row.business_name,
+        deal_kind: "online_deal",
+        status: row.status,
+        store_id: null,
+        created_at: row.created_at,
+        expires_at: row.expires_at,
+        proof_photo_url: row.proof_photo_url,
+        still_active_count: row.still_active_count,
+        ended_count: row.expired_count,
+        flag_count: row.flag_count,
+        store_name: row.business_name,
+        deal_table_source: DEAL_TABLE_SOURCE_ONLINE,
+        deal_visibility_type: row.deal_visibility_type,
+      }));
+
+      setMyPostedDeals(
+        [...normalizedPhotoDeals, ...normalizedOnlineDeals].sort((a, b) =>
+          toTimestampOrZero(b?.created_at) - toTimestampOrZero(a?.created_at)
+        )
+      );
       setMyDealConfirmations(Array.isArray(confirmations) ? confirmations : []);
       setMyDealActivityMessage("");
     } catch (err) {
@@ -20255,7 +20493,11 @@ export default function App() {
     const stampedProximityLabel = String(deal?.proximity_label || "").trim();
     const stampedDistanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
 
-    if (visibilityType === "national_online" || visibilityType === "online_but_locally_usable") {
+    if (visibilityType === "national_online") {
+      return "National online";
+    }
+
+    if (visibilityType === "online_but_locally_usable") {
       return "Online / usable locally";
     }
 
@@ -21829,7 +22071,9 @@ export default function App() {
                           const dealStatus = String(deal?.status || "active").toLowerCase();
                           const statusLabel = profileStatusLabelByKey[dealStatus] || "Active";
                           const dealTitle = deal?.display_title || deal?.product_name || "Deal item";
+                          const isOnlinePostedDeal = String(deal?.deal_table_source || "").trim() === DEAL_TABLE_SOURCE_ONLINE;
                           const storeText = deal?.stores?.name || deal?.store_name || deal?.store_id || "Unknown store";
+                          const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
                           const proofPhotoUrl = String(deal?.proof_photo_url || "").trim();
                           const hasBrokenProofPhoto = Boolean(profileDealPhotoErrorById[dealPhotoKey]);
                           const showProofPhoto = Boolean(proofPhotoUrl) && !hasBrokenProofPhoto;
@@ -21857,9 +22101,14 @@ export default function App() {
                               )}
                               <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 2 }}>{dealTitle}</div>
                               <div style={{ fontSize: 12, color: "#475569", marginBottom: 2 }}>
-                                {String(deal?.deal_kind || "unknown")} • {statusLabel}
+                                {isOnlinePostedDeal ? "online_deal" : String(deal?.deal_kind || "unknown")} • {statusLabel}
                               </div>
                               <div style={{ fontSize: 12, color: "#475569" }}>Store: {storeText}</div>
+                              {isOnlinePostedDeal && visibilityType === "needs_location_review" ? (
+                                <div style={{ fontSize: 11, color: "#92400e", marginTop: 4, fontWeight: 700 }}>
+                                  Needs location review
+                                </div>
+                              ) : null}
                               <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>{formatTimestamp(deal?.created_at)}</div>
 
                               {canRemoveExpiredDeal ? (
@@ -23278,6 +23527,115 @@ export default function App() {
                   <option value="national_online">national_online</option>
                   <option value="needs_location_review">needs_location_review</option>
                 </select>
+
+                <label style={styles.itemRequestFieldLabel}>Where can shoppers use this deal?</label>
+                <select
+                  style={styles.itemRequestModalInput}
+                  value={onlineLocalDealDraft.location_selection_mode}
+                  onChange={(e) => {
+                    const mode = String(e.target.value || "").trim();
+                    setOnlineLocalDealDraft((prev) => ({
+                      ...prev,
+                      location_selection_mode: mode,
+                      deal_visibility_type:
+                        mode === "national_online"
+                          ? "national_online"
+                          : mode === "online_but_locally_usable"
+                            ? "online_but_locally_usable"
+                            : mode === "needs_location_review"
+                              ? "needs_location_review"
+                              : "local_radius_only",
+                    }));
+                  }}
+                >
+                  {ONLINE_LOCATION_SELECTION_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+
+                {onlineLocalDealDraft.suggested_location_query ? (
+                  <div style={{ ...styles.infoBox, marginBottom: 8 }}>
+                    Suggested lookup: {onlineLocalDealDraft.suggested_location_query}
+                  </div>
+                ) : null}
+
+                {(onlineLocalDealDraft.location_selection_mode === "suggested_store" || onlineLocalDealDraft.location_selection_mode === "manual_place") ? (
+                  <>
+                    <label style={styles.itemRequestFieldLabel}>Redeemable place name</label>
+                    <input
+                      style={styles.itemRequestModalInput}
+                      placeholder="Example: KTA Super Stores"
+                      value={onlineLocalDealDraft.selected_redeem_place_name}
+                      onChange={(e) =>
+                        setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_place_name: e.target.value }))
+                      }
+                    />
+
+                    <label style={styles.itemRequestFieldLabel}>Address (optional)</label>
+                    <input
+                      style={styles.itemRequestModalInput}
+                      placeholder="Street address"
+                      value={onlineLocalDealDraft.selected_redeem_address}
+                      onChange={(e) =>
+                        setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_address: e.target.value }))
+                      }
+                    />
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <div>
+                        <label style={styles.itemRequestFieldLabel}>City</label>
+                        <input
+                          style={styles.itemRequestModalInput}
+                          placeholder="City"
+                          value={onlineLocalDealDraft.selected_redeem_city}
+                          onChange={(e) =>
+                            setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_city: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label style={styles.itemRequestFieldLabel}>State</label>
+                        <input
+                          style={styles.itemRequestModalInput}
+                          placeholder="HI"
+                          value={onlineLocalDealDraft.selected_redeem_state_abbr}
+                          onChange={(e) =>
+                            setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_state_abbr: e.target.value }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <div>
+                        <label style={styles.itemRequestFieldLabel}>Latitude</label>
+                        <input
+                          style={styles.itemRequestModalInput}
+                          placeholder="19.6399"
+                          value={onlineLocalDealDraft.selected_redeem_latitude}
+                          onChange={(e) =>
+                            setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_latitude: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label style={styles.itemRequestFieldLabel}>Longitude</label>
+                        <input
+                          style={styles.itemRequestModalInput}
+                          placeholder="-155.9969"
+                          value={onlineLocalDealDraft.selected_redeem_longitude}
+                          onChange={(e) =>
+                            setOnlineLocalDealDraft((prev) => ({ ...prev, selected_redeem_longitude: e.target.value }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ ...styles.infoBox, marginBottom: 10 }}>
+                      Local-radius deals must include a redeemable location so nearby shoppers can see them.
+                    </div>
+                  </>
+                ) : null}
 
                 <label style={styles.itemRequestFieldLabel}>Photo proof (optional)</label>
                 <input
