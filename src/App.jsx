@@ -1898,6 +1898,8 @@ export default function App() {
   const priceConfirmationCardRef = useRef(null);
   const aisleInputRef = useRef(null);
   const fileInputRef = useRef(null);
+  const dealPostCameraInputRef = useRef(null);
+  const dealPostGalleryInputRef = useRef(null);
   const activeScreenRef = useRef("store");
   const activePanelRef = useRef(null);
   const cameraLoadPromiseRef = useRef(null);
@@ -25035,24 +25037,108 @@ body {
                 Posting to: {selectedStore.name}
               </div>
 
-                <label style={{ ...styles.label, marginBottom: 6 }}>Proof photo (required)</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleDealPhotoSelected}
-                  style={{ ...styles.input, padding: "10px" }}
-                />
-
-                {dealPostPhotoPreview ? (
-                  <div style={{ marginBottom: 10 }}>
-                    <img
-                      src={dealPostPhotoPreview}
-                      alt="Deal proof preview"
-                      style={{ width: "100%", maxHeight: 260, objectFit: "cover", borderRadius: 12, border: "1px solid #e2e8f0" }}
-                    />
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: 12,
+                    borderRadius: 14,
+                    border: "1px solid #dbe5df",
+                    background: "#ffffff",
+                    boxShadow: "0 8px 18px rgba(15, 23, 42, 0.06)",
+                  }}
+                >
+                  <div style={{ ...styles.label, marginBottom: 4, fontSize: 14 }}>Proof Photo Required</div>
+                  <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.45, marginBottom: 10 }}>
+                    Take a clear photo of the sale sign, shelf tag, promotion, clearance tag, or price drop.
                   </div>
-                ) : null}
+
+                  <input
+                    ref={dealPostCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    style={{ display: "none" }}
+                    onChange={handleDealPhotoSelected}
+                  />
+                  <input
+                    ref={dealPostGalleryInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: "none" }}
+                    onChange={handleDealPhotoSelected}
+                  />
+
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                      gap: 8,
+                      marginBottom: dealPostPhotoPreview ? 10 : 0,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-label="Take proof photo"
+                      onClick={() => dealPostCameraInputRef.current?.click()}
+                      style={{
+                        ...styles.secondaryButton,
+                        minHeight: 56,
+                        width: "100%",
+                        marginBottom: 0,
+                        padding: "8px 10px",
+                        textAlign: "left",
+                        display: "grid",
+                        justifyItems: "start",
+                        alignContent: "center",
+                        gap: 2,
+                        background: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                      }}
+                    >
+                      <span style={{ fontSize: 14, fontWeight: 800, color: "#166534" }}>📷 Take Photo</span>
+                      <span style={{ fontSize: 11, color: "#166534", fontWeight: 600 }}>Use your camera</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label="Choose proof photo from gallery"
+                      onClick={() => dealPostGalleryInputRef.current?.click()}
+                      style={{
+                        ...styles.secondaryButton,
+                        minHeight: 56,
+                        width: "100%",
+                        marginBottom: 0,
+                        padding: "8px 10px",
+                        textAlign: "left",
+                        display: "grid",
+                        justifyItems: "start",
+                        alignContent: "center",
+                        gap: 2,
+                        background: "#eff6ff",
+                        border: "1px solid #bfdbfe",
+                      }}
+                    >
+                      <span style={{ fontSize: 14, fontWeight: 800, color: "#1e40af" }}>🖼️ Choose from Gallery</span>
+                      <span style={{ fontSize: 11, color: "#1d4ed8", fontWeight: 600 }}>Upload an existing photo</span>
+                    </button>
+                  </div>
+
+                  {dealPostPhotoPreview ? (
+                    <>
+                      <div style={{ marginBottom: 8 }}>
+                        <img
+                          src={dealPostPhotoPreview}
+                          alt="Deal proof preview"
+                          style={{ width: "100%", maxHeight: 260, objectFit: "cover", borderRadius: 12, border: "1px solid #e2e8f0" }}
+                        />
+                      </div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 2 }}>Photo ready for analysis</div>
+                      <div style={{ fontSize: 11, color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {dealPostPhotoFile?.name || "Selected proof photo"}
+                      </div>
+                    </>
+                  ) : null}
+                </div>
 
                 <label style={{ ...styles.label, marginBottom: 6 }}>Barcode (optional)</label>
                 <input
