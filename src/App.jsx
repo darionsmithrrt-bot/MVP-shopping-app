@@ -23131,7 +23131,7 @@ body {
             margin: "0 auto",
             minWidth: 0,
             padding: 16,
-            paddingBottom: 126,
+            paddingBottom: "calc(190px + env(safe-area-inset-bottom, 0px))",
             background: "#f5f8f6",
             overflowX: "hidden",
             boxSizing: "border-box",
@@ -23505,7 +23505,13 @@ body {
 
               <button
                 type="button"
-                onClick={() => navigateToScreen("identify")}
+                onClick={() => {
+                  console.info("BOTTOM_NAV_START_SHOPPING_TAPPED", {
+                    targetScreen: "store",
+                    hasSelectedStore: Boolean(selectedStore?.id || selectedStore),
+                  });
+                  navigateToScreen("store");
+                }}
                 style={{
                   width: 76,
                   height: 76,
@@ -23526,6 +23532,7 @@ body {
                   overflow: "visible",
                   position: "relative",
                   zIndex: 2,
+                  pointerEvents: "auto",
                   cursor: "pointer",
                 }}
               >
