@@ -23440,9 +23440,9 @@ body {
 
               {renderHomeDealRail(
                 "More Nearby Deals",
-                "App found",
+                "AI Deal Search",
                 appFoundHomeDeals,
-                "No app-found deals available right now.",
+                "No AI Deal Search deals available right now.",
                 "app-found"
               )}
             </div>
@@ -23457,20 +23457,33 @@ body {
               position: "fixed",
               left: 0,
               right: 0,
-              bottom: 12,
+              bottom: 0,
               width: "100%",
-              maxWidth: 480,
-              margin: "0 auto",
-              background: "#ffffff",
-              border: "1px solid #dbe5df",
-              borderRadius: 24,
-              boxShadow: "0 16px 28px rgba(15, 23, 42, 0.18)",
-              padding: "8px 10px calc(8px + env(safe-area-inset-bottom))",
+              maxWidth: "100%",
+              pointerEvents: "none",
               zIndex: 100,
+              overflowX: "hidden",
+              overflowY: "visible",
               boxSizing: "border-box",
-              overflow: "hidden",
+              paddingBottom: "env(safe-area-inset-bottom, 0px)",
             }}
           >
+            <div
+              style={{
+                pointerEvents: "auto",
+                width: "calc(100% - 24px)",
+                maxWidth: 480,
+                margin: "0 auto 12px",
+                minHeight: 92,
+                padding: "22px 10px calc(12px + env(safe-area-inset-bottom, 0px))",
+                borderRadius: 28,
+                background: "#ffffff",
+                border: "1px solid #dbe5df",
+                boxShadow: "0 16px 28px rgba(15, 23, 42, 0.18)",
+                overflow: "visible",
+                boxSizing: "border-box",
+              }}
+            >
             <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 2, alignItems: "end" }}>
               <button
                 type="button"
@@ -23494,16 +23507,25 @@ body {
                 type="button"
                 onClick={() => navigateToScreen("identify")}
                 style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: 999,
+                  width: 76,
+                  height: 76,
+                  minWidth: 76,
+                  minHeight: 76,
+                  borderRadius: "999px",
                   border: "none",
                   background: "linear-gradient(180deg, #22c55e 0%, #16a34a 100%)",
                   color: "#ffffff",
-                  margin: "-30px auto 0",
-                  display: "grid",
-                  placeItems: "center",
+                  margin: "0 auto",
+                  transform: "translateY(-18px)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexDirection: "column",
+                  flexShrink: 0,
                   boxShadow: "0 12px 18px rgba(22, 163, 74, 0.42)",
+                  overflow: "visible",
+                  position: "relative",
+                  zIndex: 2,
                   cursor: "pointer",
                 }}
               >
@@ -23528,6 +23550,7 @@ body {
                 <span style={{ fontSize: 16, lineHeight: 1 }}>👤</span>
                 <span style={{ fontSize: 10, fontWeight: 700 }}>Profile</span>
               </button>
+            </div>
             </div>
           </div>
 
