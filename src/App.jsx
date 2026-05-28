@@ -1900,6 +1900,7 @@ export default function App() {
   const fileInputRef = useRef(null);
   const dealPostCameraInputRef = useRef(null);
   const dealPostGalleryInputRef = useRef(null);
+  const pendingBarcodeScanContextRef = useRef(null);
   const activeScreenRef = useRef("store");
   const activePanelRef = useRef(null);
   const cameraLoadPromiseRef = useRef(null);
@@ -8938,6 +8939,18 @@ body {
     await stopScanner();
     await startLivePreview();
   };
+
+  const openBarcodeScannerForContext = useCallback((context = {}) => {
+    const normalizedContext = context || {};
+    pendingBarcodeScanContextRef.current = normalizedContext;
+    console.info("BARCODE_SCANNER_OPEN_REQUESTED", {
+      type: normalizedContext?.type || "main_identify",
+      source: normalizedContext?.source || "unspecified",
+    });
+    setError("");
+    setStatus(normalizedContext?.statusMessage || "Opening barcode scanner...");
+    setShowScanditCapacitorScannerTest(true);
+  }, []);
 
   const handleScannedBarcodeLookup = async (
     scannedBarcode,
@@ -19730,6 +19743,51 @@ body {
     }, 500);
   };
 
+  const handleScanditBarcodeScannedRouter = useCallback(async ({ barcode: scannedBarcode, symbology }) => {
+    const cleanScannedBarcode = String(scannedBarcode || "").trim();
+    const context = pendingBarcodeScanContextRef.current || {};
+    pendingBarcodeScanContextRef.current = null;
+
+    console.info("BARCODE_SCANNER_RESULT_ROUTED", {
+      type: context?.type || "main_identify",
+      source: context?.source || "unspecified",
+      barcode: cleanScannedBarcode || null,
+    });
+
+    if (!cleanScannedBarcode) {
+      setError("No barcode value was received from the scanner.");
+      setStatus("Scan failed. Try again.");
+      setShowScanditCapacitorScannerTest(false);
+      return;
+    }
+
+    if (context?.type === "deal_post_optional_barcode") {
+      setDealPostDraft((prev) => ({
+        ...prev,
+        barcode: cleanScannedBarcode,
+      }));
+      setDealPostError("");
+      setShowScanditCapacitorScannerTest(false);
+      setActiveScreen("postDeal");
+      setStatus("Barcode attached to this deal. You can analyze the deal when the proof photo is ready.");
+      console.info("DEAL_POST_OPTIONAL_BARCODE_SCANNED", {
+        barcode: cleanScannedBarcode,
+        symbology,
+      });
+      return;
+    }
+
+    if (context?.type === "manual_optional_barcode_for_photo_item") {
+      setOptionalBarcodeInput(cleanScannedBarcode);
+      setShowOptionalBarcodeInput(true);
+      setShowScanditCapacitorScannerTest(false);
+      setStatus("Optional barcode captured. Attach it to this item if correct.");
+      return;
+    }
+
+    await handleNativeScanditBarcodeScanned({ barcode: cleanScannedBarcode, symbology });
+  }, [handleNativeScanditBarcodeScanned]);
+
   const handleOpenLocationFromStatus = async () => {
     if (!product || locationSaved) return;
 
@@ -22755,8 +22813,9 @@ body {
   if (showScanditCapacitorScannerTest) {
     return (
       <ScanditCapacitorScannerTest
-        onBarcodeScanned={handleNativeScanditBarcodeScanned}
+        onBarcodeScanned={handleScanditBarcodeScannedRouter}
         onClose={() => {
+          pendingBarcodeScanContextRef.current = null;
           setShowScanditCapacitorScannerTest(false);
         }}
       />
@@ -25140,14 +25199,33 @@ body {
                   ) : null}
                 </div>
 
-                <label style={{ ...styles.label, marginBottom: 6 }}>Barcode (optional)</label>
-                <input
-                  type="text"
-                  value={dealPostDraft.barcode}
-                  onChange={(e) => setDealPostDraft((prev) => ({ ...prev, barcode: e.target.value }))}
-                  placeholder="Optional barcode"
-                  style={styles.input}
-                />
+                <label style={{ ...styles.label, marginBottom: 6 }}>Barcode (Optional)</label>
+                <div style={{ display: "grid", gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    value={dealPostDraft.barcode}
+                    onChange={(e) => setDealPostDraft((prev) => ({ ...prev, barcode: e.target.value }))}
+                    placeholder="Enter barcode manually"
+                    style={{ ...styles.input, marginBottom: 0 }}
+                  />
+                  <button
+                    type="button"
+                    style={{ ...styles.secondaryButton, width: "100%", minHeight: 40, marginBottom: 0 }}
+                    onClick={() => {
+                      setLastBarcodeScannerSource("native_scandit");
+                      openBarcodeScannerForContext({
+                        type: "deal_post_optional_barcode",
+                        source: "postDeal",
+                        statusMessage: "Opening scanner to attach an optional barcode to this deal...",
+                      });
+                    }}
+                  >
+                    Scan Barcode
+                  </button>
+                </div>
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 10 }}>
+                  Optional - useful for packaged items, but not required for sales signs or store-labeled items.
+                </div>
 
                 <button
                   type="button"
@@ -25874,7 +25952,14 @@ body {
                     <button
                       type="button"
                       style={{ ...styles.secondaryButton, width: "auto", minHeight: 34, padding: "0 12px", marginBottom: 0 }}
-                      onClick={startScanner}
+                      onClick={() => {
+                        setLastBarcodeScannerSource("native_scandit");
+                        openBarcodeScannerForContext({
+                          type: "main_identify",
+                          source: "catalog_empty_scan_barcode",
+                          statusMessage: "Opening barcode scanner...",
+                        });
+                      }}
                     >
                       Scan Barcode
                     </button>
@@ -26979,7 +27064,11 @@ body {
                     // Keep temporary test access resilient if scanner is already stopped.
                   }
                   setLastBarcodeScannerSource("native_scandit");
-                  setShowScanditCapacitorScannerTest(true);
+                  openBarcodeScannerForContext({
+                    type: "main_identify",
+                    source: "identify_primary_scan_button",
+                    statusMessage: "Opening barcode scanner...",
+                  });
                 }}
                 style={{
                   ...styles.primaryButton,
@@ -27524,7 +27613,12 @@ body {
                             setStatus("Attach a barcode manually or keep it blank.");
                             return;
                           }
-                          startScanner();
+                          setLastBarcodeScannerSource("native_scandit");
+                          openBarcodeScannerForContext({
+                            type: "manual_optional_barcode_for_photo_item",
+                            source: "identify_optional_barcode_tools",
+                            statusMessage: "Opening scanner to attach an optional barcode...",
+                          });
                         }}
                         style={{
                           ...styles.secondaryButton,
@@ -28458,7 +28552,15 @@ body {
               <button
                 type="button"
                 style={styles.secondaryButton}
-                onClick={() => setShowOptionalBarcodeInput((prev) => !prev)}
+                onClick={() => {
+                  setShowOptionalBarcodeInput(true);
+                  setLastBarcodeScannerSource("native_scandit");
+                  openBarcodeScannerForContext({
+                    type: "manual_optional_barcode_for_photo_item",
+                    source: "photo_review_optional_barcode",
+                    statusMessage: "Opening scanner to attach an optional barcode...",
+                  });
+                }}
               >
                 Add/Scan Barcode (Optional)
               </button>
