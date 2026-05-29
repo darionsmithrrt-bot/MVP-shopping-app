@@ -15897,6 +15897,16 @@ body {
         if (instoreError) throw instoreError;
 
         const rawInstoreRows = Array.isArray(instoreData) ? instoreData : [];
+        console.info("HOME_DEAL_POSTS_RAW_QUERY_RESULT", {
+          row_count: rawInstoreRows.length,
+          first_rows: rawInstoreRows.slice(0, 3).map((row) => ({
+            id: String(row?.id || "").trim() || null,
+            title: String(row?.display_title || row?.product_name || "").trim() || null,
+            store: String(row?.stores?.name || row?.business_name || "").trim() || null,
+            status: String(row?.status || "").trim() || null,
+            proof_photo_url_present: Boolean(String(row?.proof_photo_url || "").trim()),
+          })),
+        });
         console.info("HOME_INSTORE_DEALS_QUERY_RESULT", {
           row_count: rawInstoreRows.length,
         });
@@ -16003,6 +16013,19 @@ body {
           rejected_count: rejectedInstoreCount,
           radius_miles: radiusMilesNum,
           has_gps_context: hasGpsContext,
+        });
+
+        console.info("HOME_USER_POSTED_INSTORE_NORMALIZED", {
+          normalized_count: filteredInstoreRows.length,
+          accepted_count: filteredInstoreRows.length,
+          rejected_count: rejectedInstoreCount,
+          first_rows: filteredInstoreRows.slice(0, 3).map((row) => ({
+            id: String(row?.id || "").trim() || null,
+            deal_table_source: String(row?.deal_table_source || "").trim() || null,
+            deal_feed_source: String(row?.deal_feed_source || "").trim() || null,
+            local_relevance_type: String(row?.local_relevance_type || "").trim() || null,
+            proof_photo_url_present: Boolean(String(row?.proof_photo_url || "").trim()),
+          })),
         });
 
         userPostedRows = filteredInstoreRows;
@@ -20803,31 +20826,60 @@ body {
     hasLocationFixForHome &&
     !homeLocationError;
   const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : rankedHomeDeals;
-  const inStoreHomeDeals = useMemo(() => {
+  const userSubmittedInStoreHomeDeals = useMemo(() => {
     return (homeDealsToRender || []).filter((deal) => {
       const dealTableSource = String(deal?.deal_table_source || "").trim().toLowerCase();
       const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
-      const localRelevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
-      const hasProofPhoto = Boolean(String(deal?.proof_photo_url || "").trim());
-      const isExcludedFeed = feedSource === "user_submitted_online" || feedSource === "app_identified";
 
-      return (
-        dealTableSource === DEAL_TABLE_SOURCE_PHOTO ||
-        feedSource === "user_posted" ||
-        localRelevanceType === "local_store_deal" ||
-        (hasProofPhoto && !isExcludedFeed)
-      );
+      // Regression guard: user-submitted deal_posts are the primary ShelfProof trust loop.
+      // Do not replace or hide these with app_identified local deals. App-identified deals are supplemental only.
+      return dealTableSource === DEAL_TABLE_SOURCE_PHOTO || feedSource === "user_posted";
     });
   }, [homeDealsToRender]);
+
+  const appIdentifiedInStoreHomeDeals = useMemo(() => {
+    return (homeDealsToRender || []).filter((deal) => {
+      const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
+      const localRelevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
+
+      if (feedSource !== "app_identified") return false;
+
+      return [
+        "local_store_deal",
+        "local_physical_deal",
+        "local_retail_deal",
+        "local_grocery_deal",
+      ].includes(localRelevanceType);
+    });
+  }, [homeDealsToRender]);
+
+  const inStoreHomeDeals = useMemo(() => {
+    return [
+      ...userSubmittedInStoreHomeDeals,
+      ...appIdentifiedInStoreHomeDeals,
+    ];
+  }, [userSubmittedInStoreHomeDeals, appIdentifiedInStoreHomeDeals]);
 
   useEffect(() => {
     if (activeScreen !== "landing") return;
 
+    const firstInStoreDeal = inStoreHomeDeals[0] || null;
+
     console.info("HOME_INSTORE_RENDER_COUNTS", {
-      homeDeals_count: Array.isArray(homeDeals) ? homeDeals.length : 0,
-      inStoreHomeDeals_count: Array.isArray(inStoreHomeDeals) ? inStoreHomeDeals.length : 0,
+      userSubmittedInStoreHomeDeals_count: Array.isArray(userSubmittedInStoreHomeDeals) ? userSubmittedInStoreHomeDeals.length : 0,
+      appIdentifiedInStoreHomeDeals_count: Array.isArray(appIdentifiedInStoreHomeDeals) ? appIdentifiedInStoreHomeDeals.length : 0,
+      finalInStoreHomeDeals_count: Array.isArray(inStoreHomeDeals) ? inStoreHomeDeals.length : 0,
     });
-  }, [activeScreen, homeDeals, inStoreHomeDeals]);
+
+    console.info("HOME_INSTORE_FIRST_CARD_SOURCE", {
+      id: String(firstInStoreDeal?.id || "").trim() || null,
+      title: String(firstInStoreDeal?.display_title || firstInStoreDeal?.product_name || "").trim() || null,
+      store: String(firstInStoreDeal?.stores?.name || firstInStoreDeal?.store_name || firstInStoreDeal?.business_name || "").trim() || null,
+      deal_table_source: String(firstInStoreDeal?.deal_table_source || "").trim() || null,
+      deal_feed_source: String(firstInStoreDeal?.deal_feed_source || "").trim() || null,
+      proof_photo_url_present: Boolean(String(firstInStoreDeal?.proof_photo_url || "").trim()),
+    });
+  }, [activeScreen, userSubmittedInStoreHomeDeals, appIdentifiedInStoreHomeDeals, inStoreHomeDeals]);
 
   const onlineHomeDeals = useMemo(() => {
     return (homeDealsToRender || []).filter((deal) => {
