@@ -19001,6 +19001,105 @@ body {
     await startLivePreview();
   };
 
+  const handleStartPhotoAnalysis = async ({ source = "identify_card" } = {}) => {
+    const previousProductName = String(
+      correctionForm?.product_name ||
+      product?.name ||
+      product?.product_name ||
+      ""
+    ).trim();
+    const previousBarcode = String(barcode || "").trim();
+    const previousPhotoCount = Array.isArray(capturedPhotos) ? capturedPhotos.length : 0;
+    const hadPreviousProduct = Boolean(
+      previousProductName ||
+      previousBarcode ||
+      previousPhotoCount > 0 ||
+      awaitingProductConfirmation ||
+      showAiSummaryCard ||
+      showItemConfirmedScreen ||
+      showLocationConfirmedScreen ||
+      barcodeReview ||
+      unknownBarcodeReview
+    );
+
+    console.info("PHOTO_ANALYSIS_START_TAP", {
+      source,
+      active_screen: activeScreen,
+      identify_mode: identifyMode,
+      had_previous_product: hadPreviousProduct,
+    });
+
+    console.info("PHOTO_ANALYSIS_PRESERVED_CONTEXT", {
+      selected_store_id: String(selectedStore?.id || "").trim() || null,
+      selected_store_name: String(selectedStore?.name || "").trim() || null,
+      auth_user_id: String(authUser?.id || "").trim() || null,
+      profile_id: String(currentUserProfile?.id || "").trim() || null,
+      cart_items_count: Array.isArray(shoppingListItems) ? shoppingListItems.length : 0,
+    });
+
+    setActiveScreen("identify");
+    setIdentifyMode("photo");
+    setStoreVerificationReview(null);
+    setBarcodeReview(null);
+    setUnknownBarcodeReview(null);
+    setSubmissionMethod("photo-first");
+    setBarcode("");
+    setProduct(null);
+    setCorrectionForm({
+      product_name: "",
+      brand: "",
+      category: "",
+    });
+    setImageDebugResult(null);
+    resetContributionFlow();
+    setLocationForm((prev) => ({
+      ...prev,
+      aisle: "",
+      section: "",
+      shelf: "",
+      notes: "",
+      size_value: "",
+      size_unit: "",
+      quantity: "",
+      price: "",
+      price_type: "each",
+      price_source: "",
+      detected_price_unit: "unknown",
+    }));
+    setAwaitingPhoto(true);
+    setError("");
+    setStatus("Use photos to identify produce, meat, poultry, fish, or store-labeled items.");
+
+    console.info("PHOTO_ANALYSIS_STATE_RESET", {
+      source,
+      previous_product_name: previousProductName || null,
+      previous_barcode: previousBarcode || null,
+      previous_photo_count: previousPhotoCount,
+      had_previous_review_state: Boolean(showAiSummaryCard || awaitingProductConfirmation || showItemConfirmedScreen || showLocationConfirmedScreen),
+    });
+
+    if (hadPreviousProduct) {
+      console.info("PHOTO_ANALYSIS_PREVIOUS_PRODUCT_CLEARED", {
+        source,
+        previous_product_name: previousProductName || null,
+        previous_barcode: previousBarcode || null,
+      });
+    }
+
+    try {
+      await startLivePreview();
+    } catch {
+      // Keep photo mode visible even if live camera preview fails.
+    }
+
+    console.info("PHOTO_ANALYSIS_SCREEN_SHOWN", {
+      source,
+      active_screen: "identify",
+      identify_mode: "photo",
+      awaiting_photo: true,
+    });
+  };
+
   const handleAttachOptionalBarcode = () => {
     const candidate = optionalBarcodeInput.trim();
     if (!candidate) {
@@ -27749,8 +27848,7 @@ body {
               <button
                 type="button"
                 onClick={() => {
-                  setIdentifyMode("photo");
-                  setStatus("Use photos to identify produce, meat, poultry, fish, or store-labeled items.");
+                  void handleStartPhotoAnalysis({ source: "identify_primary_use_photo_analysis_button" });
                 }}
                 style={{
                   ...styles.secondaryButton,
@@ -28094,17 +28192,7 @@ body {
                   type="button"
                   onClick={async () => {
                     logButtonClick("Use Photo Analysis");
-                    setShowItemConfirmedScreen(false);
-                    setShowLocationConfirmedScreen(false);
-                    setBestKnownLocation(null);
-                    setIdentifyMode("photo");
-                    setAwaitingPhoto(true);
-                    setStatus("Use photos to improve item details.");
-                    try {
-                      await startLivePreview();
-                    } catch {
-                      // Resilient if camera unavailable
-                    }
+                    await handleStartPhotoAnalysis({ source: "identify_item_confirmed_use_photo_analysis_button" });
                   }}
                   style={{
                     ...styles.libraryButton,
