@@ -20953,20 +20953,23 @@ body {
     if (!frameEl || !imageEl) return;
 
     const frameRect = frameEl.getBoundingClientRect();
-    const imageRect = imageEl.getBoundingClientRect();
     const scaleValue = clampDealPhotoScale(expandedDealPhotoScale);
-    const baseWidth = Number(imageRect?.width || 0) / (scaleValue || 1);
-    const baseHeight = Number(imageRect?.height || 0) / (scaleValue || 1);
-    const scaledWidth = baseWidth * scaleValue;
-    const scaledHeight = baseHeight * scaleValue;
+    const baseSize = getDealPhotoContainedBaseSize(
+      Number(frameRect?.width || 0),
+      Number(frameRect?.height || 0),
+      imageEl,
+      scaleValue
+    );
+    const scaledWidth = Number(baseSize.width || 0) * scaleValue;
+    const scaledHeight = Number(baseSize.height || 0) * scaleValue;
     const maxX = Math.max(0, (scaledWidth - Number(frameRect?.width || 0)) / 2);
     const maxY = Math.max(0, (scaledHeight - Number(frameRect?.height || 0)) / 2);
 
     console.info("LIGHTBOX_IMAGE_RENDER_RECT", {
       frame_width: Number(frameRect?.width || 0),
       frame_height: Number(frameRect?.height || 0),
-      image_width: Number(imageRect?.width || 0),
-      image_height: Number(imageRect?.height || 0),
+      image_width: Number(baseSize.width || 0),
+      image_height: Number(baseSize.height || 0),
       scale: Number(scaleValue.toFixed(3)),
     });
 
@@ -20992,6 +20995,49 @@ body {
     return Math.min(4, Math.max(1, value));
   };
 
+  const getDealPhotoContainedBaseSize = (frameWidth, frameHeight, imageEl, scaleValue = 1) => {
+    const safeFrameWidth = Number(frameWidth || 0);
+    const safeFrameHeight = Number(frameHeight || 0);
+    const safeScale = clampDealPhotoScale(scaleValue || 1);
+
+    if (!safeFrameWidth || !safeFrameHeight || !imageEl) {
+      return { width: 0, height: 0 };
+    }
+
+    const naturalWidth = Number(imageEl.naturalWidth || 0);
+    const naturalHeight = Number(imageEl.naturalHeight || 0);
+
+    if (naturalWidth > 0 && naturalHeight > 0) {
+      const frameAspect = safeFrameWidth / safeFrameHeight;
+      const imageAspect = naturalWidth / naturalHeight;
+
+      if (imageAspect >= frameAspect) {
+        return {
+          width: safeFrameWidth,
+          height: safeFrameWidth / imageAspect,
+        };
+      }
+
+      return {
+        width: safeFrameHeight * imageAspect,
+        height: safeFrameHeight,
+      };
+    }
+
+    const imageRect = imageEl.getBoundingClientRect?.();
+    const renderedWidth = Number(imageRect?.width || 0);
+    const renderedHeight = Number(imageRect?.height || 0);
+
+    if (!renderedWidth || !renderedHeight) {
+      return { width: 0, height: 0 };
+    }
+
+    return {
+      width: renderedWidth / safeScale,
+      height: renderedHeight / safeScale,
+    };
+  };
+
   const clampDealPhotoTranslate = (translateX, translateY, scaleValue) => {
     const normalizedScale = clampDealPhotoScale(scaleValue);
     if (normalizedScale <= 1.0001) {
@@ -21000,23 +21046,22 @@ body {
 
     const frameEl = expandedDealPhotoFrameRef.current;
     const imageEl = expandedDealPhotoImageRef.current;
-    const frameWidth = Number(frameEl?.clientWidth || 0);
-    const frameHeight = Number(frameEl?.clientHeight || 0);
-    const imageRect = imageEl?.getBoundingClientRect?.();
-    const renderedWidth = Number(imageRect?.width || 0);
-    const renderedHeight = Number(imageRect?.height || 0);
+    const frameRect = frameEl?.getBoundingClientRect?.();
+    const frameWidth = Number(frameRect?.width || 0);
+    const frameHeight = Number(frameRect?.height || 0);
+    const baseSize = getDealPhotoContainedBaseSize(frameWidth, frameHeight, imageEl, normalizedScale);
+    const renderedBaseWidth = Number(baseSize.width || 0);
+    const renderedBaseHeight = Number(baseSize.height || 0);
 
-    if (!frameWidth || !frameHeight || !renderedWidth || !renderedHeight) {
+    if (!frameWidth || !frameHeight || !renderedBaseWidth || !renderedBaseHeight) {
       return {
         x: Number.isFinite(translateX) ? translateX : 0,
         y: Number.isFinite(translateY) ? translateY : 0,
       };
     }
 
-    const baseWidth = renderedWidth / normalizedScale;
-    const baseHeight = renderedHeight / normalizedScale;
-    const scaledWidth = baseWidth * normalizedScale;
-    const scaledHeight = baseHeight * normalizedScale;
+    const scaledWidth = renderedBaseWidth * normalizedScale;
+    const scaledHeight = renderedBaseHeight * normalizedScale;
     const maxX = Math.max(0, (scaledWidth - frameWidth) / 2);
     const maxY = Math.max(0, (scaledHeight - frameHeight) / 2);
 
@@ -21179,6 +21224,25 @@ body {
         dealPhotoGestureRef.current.currentTranslateY = boundedTranslate.y;
       }
     }
+  };
+
+  const handleExpandedDealPhotoImageLoad = () => {
+    setExpandedDealPhotoScale(1);
+    setExpandedDealPhotoTranslateX(0);
+    setExpandedDealPhotoTranslateY(0);
+    dealPhotoGestureRef.current.currentScale = 1;
+    dealPhotoGestureRef.current.currentTranslateX = 0;
+    dealPhotoGestureRef.current.currentTranslateY = 0;
+    dealPhotoGestureRef.current.lastTouchDistance = null;
+    dealPhotoGestureRef.current.lastTouchCenterX = null;
+    dealPhotoGestureRef.current.lastTouchCenterY = null;
+
+    console.info("LIGHTBOX_RESET_CENTER", {
+      reason: "image_load",
+      scale: 1,
+      translate_x: 0,
+      translate_y: 0,
+    });
   };
 
   const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
@@ -23877,6 +23941,7 @@ body {
                   alignItems: "stretch",
                   justifyContent: "center",
                   padding: 0,
+                  overflow: "hidden",
                 }}
                 onClick={closeExpandedDealPhotoPreview}
               >
@@ -23888,11 +23953,13 @@ body {
                     width: "min(100vw, 960px)",
                     height: "100dvh",
                     maxHeight: "100dvh",
+                    minHeight: "100vh",
                     display: "flex",
                     flexDirection: "column",
                     gap: 4,
-                    padding: "max(6px, env(safe-area-inset-top, 0px)) 6px max(6px, env(safe-area-inset-bottom, 0px))",
+                    padding: "max(4px, env(safe-area-inset-top, 0px)) 6px max(4px, env(safe-area-inset-bottom, 0px))",
                     boxSizing: "border-box",
+                    margin: "0 auto",
                   }}
                   onClick={(event) => event.stopPropagation()}
                 >
@@ -23941,6 +24008,7 @@ body {
                       ref={expandedDealPhotoImageRef}
                       src={expandedDealPhotoUrl}
                       alt={expandedDealPhotoTitle || "Deal photo preview"}
+                      onLoad={handleExpandedDealPhotoImageLoad}
                       style={{
                         maxWidth: "100%",
                         maxHeight: "100%",
