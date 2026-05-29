@@ -1,0 +1,11 @@
+{
+	"appId": "com.mvpmap.app",
+	"appName": "ShelfProof",
+	"webDir": "dist",
+	"packageClassList": [
+		"AppPlugin",
+		"GeolocationPlugin",
+		"ScanditCapacitorBarcode",
+		"ScanditCapacitorCore"
+	]
+}

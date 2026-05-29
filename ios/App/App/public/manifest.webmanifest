@@ -1,7 +1,7 @@
 {
-  "name": "MVP - Most Valuable Purchase",
-  "short_name": "MVP",
-  "description": "Build a smart shopping cart, compare prices, and find product locations in stores.",
+  "name": "ShelfProof",
+  "short_name": "ShelfProof",
+  "description": "Find and share real in-store deals using photo proof and community confirmation.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -10,12 +10,12 @@
   "orientation": "portrait",
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
     }

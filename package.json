@@ -24,6 +24,7 @@
     "scandit-capacitor-datacapture-core": "^8.3.1"
   },
   "devDependencies": {
+    "@capacitor/ios": "^8.3.4",
     "@eslint/js": "^9.39.4",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
