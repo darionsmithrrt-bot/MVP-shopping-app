@@ -1837,6 +1837,7 @@ export default function App() {
   const secondGateLocationPanelGuardRef = useRef("");
   const secondGateLockRef = useRef(false);
   const followedStoreNameUnresolvedRef = useRef(new Set());
+  const photoAnalysisBarcodePromptVisibleRef = useRef(false);
 
   // ============================================================================
   // STATE - Scanner & Camera
@@ -5875,6 +5876,12 @@ body {
       shouldRenderIdentifyMediaArea ||
       (availableCameras.length > 0 && identifyMode === "photo")
     );
+  const shouldShowPhotoAnalysisBarcodePrompt =
+    shouldShowPhotoAnalysisControls &&
+    !barcodeReview &&
+    !unknownBarcodeReview &&
+    !showAiSummaryCard &&
+    !awaitingProductConfirmation;
   const shouldShowDevOnlyUi =
     FORCE_PHASE_1_SMOKE_TEST || window.localStorage.getItem("mvpDebug") === "true";
   const isDebugMode = shouldShowDevOnlyUi;
@@ -5901,6 +5908,27 @@ body {
     showItemConfirmedScreen,
     showLocationConfirmedScreen,
     storeVerificationReview,
+  ]);
+
+  useEffect(() => {
+    if (shouldShowPhotoAnalysisBarcodePrompt && !photoAnalysisBarcodePromptVisibleRef.current) {
+      photoAnalysisBarcodePromptVisibleRef.current = true;
+      console.info("PHOTO_ANALYSIS_BARCODE_PROMPT_SHOWN", {
+        identify_mode: identifyMode,
+        awaiting_photo: awaitingPhoto,
+        captured_photo_count: Array.isArray(capturedPhotos) ? capturedPhotos.length : 0,
+      });
+      return;
+    }
+
+    if (!shouldShowPhotoAnalysisBarcodePrompt) {
+      photoAnalysisBarcodePromptVisibleRef.current = false;
+    }
+  }, [
+    shouldShowPhotoAnalysisBarcodePrompt,
+    identifyMode,
+    awaitingPhoto,
+    capturedPhotos,
   ]);
 
   const isUuid = (value) =>
@@ -9336,6 +9364,16 @@ body {
     const isPhotoOnlyProduct = !normalizedBarcode;
     console.log("PHOTO-FIRST PRODUCT KEY:", productKey);
     console.log("PHOTO-FIRST HAS REAL BARCODE:", Boolean(normalizedBarcode));
+    if (normalizedBarcode) {
+      console.info("PHOTO_ANALYSIS_BARCODE_ATTACHED_TO_PHOTO_FLOW", {
+        barcode: normalizedBarcode,
+        source: pendingPhotoVerifiedBarcode ? "photo_verified_barcode" : "barcode_state",
+      });
+    } else {
+      console.info("PHOTO_ANALYSIS_BARCODE_NOT_ATTACHED_REJECTED_OR_EMPTY", {
+        reason: "no_optional_barcode_present",
+      });
+    }
     const initialSourceValue = submissionMethod === "library" ? "manual" : "camera";
 
     try {
@@ -18986,6 +19024,7 @@ body {
     setUnknownBarcodeReview(null);
     setSubmissionMethod("photo-first");
     setBarcode("");
+    setManualBarcode("");
     resetAiPhotoState();
     setPriceConfirmed(false);
     setLocationForm((prev) => ({
@@ -19044,6 +19083,7 @@ body {
     setUnknownBarcodeReview(null);
     setSubmissionMethod("photo-first");
     setBarcode("");
+    setManualBarcode("");
     setProduct(null);
     setCorrectionForm({
       product_name: "",
@@ -19100,16 +19140,87 @@ body {
     });
   };
 
+  const handlePhotoAnalysisBarcodeScanTap = () => {
+    console.info("PHOTO_ANALYSIS_BARCODE_SCAN_TAP", {
+      source: "photo_analysis_prompt",
+      identify_mode: identifyMode,
+    });
+
+    setLastBarcodeScannerSource("native_scandit");
+    openBarcodeScannerForContext({
+      type: "manual_optional_barcode_for_photo_item",
+      source: "photo_analysis_barcode_prompt_scan",
+      statusMessage:
+        "Scan the barcode on the package. If ShelfProof does not recognize it yet, we can still use your photos to identify the item and save the barcode for next time.",
+    });
+  };
+
+  const handlePhotoAnalysisBarcodeManualTap = () => {
+    console.info("PHOTO_ANALYSIS_BARCODE_MANUAL_TAP", {
+      source: "photo_analysis_prompt",
+      identify_mode: identifyMode,
+    });
+
+    setShowOptionalBarcodeInput(true);
+    setError("");
+    setStatus("Enter the numbers under the barcode. This helps ShelfProof match future scans to this item.");
+  };
+
+  const handlePhotoAnalysisBarcodeSkip = () => {
+    console.info("PHOTO_ANALYSIS_BARCODE_SKIPPED", {
+      source: "photo_analysis_prompt",
+      had_optional_barcode_input: Boolean(String(optionalBarcodeInput || "").trim()),
+      had_photo_verified_barcode: Boolean(String(photoVerifiedBarcode || "").trim()),
+    });
+
+    setShowOptionalBarcodeInput(false);
+    setOptionalBarcodeInput("");
+    setPhotoVerifiedBarcode("");
+    setBarcode("");
+    setSubmissionMethod("photo-first");
+    setError("");
+    setStatus("No barcode? No problem. Continue with photos.");
+  };
+
   const handleAttachOptionalBarcode = () => {
-    const candidate = optionalBarcodeInput.trim();
-    if (!candidate) {
+    const rawCandidate = String(optionalBarcodeInput || "").trim();
+    const candidate = getPreferredBarcodeCandidate(rawCandidate);
+    const candidateOptions = buildBarcodeLookupCandidates(rawCandidate);
+
+    if (!rawCandidate) {
+      console.info("PHOTO_ANALYSIS_BARCODE_NOT_ATTACHED_REJECTED_OR_EMPTY", {
+        reason: "empty_input",
+      });
       setError("Enter a barcode or keep it blank");
       return;
     }
 
+    if (!candidate || candidateOptions.length === 0) {
+      console.info("PHOTO_ANALYSIS_BARCODE_NOT_ATTACHED_REJECTED_OR_EMPTY", {
+        reason: "invalid_input",
+        raw_candidate: rawCandidate || null,
+      });
+      setError("Enter a valid barcode to attach");
+      return;
+    }
+
     setBarcode(candidate);
+    setOptionalBarcodeInput(candidate);
+    setPhotoVerifiedBarcode(candidate);
+    setSubmissionMethod("photo_verified_barcode");
     setProduct((prev) => (prev ? { ...prev, barcode: candidate } : prev));
+    setShowOptionalBarcodeInput(true);
     setError("");
+    setStatus("Optional barcode captured. Attach it to this item if correct.");
+    console.info("PHOTO_ANALYSIS_BARCODE_CAPTURED", {
+      source: "manual_entry",
+      barcode: candidate,
+      candidates: candidateOptions,
+    });
+    console.info("PHOTO_ANALYSIS_BARCODE_ATTACHED_TO_PHOTO_FLOW", {
+      barcode: candidate,
+      submission_method: "photo_verified_barcode",
+    });
     setToast({ message: "Barcode attached", type: "success" });
   };
 
@@ -19873,10 +19984,36 @@ body {
     }
 
     if (context?.type === "manual_optional_barcode_for_photo_item") {
-      setOptionalBarcodeInput(cleanScannedBarcode);
+      const normalizedCandidate = getPreferredBarcodeCandidate(cleanScannedBarcode);
+      const candidateOptions = buildBarcodeLookupCandidates(cleanScannedBarcode);
+
+      if (!normalizedCandidate || candidateOptions.length === 0) {
+        console.info("PHOTO_ANALYSIS_BARCODE_NOT_ATTACHED_REJECTED_OR_EMPTY", {
+          reason: "scanner_empty_or_invalid",
+          raw_scanned_barcode: cleanScannedBarcode || null,
+        });
+        setShowScanditCapacitorScannerTest(false);
+        setError("Scanner did not return a usable barcode. Continue with photos or try again.");
+        setStatus("Optional: add the package barcode if available.");
+        return;
+      }
+
+      setOptionalBarcodeInput(normalizedCandidate);
+      setPhotoVerifiedBarcode(normalizedCandidate);
+      setBarcode(normalizedCandidate);
+      setSubmissionMethod("photo_verified_barcode");
       setShowOptionalBarcodeInput(true);
       setShowScanditCapacitorScannerTest(false);
       setStatus("Optional barcode captured. Attach it to this item if correct.");
+      console.info("PHOTO_ANALYSIS_BARCODE_CAPTURED", {
+        source: "scanner",
+        barcode: normalizedCandidate,
+        candidates: candidateOptions,
+      });
+      console.info("PHOTO_ANALYSIS_BARCODE_ATTACHED_TO_PHOTO_FLOW", {
+        barcode: normalizedCandidate,
+        submission_method: "photo_verified_barcode",
+      });
       return;
     }
 
@@ -28448,6 +28585,80 @@ body {
               }}>
                 Photo-first item identification
               </div>
+
+              {shouldShowPhotoAnalysisBarcodePrompt ? (
+                <div
+                  style={{
+                    border: "1.5px solid #bfdbfe",
+                    background: "#eff6ff",
+                    borderRadius: 12,
+                    padding: "12px 12px 10px",
+                    marginBottom: 12,
+                  }}
+                >
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#1e3a8a", marginBottom: 6 }}>
+                    Barcode optional, but helpful
+                  </div>
+                  <div style={{ fontSize: 12, color: "#334155", lineHeight: 1.45, marginBottom: 8 }}>
+                    Optional: add the package barcode if available.
+                  </div>
+                  <div style={{ fontSize: 12, color: "#334155", lineHeight: 1.45, marginBottom: 8 }}>
+                    If this item has a package barcode, scan or enter it now so ShelfProof can recognize it faster next time. Skip this for produce, meat, bakery, deli, or store-labeled items.
+                  </div>
+                  <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.45, marginBottom: 10 }}>
+                    Store barcodes may vary for produce, meat, bakery, deli, and local labels. Photos are best for these items.
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={handlePhotoAnalysisBarcodeScanTap}
+                      style={{ ...styles.secondaryButton, minHeight: 42, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+                    >
+                      Scan barcode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePhotoAnalysisBarcodeManualTap}
+                      style={{ ...styles.secondaryButton, minHeight: 42, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+                    >
+                      Enter barcode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePhotoAnalysisBarcodeSkip}
+                      style={{ ...styles.libraryButton, minHeight: 42, marginBottom: 0, fontSize: 12, fontWeight: 800 }}
+                    >
+                      Skip barcode
+                    </button>
+                  </div>
+
+                  {showOptionalBarcodeInput ? (
+                    <div style={{ marginTop: 10 }}>
+                      <div style={{ fontSize: 12, color: "#334155", marginBottom: 6, lineHeight: 1.4 }}>
+                        Enter the numbers under the barcode. This helps ShelfProof match future scans to this item.
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={optionalBarcodeInput}
+                          onChange={(event) => setOptionalBarcodeInput(event.target.value)}
+                          placeholder="Enter barcode if available"
+                          style={{ ...styles.input, marginBottom: 0, flex: 1 }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAttachOptionalBarcode}
+                          style={{ ...styles.secondaryButton, minHeight: 42, marginBottom: 0, padding: "0 12px" }}
+                        >
+                          Attach
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Per-role capture instruction card */}
               {capturedPhotos.length < MAX_PHOTOS && (() => {
