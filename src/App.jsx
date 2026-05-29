@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Geolocation } from "@capacitor/geolocation";
@@ -2070,6 +2071,24 @@ export default function App() {
   const [expandedDealPhotoUrl, setExpandedDealPhotoUrl] = useState("");
   const [expandedDealPhotoTitle, setExpandedDealPhotoTitle] = useState("");
   const [expandedDealPhotoStore, setExpandedDealPhotoStore] = useState("");
+  const [expandedDealPhotoScale, setExpandedDealPhotoScale] = useState(1);
+  const [expandedDealPhotoTranslateX, setExpandedDealPhotoTranslateX] = useState(0);
+  const [expandedDealPhotoTranslateY, setExpandedDealPhotoTranslateY] = useState(0);
+  const expandedDealPhotoFrameRef = useRef(null);
+  const expandedDealPhotoImageRef = useRef(null);
+  const lightboxBoundsLogRef = useRef("");
+  const dealPhotoGestureRef = useRef({
+    isPanning: false,
+    lastPanX: 0,
+    lastPanY: 0,
+    lastTouchDistance: null,
+    lastTouchCenterX: null,
+    lastTouchCenterY: null,
+    lastLoggedScale: 1,
+    currentScale: 1,
+    currentTranslateX: 0,
+    currentTranslateY: 0,
+  });
   const [onlineLocalDealDraft, setOnlineLocalDealDraft] = useState(createInitialOnlineLocalDealDraft);
   const [onlineLocalDealPhotoFile, setOnlineLocalDealPhotoFile] = useState(null);
   const [onlineLocalDealPhotoPreview, setOnlineLocalDealPhotoPreview] = useState("");
@@ -5092,6 +5111,27 @@ body {
         setExpandedDealPhotoUrl("");
         setExpandedDealPhotoTitle("");
         setExpandedDealPhotoStore("");
+        setExpandedDealPhotoScale(1);
+        setExpandedDealPhotoTranslateX(0);
+        setExpandedDealPhotoTranslateY(0);
+        dealPhotoGestureRef.current = {
+          isPanning: false,
+          lastPanX: 0,
+          lastPanY: 0,
+          lastTouchDistance: null,
+          lastTouchCenterX: null,
+          lastTouchCenterY: null,
+          lastLoggedScale: 1,
+          currentScale: 1,
+          currentTranslateX: 0,
+          currentTranslateY: 0,
+        };
+        console.info("HOME_INSTORE_DEAL_PHOTO_ZOOM_RESET", {
+          reason: "back_button_close",
+          scale: 1,
+          translate_x: 0,
+          translate_y: 0,
+        });
         return;
       }
       if (expandedHomeInStoreDeal) { setExpandedHomeInStoreDeal(null); return; }
@@ -20804,6 +20844,28 @@ body {
     setExpandedDealPhotoUrl(normalizedImageUrl);
     setExpandedDealPhotoTitle(String(title || "").trim());
     setExpandedDealPhotoStore(String(storeName || "").trim());
+    setExpandedDealPhotoScale(1);
+    setExpandedDealPhotoTranslateX(0);
+    setExpandedDealPhotoTranslateY(0);
+    dealPhotoGestureRef.current = {
+      isPanning: false,
+      lastPanX: 0,
+      lastPanY: 0,
+      lastTouchDistance: null,
+      lastTouchCenterX: null,
+      lastTouchCenterY: null,
+      lastLoggedScale: 1,
+      currentScale: 1,
+      currentTranslateX: 0,
+      currentTranslateY: 0,
+    };
+
+    console.info("HOME_INSTORE_DEAL_PHOTO_ZOOM_RESET", {
+      reason: "open_preview",
+      scale: 1,
+      translate_x: 0,
+      translate_y: 0,
+    });
 
     console.info("HOME_INSTORE_DEAL_PHOTO_EXPANDED", {
       deal_post_id: String(dealPostId || "").trim() || null,
@@ -20824,6 +20886,299 @@ body {
     setExpandedDealPhotoUrl("");
     setExpandedDealPhotoTitle("");
     setExpandedDealPhotoStore("");
+    setExpandedDealPhotoScale(1);
+    setExpandedDealPhotoTranslateX(0);
+    setExpandedDealPhotoTranslateY(0);
+    dealPhotoGestureRef.current = {
+      isPanning: false,
+      lastPanX: 0,
+      lastPanY: 0,
+      lastTouchDistance: null,
+      lastTouchCenterX: null,
+      lastTouchCenterY: null,
+      lastLoggedScale: 1,
+      currentScale: 1,
+      currentTranslateX: 0,
+      currentTranslateY: 0,
+    };
+
+    console.info("HOME_INSTORE_DEAL_PHOTO_ZOOM_RESET", {
+      reason: "close_preview",
+      scale: 1,
+      translate_x: 0,
+      translate_y: 0,
+    });
+  };
+
+  useEffect(() => {
+    if (!expandedDealPhotoUrl) return;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousHtmlOverflow = document.documentElement.style.overflow;
+    const previousBodyTouchAction = document.body.style.touchAction;
+
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.touchAction = "none";
+
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousHtmlOverflow;
+      document.body.style.touchAction = previousBodyTouchAction;
+    };
+  }, [expandedDealPhotoUrl]);
+
+  useEffect(() => {
+    if (!expandedDealPhotoUrl) return;
+
+    const viewportHeight = typeof window !== "undefined"
+      ? Number(window.visualViewport?.height || window.innerHeight || 0)
+      : 0;
+    const viewportWidth = typeof window !== "undefined"
+      ? Number(window.visualViewport?.width || window.innerWidth || 0)
+      : 0;
+
+    console.info("LIGHTBOX_VIEWPORT_RECT", {
+      viewport_width: viewportWidth || null,
+      viewport_height: viewportHeight || null,
+      scale: Number((expandedDealPhotoScale || 1).toFixed(3)),
+    });
+  }, [expandedDealPhotoUrl]);
+
+  useEffect(() => {
+    if (!expandedDealPhotoUrl) return;
+
+    const frameEl = expandedDealPhotoFrameRef.current;
+    const imageEl = expandedDealPhotoImageRef.current;
+    if (!frameEl || !imageEl) return;
+
+    const frameRect = frameEl.getBoundingClientRect();
+    const imageRect = imageEl.getBoundingClientRect();
+    const scaleValue = clampDealPhotoScale(expandedDealPhotoScale);
+    const baseWidth = Number(imageRect?.width || 0) / (scaleValue || 1);
+    const baseHeight = Number(imageRect?.height || 0) / (scaleValue || 1);
+    const scaledWidth = baseWidth * scaleValue;
+    const scaledHeight = baseHeight * scaleValue;
+    const maxX = Math.max(0, (scaledWidth - Number(frameRect?.width || 0)) / 2);
+    const maxY = Math.max(0, (scaledHeight - Number(frameRect?.height || 0)) / 2);
+
+    console.info("LIGHTBOX_IMAGE_RENDER_RECT", {
+      frame_width: Number(frameRect?.width || 0),
+      frame_height: Number(frameRect?.height || 0),
+      image_width: Number(imageRect?.width || 0),
+      image_height: Number(imageRect?.height || 0),
+      scale: Number(scaleValue.toFixed(3)),
+    });
+
+    const boundsKey = `${maxX.toFixed(2)}:${maxY.toFixed(2)}:${scaleValue.toFixed(3)}`;
+    if (lightboxBoundsLogRef.current !== boundsKey) {
+      lightboxBoundsLogRef.current = boundsKey;
+      console.info("LIGHTBOX_PAN_BOUNDS", {
+        max_x: Number(maxX.toFixed(2)),
+        max_y: Number(maxY.toFixed(2)),
+        scale: Number(scaleValue.toFixed(3)),
+      });
+    }
+  }, [expandedDealPhotoUrl, expandedDealPhotoScale]);
+
+  useEffect(() => {
+    dealPhotoGestureRef.current.currentScale = expandedDealPhotoScale;
+    dealPhotoGestureRef.current.currentTranslateX = expandedDealPhotoTranslateX;
+    dealPhotoGestureRef.current.currentTranslateY = expandedDealPhotoTranslateY;
+  }, [expandedDealPhotoScale, expandedDealPhotoTranslateX, expandedDealPhotoTranslateY]);
+
+  const clampDealPhotoScale = (value) => {
+    if (!Number.isFinite(value)) return 1;
+    return Math.min(4, Math.max(1, value));
+  };
+
+  const clampDealPhotoTranslate = (translateX, translateY, scaleValue) => {
+    const normalizedScale = clampDealPhotoScale(scaleValue);
+    if (normalizedScale <= 1.0001) {
+      return { x: 0, y: 0 };
+    }
+
+    const frameEl = expandedDealPhotoFrameRef.current;
+    const imageEl = expandedDealPhotoImageRef.current;
+    const frameWidth = Number(frameEl?.clientWidth || 0);
+    const frameHeight = Number(frameEl?.clientHeight || 0);
+    const imageRect = imageEl?.getBoundingClientRect?.();
+    const renderedWidth = Number(imageRect?.width || 0);
+    const renderedHeight = Number(imageRect?.height || 0);
+
+    if (!frameWidth || !frameHeight || !renderedWidth || !renderedHeight) {
+      return {
+        x: Number.isFinite(translateX) ? translateX : 0,
+        y: Number.isFinite(translateY) ? translateY : 0,
+      };
+    }
+
+    const baseWidth = renderedWidth / normalizedScale;
+    const baseHeight = renderedHeight / normalizedScale;
+    const scaledWidth = baseWidth * normalizedScale;
+    const scaledHeight = baseHeight * normalizedScale;
+    const maxX = Math.max(0, (scaledWidth - frameWidth) / 2);
+    const maxY = Math.max(0, (scaledHeight - frameHeight) / 2);
+
+    const boundsKey = `${maxX.toFixed(2)}:${maxY.toFixed(2)}:${normalizedScale.toFixed(3)}`;
+    if (lightboxBoundsLogRef.current !== boundsKey) {
+      lightboxBoundsLogRef.current = boundsKey;
+      console.info("LIGHTBOX_PAN_BOUNDS", {
+        max_x: Number(maxX.toFixed(2)),
+        max_y: Number(maxY.toFixed(2)),
+        scale: Number(normalizedScale.toFixed(3)),
+      });
+    }
+
+    return {
+      x: Math.max(-maxX, Math.min(maxX, Number(translateX) || 0)),
+      y: Math.max(-maxY, Math.min(maxY, Number(translateY) || 0)),
+    };
+  };
+
+  const getTouchDistance = (touchA, touchB) => {
+    const dx = Number(touchB?.clientX || 0) - Number(touchA?.clientX || 0);
+    const dy = Number(touchB?.clientY || 0) - Number(touchA?.clientY || 0);
+    return Math.sqrt((dx * dx) + (dy * dy));
+  };
+
+  const getTouchCenter = (touchA, touchB) => ({
+    x: (Number(touchA?.clientX || 0) + Number(touchB?.clientX || 0)) / 2,
+    y: (Number(touchA?.clientY || 0) + Number(touchB?.clientY || 0)) / 2,
+  });
+
+  const handleDealPhotoTouchStart = (event) => {
+    const touches = event.touches;
+    if (!touches) return;
+
+    if (touches.length === 2) {
+      event.preventDefault();
+      const distance = getTouchDistance(touches[0], touches[1]);
+      const center = getTouchCenter(touches[0], touches[1]);
+
+      dealPhotoGestureRef.current.lastTouchDistance = distance;
+      dealPhotoGestureRef.current.lastTouchCenterX = center.x;
+      dealPhotoGestureRef.current.lastTouchCenterY = center.y;
+      dealPhotoGestureRef.current.isPanning = false;
+      dealPhotoGestureRef.current.lastLoggedScale = dealPhotoGestureRef.current.currentScale;
+
+      console.info("HOME_INSTORE_DEAL_PHOTO_ZOOM_START", {
+        scale: Number((dealPhotoGestureRef.current.currentScale || 1).toFixed(3)),
+      });
+      return;
+    }
+
+    if (touches.length === 1 && dealPhotoGestureRef.current.currentScale > 1) {
+      event.preventDefault();
+      dealPhotoGestureRef.current.isPanning = true;
+      dealPhotoGestureRef.current.lastPanX = Number(touches[0]?.clientX || 0);
+      dealPhotoGestureRef.current.lastPanY = Number(touches[0]?.clientY || 0);
+    }
+  };
+
+  const handleDealPhotoTouchMove = (event) => {
+    const touches = event.touches;
+    if (!touches) return;
+
+    if (touches.length === 2) {
+      event.preventDefault();
+      const currentDistance = getTouchDistance(touches[0], touches[1]);
+      const currentCenter = getTouchCenter(touches[0], touches[1]);
+      const previousDistance = Number(dealPhotoGestureRef.current.lastTouchDistance || 0);
+
+      if (previousDistance > 0) {
+        const currentScaleValue = Number(dealPhotoGestureRef.current.currentScale || 1);
+        const currentTranslateXValue = Number(dealPhotoGestureRef.current.currentTranslateX || 0);
+        const currentTranslateYValue = Number(dealPhotoGestureRef.current.currentTranslateY || 0);
+        const distanceRatio = currentDistance / previousDistance;
+        const nextScale = clampDealPhotoScale(currentScaleValue * distanceRatio);
+        const centerDeltaX = currentCenter.x - Number(dealPhotoGestureRef.current.lastTouchCenterX || currentCenter.x);
+        const centerDeltaY = currentCenter.y - Number(dealPhotoGestureRef.current.lastTouchCenterY || currentCenter.y);
+
+        let proposedTranslateX = nextScale <= 1.0001 ? 0 : currentTranslateXValue + centerDeltaX;
+        let proposedTranslateY = nextScale <= 1.0001 ? 0 : currentTranslateYValue + centerDeltaY;
+        const boundedTranslate = clampDealPhotoTranslate(proposedTranslateX, proposedTranslateY, nextScale);
+
+        setExpandedDealPhotoScale(nextScale);
+        setExpandedDealPhotoTranslateX(boundedTranslate.x);
+        setExpandedDealPhotoTranslateY(boundedTranslate.y);
+
+        dealPhotoGestureRef.current.currentScale = nextScale;
+        dealPhotoGestureRef.current.currentTranslateX = boundedTranslate.x;
+        dealPhotoGestureRef.current.currentTranslateY = boundedTranslate.y;
+
+        if (Math.abs(nextScale - Number(dealPhotoGestureRef.current.lastLoggedScale || 1)) >= 0.08) {
+          console.info("HOME_INSTORE_DEAL_PHOTO_ZOOM_CHANGE", {
+            scale: Number(nextScale.toFixed(3)),
+          });
+          dealPhotoGestureRef.current.lastLoggedScale = nextScale;
+        }
+      }
+
+      dealPhotoGestureRef.current.lastTouchDistance = currentDistance;
+      dealPhotoGestureRef.current.lastTouchCenterX = currentCenter.x;
+      dealPhotoGestureRef.current.lastTouchCenterY = currentCenter.y;
+      dealPhotoGestureRef.current.isPanning = false;
+      return;
+    }
+
+    if (touches.length === 1 && dealPhotoGestureRef.current.currentScale > 1 && dealPhotoGestureRef.current.isPanning) {
+      event.preventDefault();
+      const currentX = Number(touches[0]?.clientX || 0);
+      const currentY = Number(touches[0]?.clientY || 0);
+      const deltaX = currentX - Number(dealPhotoGestureRef.current.lastPanX || currentX);
+      const deltaY = currentY - Number(dealPhotoGestureRef.current.lastPanY || currentY);
+
+      const nextTranslateX = Number(dealPhotoGestureRef.current.currentTranslateX || 0) + deltaX;
+      const nextTranslateY = Number(dealPhotoGestureRef.current.currentTranslateY || 0) + deltaY;
+      const boundedTranslate = clampDealPhotoTranslate(
+        nextTranslateX,
+        nextTranslateY,
+        Number(dealPhotoGestureRef.current.currentScale || 1)
+      );
+
+      setExpandedDealPhotoTranslateX(boundedTranslate.x);
+      setExpandedDealPhotoTranslateY(boundedTranslate.y);
+      dealPhotoGestureRef.current.currentTranslateX = boundedTranslate.x;
+      dealPhotoGestureRef.current.currentTranslateY = boundedTranslate.y;
+
+      dealPhotoGestureRef.current.lastPanX = currentX;
+      dealPhotoGestureRef.current.lastPanY = currentY;
+    }
+  };
+
+  const handleDealPhotoTouchEnd = (event) => {
+    const touchCount = Number(event?.touches?.length || 0);
+    if (touchCount < 2) {
+      dealPhotoGestureRef.current.lastTouchDistance = null;
+      dealPhotoGestureRef.current.lastTouchCenterX = null;
+      dealPhotoGestureRef.current.lastTouchCenterY = null;
+    }
+    if (touchCount === 0) {
+      dealPhotoGestureRef.current.isPanning = false;
+      if (dealPhotoGestureRef.current.currentScale <= 1.0001) {
+        setExpandedDealPhotoTranslateX(0);
+        setExpandedDealPhotoTranslateY(0);
+        dealPhotoGestureRef.current.currentTranslateX = 0;
+        dealPhotoGestureRef.current.currentTranslateY = 0;
+        console.info("LIGHTBOX_RESET_CENTER", {
+          reason: "scale_one_touch_end",
+          scale: 1,
+          translate_x: 0,
+          translate_y: 0,
+        });
+      } else {
+        const boundedTranslate = clampDealPhotoTranslate(
+          Number(dealPhotoGestureRef.current.currentTranslateX || 0),
+          Number(dealPhotoGestureRef.current.currentTranslateY || 0),
+          Number(dealPhotoGestureRef.current.currentScale || 1)
+        );
+        setExpandedDealPhotoTranslateX(boundedTranslate.x);
+        setExpandedDealPhotoTranslateY(boundedTranslate.y);
+        dealPhotoGestureRef.current.currentTranslateX = boundedTranslate.x;
+        dealPhotoGestureRef.current.currentTranslateY = boundedTranslate.y;
+      }
+    }
   };
 
   const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
@@ -23510,84 +23865,106 @@ body {
             );
           })() : null}
 
-          {expandedDealPhotoUrl ? (
-            <div
-              style={{
-                position: "fixed",
-                inset: 0,
-                zIndex: 260,
-                background: "rgba(2, 6, 23, 0.88)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: 12,
-              }}
-              onClick={closeExpandedDealPhotoPreview}
-            >
+          {expandedDealPhotoUrl && typeof document !== "undefined"
+            ? createPortal(
               <div
-                role="dialog"
-                aria-modal="true"
-                aria-label="Deal photo preview"
                 style={{
-                  width: "min(98vw, 960px)",
-                  maxHeight: "94vh",
+                  position: "fixed",
+                  inset: 0,
+                  zIndex: 260,
+                  background: "rgba(2, 6, 23, 0.88)",
                   display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
+                  alignItems: "stretch",
+                  justifyContent: "center",
+                  padding: 0,
                 }}
-                onClick={(event) => event.stopPropagation()}
+                onClick={closeExpandedDealPhotoPreview}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                  <div style={{ color: "#f8fafc", fontSize: 12, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {expandedDealPhotoTitle || "Deal photo"}
-                    {expandedDealPhotoStore ? ` · ${expandedDealPhotoStore}` : ""}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={closeExpandedDealPhotoPreview}
-                    style={{
-                      border: "1px solid #475569",
-                      background: "#111827",
-                      borderRadius: 999,
-                      color: "#f8fafc",
-                      minWidth: 34,
-                      minHeight: 34,
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-
                 <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Deal photo preview"
                   style={{
-                    width: "100%",
-                    maxHeight: "calc(94vh - 56px)",
+                    width: "min(100vw, 960px)",
+                    height: "100dvh",
+                    maxHeight: "100dvh",
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    overflow: "auto",
-                    borderRadius: 12,
+                    flexDirection: "column",
+                    gap: 4,
+                    padding: "max(6px, env(safe-area-inset-top, 0px)) 6px max(6px, env(safe-area-inset-bottom, 0px))",
+                    boxSizing: "border-box",
                   }}
+                  onClick={(event) => event.stopPropagation()}
                 >
-                  <img
-                    src={expandedDealPhotoUrl}
-                    alt={expandedDealPhotoTitle || "Deal photo preview"}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div style={{ color: "#f8fafc", fontSize: 11, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {expandedDealPhotoTitle || "Deal photo"}
+                      {expandedDealPhotoStore ? ` · ${expandedDealPhotoStore}` : ""}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={closeExpandedDealPhotoPreview}
+                      style={{
+                        border: "1px solid #475569",
+                        background: "#111827",
+                        borderRadius: 999,
+                        color: "#f8fafc",
+                        minWidth: 32,
+                        minHeight: 32,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div
+                    ref={expandedDealPhotoFrameRef}
                     style={{
-                      maxWidth: "100%",
-                      maxHeight: "calc(94vh - 56px)",
-                      width: "auto",
-                      height: "auto",
-                      objectFit: "contain",
-                      borderRadius: 8,
-                      background: "#0f172a",
+                      width: "100%",
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      overflow: "hidden",
+                      borderRadius: 12,
+                      touchAction: "none",
                     }}
-                  />
+                    onTouchStart={handleDealPhotoTouchStart}
+                    onTouchMove={handleDealPhotoTouchMove}
+                    onTouchEnd={handleDealPhotoTouchEnd}
+                    onTouchCancel={handleDealPhotoTouchEnd}
+                  >
+                    <img
+                      ref={expandedDealPhotoImageRef}
+                      src={expandedDealPhotoUrl}
+                      alt={expandedDealPhotoTitle || "Deal photo preview"}
+                      style={{
+                        maxWidth: "100%",
+                        maxHeight: "100%",
+                        width: "auto",
+                        height: "auto",
+                        objectFit: "contain",
+                        borderRadius: 8,
+                        background: "#0f172a",
+                        transform: `translate(${expandedDealPhotoTranslateX}px, ${expandedDealPhotoTranslateY}px) scale(${expandedDealPhotoScale})`,
+                        transformOrigin: "center center",
+                        transition: "none",
+                        willChange: "transform",
+                        userSelect: "none",
+                        WebkitUserSelect: "none",
+                        pointerEvents: "none",
+                      }}
+                      draggable={false}
+                    />
+                  </div>
                 </div>
-              </div>
-            </div>
-          ) : null}
+              </div>,
+              document.body
+            )
+            : null}
 
           <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 0 }}>
             {APP_VERSION_LABEL}
