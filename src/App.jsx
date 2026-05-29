@@ -2067,6 +2067,9 @@ export default function App() {
   const [activeDealPostView, setActiveDealPostView] = useState("all");
   const [showOnlineLocalDealModal, setShowOnlineLocalDealModal] = useState(false);
   const [expandedHomeInStoreDeal, setExpandedHomeInStoreDeal] = useState(null);
+  const [expandedDealPhotoUrl, setExpandedDealPhotoUrl] = useState("");
+  const [expandedDealPhotoTitle, setExpandedDealPhotoTitle] = useState("");
+  const [expandedDealPhotoStore, setExpandedDealPhotoStore] = useState("");
   const [onlineLocalDealDraft, setOnlineLocalDealDraft] = useState(createInitialOnlineLocalDealDraft);
   const [onlineLocalDealPhotoFile, setOnlineLocalDealPhotoFile] = useState(null);
   const [onlineLocalDealPhotoPreview, setOnlineLocalDealPhotoPreview] = useState("");
@@ -5081,6 +5084,16 @@ body {
         }
         return;
       }
+      if (expandedDealPhotoUrl) {
+        console.info("HOME_INSTORE_DEAL_PHOTO_CLOSED", {
+          title: expandedDealPhotoTitle || null,
+          store_name: expandedDealPhotoStore || null,
+        });
+        setExpandedDealPhotoUrl("");
+        setExpandedDealPhotoTitle("");
+        setExpandedDealPhotoStore("");
+        return;
+      }
       if (expandedHomeInStoreDeal) { setExpandedHomeInStoreDeal(null); return; }
       if (showOnlineLocalDealModal) { setShowOnlineLocalDealModal(false); return; }
       if (showLoginModal) { setShowLoginModal(false); return; }
@@ -5109,7 +5122,7 @@ body {
       removed = true;
       handle?.remove();
     };
-  }, [showOnboarding, expandedHomeInStoreDeal, showOnlineLocalDealModal, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
+  }, [showOnboarding, expandedDealPhotoUrl, expandedDealPhotoTitle, expandedDealPhotoStore, expandedHomeInStoreDeal, showOnlineLocalDealModal, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
 
   useEffect(() => {
     if (showOnlineLocalDealModal) return;
@@ -20777,6 +20790,42 @@ body {
       note: "home-card: verify deal",
     }
     : null;
+
+  const openExpandedDealPhotoPreview = ({ imageUrl, title = "", storeName = "", dealPostId = "", sourceContext = "unknown" } = {}) => {
+    const normalizedImageUrl = String(imageUrl || "").trim();
+    if (!normalizedImageUrl) return;
+
+    console.info("HOME_INSTORE_DEAL_PHOTO_TAP", {
+      deal_post_id: String(dealPostId || "").trim() || null,
+      source_context: sourceContext,
+      has_image: true,
+    });
+
+    setExpandedDealPhotoUrl(normalizedImageUrl);
+    setExpandedDealPhotoTitle(String(title || "").trim());
+    setExpandedDealPhotoStore(String(storeName || "").trim());
+
+    console.info("HOME_INSTORE_DEAL_PHOTO_EXPANDED", {
+      deal_post_id: String(dealPostId || "").trim() || null,
+      source_context: sourceContext,
+      title: String(title || "").trim() || null,
+      store_name: String(storeName || "").trim() || null,
+    });
+  };
+
+  const closeExpandedDealPhotoPreview = () => {
+    if (!expandedDealPhotoUrl) return;
+
+    console.info("HOME_INSTORE_DEAL_PHOTO_CLOSED", {
+      title: expandedDealPhotoTitle || null,
+      store_name: expandedDealPhotoStore || null,
+    });
+
+    setExpandedDealPhotoUrl("");
+    setExpandedDealPhotoTitle("");
+    setExpandedDealPhotoStore("");
+  };
+
   const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
     const title = getDealCardTitle(deal);
     const storeName = getHomeDealBusinessLabel(deal);
@@ -22707,6 +22756,7 @@ body {
                 const dealTableSource = String(deal?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
                 const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
                 const isInStoreDealPost = !isOnlineDealPost;
+                const isInStoreRail = sectionKey === "in-store";
                 const isUserPostedDeal = feedSource === "user_posted" || feedSource === "user_submitted_online";
                 const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
                 const actionConfigs = isRealHomeDealPost
@@ -22714,6 +22764,7 @@ body {
                   : [];
                 const isActionBusy = isRealHomeDealPost ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
                 const cardIsInteractive = Boolean(isInStoreDealPost || sourceUrl);
+                const canPreviewCardPhoto = Boolean(isInStoreRail && imageUrl);
 
                 const handleHomeDealCardTap = () => {
                   if (isInStoreDealPost) {
@@ -22777,7 +22828,17 @@ body {
                         <img
                           src={imageUrl}
                           alt={dealTitle}
-                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                          onClick={canPreviewCardPhoto ? (event) => {
+                            event.stopPropagation();
+                            openExpandedDealPhotoPreview({
+                              imageUrl,
+                              title: dealTitle,
+                              storeName,
+                              dealPostId,
+                              sourceContext: "home_card",
+                            });
+                          } : undefined}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", cursor: canPreviewCardPhoto ? "zoom-in" : "default" }}
                         />
                       ) : (
                         <div
@@ -23331,7 +23392,17 @@ body {
                       <img
                         src={expandedImageUrl}
                         alt={expandedTitle}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openExpandedDealPhotoPreview({
+                            imageUrl: expandedImageUrl,
+                            title: expandedTitle,
+                            storeName: expandedStoreName,
+                            dealPostId: expandedDealId,
+                            sourceContext: "expanded_deal_modal",
+                          });
+                        }}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "zoom-in" }}
                       />
                     ) : (
                       <div
@@ -23438,6 +23509,85 @@ body {
               </div>
             );
           })() : null}
+
+          {expandedDealPhotoUrl ? (
+            <div
+              style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 260,
+                background: "rgba(2, 6, 23, 0.88)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 12,
+              }}
+              onClick={closeExpandedDealPhotoPreview}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Deal photo preview"
+                style={{
+                  width: "min(98vw, 960px)",
+                  maxHeight: "94vh",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                  <div style={{ color: "#f8fafc", fontSize: 12, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {expandedDealPhotoTitle || "Deal photo"}
+                    {expandedDealPhotoStore ? ` · ${expandedDealPhotoStore}` : ""}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeExpandedDealPhotoPreview}
+                    style={{
+                      border: "1px solid #475569",
+                      background: "#111827",
+                      borderRadius: 999,
+                      color: "#f8fafc",
+                      minWidth: 34,
+                      minHeight: 34,
+                      fontWeight: 800,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    width: "100%",
+                    maxHeight: "calc(94vh - 56px)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    overflow: "auto",
+                    borderRadius: 12,
+                  }}
+                >
+                  <img
+                    src={expandedDealPhotoUrl}
+                    alt={expandedDealPhotoTitle || "Deal photo preview"}
+                    style={{
+                      maxWidth: "100%",
+                      maxHeight: "calc(94vh - 56px)",
+                      width: "auto",
+                      height: "auto",
+                      objectFit: "contain",
+                      borderRadius: 8,
+                      background: "#0f172a",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 0 }}>
             {APP_VERSION_LABEL}
