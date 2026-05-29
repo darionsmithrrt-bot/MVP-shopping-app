@@ -17711,6 +17711,7 @@ body {
 
       await loadDealPosts();
       await loadMyDealActivity();
+      await loadHomeFeedDeals();
 
       const successMessageByAction = {
         still_active: "Thanks - deal marked still active.",
