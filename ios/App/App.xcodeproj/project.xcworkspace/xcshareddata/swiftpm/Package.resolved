@@ -1,0 +1,51 @@
+{
+  "originHash" : "d0036b8198cb6f1e71f71afc31b1b89a28f25076f78f09b85a07fd7bef0dac6b",
+  "pins" : [
+    {
+      "identity" : "capacitor-swift-pm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ionic-team/capacitor-swift-pm.git",
+      "state" : {
+        "revision" : "992959f0467c781eb6a1637e69d87481238c3672",
+        "version" : "8.3.4"
+      }
+    },
+    {
+      "identity" : "datacapture-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Scandit/datacapture-spm.git",
+      "state" : {
+        "revision" : "2cf5910ff99694f49049c90f280649999207c8d4",
+        "version" : "8.3.1"
+      }
+    },
+    {
+      "identity" : "ion-ios-geolocation",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ionic-team/ion-ios-geolocation.git",
+      "state" : {
+        "revision" : "db363927d3a954e3ea24d2e72b6e9814769a84be",
+        "version" : "2.1.1"
+      }
+    },
+    {
+      "identity" : "scandit-datacapture-frameworks-barcode",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Scandit/scandit-datacapture-frameworks-barcode.git",
+      "state" : {
+        "revision" : "3687a8d34a8172ee67cd56273071c93abd66ec3f",
+        "version" : "8.3.1"
+      }
+    },
+    {
+      "identity" : "scandit-datacapture-frameworks-core",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Scandit/scandit-datacapture-frameworks-core.git",
+      "state" : {
+        "revision" : "c2269b96be2c1a8d65b6e76986238e0506e403cf",
+        "version" : "8.3.1"
+      }
+    }
+  ],
+  "version" : 3
+}
