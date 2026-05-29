@@ -15898,13 +15898,16 @@ body {
 
         const rawInstoreRows = Array.isArray(instoreData) ? instoreData : [];
         console.info("HOME_DEAL_POSTS_RAW_QUERY_RESULT", {
-          row_count: rawInstoreRows.length,
-          first_rows: rawInstoreRows.slice(0, 3).map((row) => ({
+          raw_count: rawInstoreRows.length,
+          first_rows: rawInstoreRows.slice(0, 5).map((row) => ({
             id: String(row?.id || "").trim() || null,
-            title: String(row?.display_title || row?.product_name || "").trim() || null,
-            store: String(row?.stores?.name || row?.business_name || "").trim() || null,
+            display_title: String(row?.display_title || "").trim() || null,
+            product_name: String(row?.product_name || "").trim() || null,
+            store_id: String(row?.store_id || "").trim() || null,
+            store_name: String(row?.stores?.name || row?.business_name || "").trim() || null,
             status: String(row?.status || "").trim() || null,
             proof_photo_url_present: Boolean(String(row?.proof_photo_url || "").trim()),
+            created_at: String(row?.created_at || "").trim() || null,
           })),
         });
         console.info("HOME_INSTORE_DEALS_QUERY_RESULT", {
@@ -15923,74 +15926,28 @@ body {
           const hasStoreCoords = Number.isFinite(storeLat) && Number.isFinite(storeLon);
           const rowDistanceMiles = toOptionalFiniteNumber(row?.distance_miles);
 
-          if (!hasStoreCoords) {
-            const withinProvidedDistance = hasGpsContext && Number.isFinite(rowDistanceMiles) && rowDistanceMiles <= radiusMilesNum;
-            const hasNearbyStoreMatch = normalizedNearbyStoreIds.includes(storeIdNorm);
-
-            if (!withinProvidedDistance && !hasNearbyStoreMatch) {
-              console.info("HOME_INSTORE_DEAL_REJECTED_NO_COORDS", {
-                deal_id: String(row?.id || "").trim(),
-                store_id: storeIdNorm,
-                store_name: String(row?.stores?.name || "").trim() || null,
-              });
-              rejectedInstoreCount += 1;
-              continue;
-            }
-
-            if (hasGpsContext && Number.isFinite(rowDistanceMiles) && rowDistanceMiles > radiusMilesNum) {
-              console.info("HOME_INSTORE_DEAL_REJECTED_OUT_OF_RADIUS", {
-                deal_id: String(row?.id || "").trim(),
-                store_name: String(row?.stores?.name || "").trim() || null,
-                distance_miles: rowDistanceMiles,
-                radius_miles: radiusMilesNum,
-              });
-              rejectedInstoreCount += 1;
-              continue;
-            }
-
-            const proximityLabel = Number.isFinite(rowDistanceMiles)
-              ? `${rowDistanceMiles.toFixed(1)} mi away`
-              : null;
-
-            filteredInstoreRows.push({
-              ...row,
-              stores: row?.stores?.name ? row.stores : { name: "Store" },
-              store_latitude: null,
-              store_longitude: null,
-              distance_miles: rowDistanceMiles,
-              radius_verified: hasGpsContext && Number.isFinite(rowDistanceMiles) && rowDistanceMiles <= radiusMilesNum,
-              proximity_label: proximityLabel,
-              deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
-              deal_feed_source: "user_posted",
-              local_relevance_type: "local_store_deal",
-            });
-            continue;
-          }
-
           let computedDistance = null;
-          if (hasGpsContext) {
+          if (hasGpsContext && hasStoreCoords) {
             computedDistance = calculateDistanceMilesForRanking(latitude, longitude, storeLat, storeLon);
           }
 
-          if (hasGpsContext && Number.isFinite(computedDistance) && computedDistance > radiusMilesNum) {
+          const effectiveDistanceMiles = Number.isFinite(computedDistance)
+            ? computedDistance
+            : rowDistanceMiles;
+
+          if (hasGpsContext && Number.isFinite(effectiveDistanceMiles) && effectiveDistanceMiles > radiusMilesNum) {
             console.info("HOME_INSTORE_DEAL_REJECTED_OUT_OF_RADIUS", {
               deal_id: String(row?.id || "").trim(),
               store_name: String(row?.stores?.name || "").trim() || null,
-              distance_miles: computedDistance,
+              distance_miles: effectiveDistanceMiles,
               radius_miles: radiusMilesNum,
             });
             rejectedInstoreCount += 1;
             continue;
           }
 
-          // No GPS context: fall back to accepting known nearby stores only
-          if (!hasGpsContext && !normalizedNearbyStoreIds.includes(storeIdNorm)) {
-            rejectedInstoreCount += 1;
-            continue;
-          }
-
-          const proximityLabel = Number.isFinite(computedDistance)
-            ? `${computedDistance.toFixed(1)} mi away`
+          const proximityLabel = Number.isFinite(effectiveDistanceMiles)
+            ? `${effectiveDistanceMiles.toFixed(1)} mi away`
             : null;
 
           filteredInstoreRows.push({
@@ -15998,8 +15955,8 @@ body {
             stores: row?.stores?.name ? row.stores : { name: "Store" },
             store_latitude: storeLat,
             store_longitude: storeLon,
-            distance_miles: Number.isFinite(computedDistance) ? computedDistance : toOptionalFiniteNumber(row?.distance_miles),
-            radius_verified: hasGpsContext && Number.isFinite(computedDistance) && computedDistance <= radiusMilesNum,
+            distance_miles: effectiveDistanceMiles,
+            radius_verified: hasGpsContext && Number.isFinite(effectiveDistanceMiles) && effectiveDistanceMiles <= radiusMilesNum,
             proximity_label: proximityLabel,
             deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
             deal_feed_source: "user_posted",
@@ -16019,12 +15976,15 @@ body {
           normalized_count: filteredInstoreRows.length,
           accepted_count: filteredInstoreRows.length,
           rejected_count: rejectedInstoreCount,
-          first_rows: filteredInstoreRows.slice(0, 3).map((row) => ({
+          first_rows: filteredInstoreRows.slice(0, 5).map((row) => ({
             id: String(row?.id || "").trim() || null,
+            title: String(row?.display_title || row?.product_name || "").trim() || null,
+            store: String(row?.stores?.name || row?.business_name || "").trim() || null,
             deal_table_source: String(row?.deal_table_source || "").trim() || null,
             deal_feed_source: String(row?.deal_feed_source || "").trim() || null,
             local_relevance_type: String(row?.local_relevance_type || "").trim() || null,
             proof_photo_url_present: Boolean(String(row?.proof_photo_url || "").trim()),
+            distance_miles: Number.isFinite(Number(row?.distance_miles)) ? Number(row.distance_miles) : null,
           })),
         });
 
@@ -20826,19 +20786,32 @@ body {
     hasLocationFixForHome &&
     !homeLocationError;
   const homeDealsToRender = useHomePlaceholderDeals ? homePlaceholderDeals : rankedHomeDeals;
+  const dedupeDealsById = (rows) => {
+    const nextRows = [];
+    const seenIds = new Set();
+
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const rowId = String(row?.id || "").trim();
+      if (!rowId || seenIds.has(rowId)) continue;
+      seenIds.add(rowId);
+      nextRows.push(row);
+    }
+
+    return nextRows;
+  };
   const userSubmittedInStoreHomeDeals = useMemo(() => {
-    return (homeDealsToRender || []).filter((deal) => {
+    return (homeDeals || []).filter((deal) => {
       const dealTableSource = String(deal?.deal_table_source || "").trim().toLowerCase();
       const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
 
       // Regression guard: user-submitted deal_posts are the primary ShelfProof trust loop.
       // Do not replace or hide these with app_identified local deals. App-identified deals are supplemental only.
-      return dealTableSource === DEAL_TABLE_SOURCE_PHOTO || feedSource === "user_posted";
+      return dealTableSource === DEAL_TABLE_SOURCE_PHOTO || dealTableSource === "deal_posts" || feedSource === "user_posted";
     });
-  }, [homeDealsToRender]);
+  }, [homeDeals]);
 
   const appIdentifiedInStoreHomeDeals = useMemo(() => {
-    return (homeDealsToRender || []).filter((deal) => {
+    return (homeDeals || []).filter((deal) => {
       const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
       const localRelevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
 
@@ -20847,17 +20820,17 @@ body {
       return [
         "local_store_deal",
         "local_physical_deal",
-        "local_retail_deal",
-        "local_grocery_deal",
+        "local_service_deal",
+        "local_event_deal",
       ].includes(localRelevanceType);
     });
-  }, [homeDealsToRender]);
+  }, [homeDeals]);
 
   const inStoreHomeDeals = useMemo(() => {
-    return [
+    return dedupeDealsById([
       ...userSubmittedInStoreHomeDeals,
       ...appIdentifiedInStoreHomeDeals,
-    ];
+    ]);
   }, [userSubmittedInStoreHomeDeals, appIdentifiedInStoreHomeDeals]);
 
   useEffect(() => {
@@ -20866,6 +20839,7 @@ body {
     const firstInStoreDeal = inStoreHomeDeals[0] || null;
 
     console.info("HOME_INSTORE_RENDER_COUNTS", {
+      homeDeals_count: Array.isArray(homeDeals) ? homeDeals.length : 0,
       userSubmittedInStoreHomeDeals_count: Array.isArray(userSubmittedInStoreHomeDeals) ? userSubmittedInStoreHomeDeals.length : 0,
       appIdentifiedInStoreHomeDeals_count: Array.isArray(appIdentifiedInStoreHomeDeals) ? appIdentifiedInStoreHomeDeals.length : 0,
       finalInStoreHomeDeals_count: Array.isArray(inStoreHomeDeals) ? inStoreHomeDeals.length : 0,
@@ -20879,7 +20853,7 @@ body {
       deal_feed_source: String(firstInStoreDeal?.deal_feed_source || "").trim() || null,
       proof_photo_url_present: Boolean(String(firstInStoreDeal?.proof_photo_url || "").trim()),
     });
-  }, [activeScreen, userSubmittedInStoreHomeDeals, appIdentifiedInStoreHomeDeals, inStoreHomeDeals]);
+  }, [activeScreen, homeDeals, userSubmittedInStoreHomeDeals, appIdentifiedInStoreHomeDeals, inStoreHomeDeals]);
 
   const onlineHomeDeals = useMemo(() => {
     return (homeDealsToRender || []).filter((deal) => {
@@ -20922,7 +20896,7 @@ body {
     const normalizedImageUrl = String(imageUrl || "").trim();
     if (!normalizedImageUrl) return;
 
-    console.info("HOME_INSTORE_DEAL_PHOTO_TAP", {
+    console.info("LIGHTBOX_OPENED", {
       deal_post_id: String(dealPostId || "").trim() || null,
       source_context: sourceContext,
       has_image: true,
@@ -20965,7 +20939,7 @@ body {
   const closeExpandedDealPhotoPreview = () => {
     if (!expandedDealPhotoUrl) return;
 
-    console.info("HOME_INSTORE_DEAL_PHOTO_CLOSED", {
+    console.info("LIGHTBOX_CLOSED", {
       title: expandedDealPhotoTitle || null,
       store_name: expandedDealPhotoStore || null,
     });
@@ -21002,16 +20976,13 @@ body {
 
     const previousBodyOverflow = document.body.style.overflow;
     const previousHtmlOverflow = document.documentElement.style.overflow;
-    const previousBodyTouchAction = document.body.style.touchAction;
 
     document.body.style.overflow = "hidden";
     document.documentElement.style.overflow = "hidden";
-    document.body.style.touchAction = "none";
 
     return () => {
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overflow = previousHtmlOverflow;
-      document.body.style.touchAction = previousBodyTouchAction;
     };
   }, [expandedDealPhotoUrl]);
 
@@ -21040,6 +21011,7 @@ body {
     if (!frameEl || !imageEl) return;
 
     const frameRect = frameEl.getBoundingClientRect();
+    const imageRect = imageEl.getBoundingClientRect();
     const scaleValue = clampDealPhotoScale(expandedDealPhotoScale);
     const baseSize = getDealPhotoContainedBaseSize(
       Number(frameRect?.width || 0),
@@ -21057,7 +21029,16 @@ body {
       frame_height: Number(frameRect?.height || 0),
       image_width: Number(baseSize.width || 0),
       image_height: Number(baseSize.height || 0),
+      render_width: Number(imageRect?.width || 0),
+      render_height: Number(imageRect?.height || 0),
       scale: Number(scaleValue.toFixed(3)),
+    });
+
+    console.info("LIGHTBOX_IMAGE_FRAME_RECT", {
+      frame_left: Number(frameRect?.left || 0),
+      frame_top: Number(frameRect?.top || 0),
+      frame_width: Number(frameRect?.width || 0),
+      frame_height: Number(frameRect?.height || 0),
     });
 
     const boundsKey = `${maxX.toFixed(2)}:${maxY.toFixed(2)}:${scaleValue.toFixed(3)}`;
@@ -23241,7 +23222,9 @@ body {
                 const hasPhotoProof = Boolean(String(deal?.proof_photo_url || "").trim());
                 const hasSourceThumb = Boolean(String(deal?.source_thumbnail_url || "").trim());
                 const hasSourceImage = Boolean(String(deal?.source_image_url || "").trim());
-                const imageUrl = String(deal?.proof_photo_url || deal?.source_thumbnail_url || deal?.source_image_url || "").trim();
+                const imageUrl = hasPhotoProof
+                  ? String(deal?.proof_photo_url || "").trim()
+                  : String(deal?.source_thumbnail_url || deal?.source_image_url || "").trim();
                 const imageHintLabel = hasPhotoProof
                   ? "Photo proof"
                   : (hasSourceThumb || hasSourceImage ? "Source image" : "Deal");
