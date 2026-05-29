@@ -2066,6 +2066,7 @@ export default function App() {
   const [dealPostError, setDealPostError] = useState("");
   const [activeDealPostView, setActiveDealPostView] = useState("all");
   const [showOnlineLocalDealModal, setShowOnlineLocalDealModal] = useState(false);
+  const [expandedHomeInStoreDeal, setExpandedHomeInStoreDeal] = useState(null);
   const [onlineLocalDealDraft, setOnlineLocalDealDraft] = useState(createInitialOnlineLocalDealDraft);
   const [onlineLocalDealPhotoFile, setOnlineLocalDealPhotoFile] = useState(null);
   const [onlineLocalDealPhotoPreview, setOnlineLocalDealPhotoPreview] = useState("");
@@ -5080,6 +5081,7 @@ body {
         }
         return;
       }
+      if (expandedHomeInStoreDeal) { setExpandedHomeInStoreDeal(null); return; }
       if (showOnlineLocalDealModal) { setShowOnlineLocalDealModal(false); return; }
       if (showLoginModal) { setShowLoginModal(false); return; }
       if (showItemRequestModal) { setShowItemRequestModal(false); return; }
@@ -5107,7 +5109,7 @@ body {
       removed = true;
       handle?.remove();
     };
-  }, [showOnboarding, showOnlineLocalDealModal, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
+  }, [showOnboarding, expandedHomeInStoreDeal, showOnlineLocalDealModal, showLoginModal, showItemRequestModal, showNextItemPrompt, activePanel, activeScreen, selectedStore]);
 
   useEffect(() => {
     if (showOnlineLocalDealModal) return;
@@ -17763,6 +17765,16 @@ body {
     { key: "flag_review", label: "Flag for review", actionType: "flag_review", note: "home-card: flag review" },
   ];
 
+  const HOME_INSTORE_EXPANDED_ACTIONS = [
+    { key: "used_this_deal", label: "Used this deal", actionType: "still_active", note: "home-expanded: used this deal" },
+    { key: "still_active", label: "Still active", actionType: "still_active", note: "home-expanded: still active" },
+    { key: "price_changed", label: "Price changed", actionType: "price_changed", note: "home-expanded: price changed" },
+    { key: "deal_ended", label: "Deal ended", actionType: "deal_ended", note: "home-expanded: deal ended" },
+    { key: "wrong_item", label: "Wrong item", actionType: "wrong_item", note: "home-expanded: wrong item" },
+    { key: "wrong_store", label: "Wrong store", actionType: "wrong_store", note: "home-expanded: wrong store" },
+    { key: "flag_photo", label: "Flag photo/review", actionType: "flag_photo", note: "home-expanded: flag photo/review" },
+  ];
+
   const handleHomeDealCardActionTap = async (dealPost, actionConfig) => {
     const dealTableSource = String(dealPost?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
     const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
@@ -17770,6 +17782,7 @@ body {
     const actionType = String(actionConfig?.actionType || "").trim();
     const actionLabel = String(actionConfig?.label || actionType || "action").trim();
     const ackKey = `${dealTableSource}:${dealPostId}:${actionType}`;
+    const isInStoreDealPost = !isOnlineDealPost;
 
     console.info("DEAL_CARD_ACTION_TAP", {
       deal_post_id: dealPostId || null,
@@ -17781,6 +17794,15 @@ body {
     if (!dealPostId || !actionType) {
       setToast({ message: "This deal action is unavailable right now.", type: "error" });
       return;
+    }
+
+    if (isInStoreDealPost) {
+      console.info("HOME_INSTORE_DEAL_VERIFY_ACTION_TAP", {
+        deal_post_id: dealPostId,
+        action_type: actionType,
+        action_label: actionLabel,
+        is_verified_user: Boolean(isVerifiedUser),
+      });
     }
 
     if (isOnlineDealPost && actionType === "open_deal") {
@@ -17890,6 +17912,13 @@ body {
         action_type: actionType,
       });
 
+      if (isInStoreDealPost) {
+        console.info("HOME_INSTORE_DEAL_VERIFY_SUCCESS", {
+          deal_post_id: dealPostId,
+          action_type: actionType,
+        });
+      }
+
       setToast({ message: "Thanks - your update helps other shoppers.", type: "success" });
       setError("");
     } catch (err) {
@@ -17898,6 +17927,13 @@ body {
         action_type: actionType,
         message: err?.message || String(err),
       });
+      if (isInStoreDealPost) {
+        console.warn("HOME_INSTORE_DEAL_VERIFY_ERROR", {
+          deal_post_id: dealPostId,
+          action_type: actionType,
+          message: err?.message || String(err),
+        });
+      }
       setToast({ message: "Could not submit your update right now. Please try again.", type: "error" });
     } finally {
       setDealConfirmationInFlightById((prev) => {
@@ -20731,7 +20767,15 @@ body {
     if (relationalStoreName) return relationalStoreName;
     return "Store";
   };
-  const primaryHomeDealAction = HOME_DEAL_CARD_ACTIONS.find((action) => action?.key === "used_this_deal") || HOME_DEAL_CARD_ACTIONS[0] || null;
+  const defaultPrimaryHomeDealAction = HOME_DEAL_CARD_ACTIONS.find((action) => action?.key === "used_this_deal") || HOME_DEAL_CARD_ACTIONS[0] || null;
+  const primaryHomeDealAction = defaultPrimaryHomeDealAction
+    ? {
+      ...defaultPrimaryHomeDealAction,
+      key: "verify_deal",
+      label: "Verify deal",
+      note: "home-card: verify deal",
+    }
+    : null;
   const homeRecentActivityRows = homeDealsToRender.slice(0, 5).map((deal, index) => {
     const title = getDealCardTitle(deal);
     const storeName = getHomeDealBusinessLabel(deal);
@@ -22661,23 +22705,45 @@ body {
                 const dealPostId = String(deal?.id || "").trim();
                 const dealTableSource = String(deal?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
                 const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
+                const isInStoreDealPost = !isOnlineDealPost;
                 const isUserPostedDeal = feedSource === "user_posted" || feedSource === "user_submitted_online";
                 const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
                 const actionConfigs = isRealHomeDealPost
                   ? (isOnlineDealPost ? ONLINE_HOME_DEAL_CARD_ACTIONS : [primaryHomeDealAction].filter(Boolean))
                   : [];
                 const isActionBusy = isRealHomeDealPost ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
+                const cardIsInteractive = Boolean(isInStoreDealPost || sourceUrl);
+
+                const handleHomeDealCardTap = () => {
+                  if (isInStoreDealPost) {
+                    console.info("HOME_INSTORE_DEAL_CARD_TAP", {
+                      deal_post_id: dealPostId || null,
+                      deal_feed_source: String(deal?.deal_feed_source || "").trim() || null,
+                      store_name: storeName || null,
+                    });
+                    setExpandedHomeInStoreDeal(deal);
+                    console.info("HOME_INSTORE_DEAL_EXPANDED", {
+                      deal_post_id: dealPostId || null,
+                      store_name: storeName || null,
+                    });
+                    return;
+                  }
+
+                  if (sourceUrl) {
+                    handleOpenHomeDealSource(deal);
+                  }
+                };
 
                 return (
                   <div
                     key={`${sectionKey}-${String(deal?.id || deal?.created_at || `${dealTitle}-${index}`)}`}
-                    role={sourceUrl ? "button" : undefined}
-                    tabIndex={sourceUrl ? 0 : undefined}
-                    onClick={sourceUrl ? () => handleOpenHomeDealSource(deal) : undefined}
-                    onKeyDown={sourceUrl ? (event) => {
+                    role={cardIsInteractive ? "button" : undefined}
+                    tabIndex={cardIsInteractive ? 0 : undefined}
+                    onClick={cardIsInteractive ? handleHomeDealCardTap : undefined}
+                    onKeyDown={cardIsInteractive ? (event) => {
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
-                        handleOpenHomeDealSource(deal);
+                        handleHomeDealCardTap();
                       }
                     } : undefined}
                     style={{
@@ -22690,7 +22756,7 @@ body {
                       borderRadius: 14,
                       boxShadow: "0 10px 22px rgba(15, 23, 42, 0.08)",
                       padding: 10,
-                      cursor: sourceUrl ? "pointer" : "default",
+                      cursor: cardIsInteractive ? "pointer" : "default",
                       scrollSnapAlign: "start",
                       boxSizing: "border-box",
                     }}
@@ -23180,6 +23246,197 @@ body {
               )}
             </div>
           </div>
+
+          {expandedHomeInStoreDeal ? (() => {
+            const expandedDeal = expandedHomeInStoreDeal;
+            const expandedDealId = String(expandedDeal?.id || "").trim();
+            const expandedTitle = getDealCardTitle(expandedDeal);
+            const expandedStoreName = getHomeDealBusinessLabel(expandedDeal);
+            const expandedImageUrl = String(expandedDeal?.proof_photo_url || expandedDeal?.source_thumbnail_url || expandedDeal?.source_image_url || "").trim();
+            const expandedDistanceLabel = getHomeDealDistanceLabel(expandedDeal);
+            const expandedSalePrice = formatCurrencyValue(expandedDeal?.sale_price);
+            const expandedRegularPrice = formatCurrencyValue(expandedDeal?.regular_price);
+            const expandedDiscountText = String(getDealCardPriceSummary(expandedDeal)?.discountText || "").trim();
+            const explicitSavings = toOptionalFiniteNumber(expandedDeal?.discount_amount);
+            const saleTermsText = String(expandedDeal?.sale_terms || expandedDeal?.display_subtitle || "").trim();
+            const expirationSource = String(expandedDeal?.expires_at || expandedDeal?.ended_at || "").trim();
+            const expirationLabel = expirationSource ? formatTimestamp(expirationSource) : "";
+            const hasProofPhoto = Boolean(String(expandedDeal?.proof_photo_url || "").trim());
+            const isExpandedActionBusy = Boolean(dealConfirmationInFlightById[expandedDealId]);
+
+            return (
+              <div
+                style={{
+                  position: "fixed",
+                  inset: 0,
+                  zIndex: 220,
+                  background: "rgba(15, 23, 42, 0.55)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: 12,
+                }}
+                onClick={() => setExpandedHomeInStoreDeal(null)}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="In-store deal details"
+                  style={{
+                    width: "min(96vw, 460px)",
+                    maxHeight: "88vh",
+                    overflowY: "auto",
+                    background: "#ffffff",
+                    borderRadius: 16,
+                    border: "1px solid #dbe4df",
+                    boxShadow: "0 24px 48px rgba(15, 23, 42, 0.3)",
+                    padding: 12,
+                    textAlign: "left",
+                  }}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 8 }}>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a", lineHeight: 1.25 }}>{expandedTitle}</div>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedHomeInStoreDeal(null)}
+                      style={{
+                        border: "1px solid #cbd5e1",
+                        background: "#f8fafc",
+                        borderRadius: 999,
+                        minWidth: 30,
+                        minHeight: 30,
+                        cursor: "pointer",
+                        color: "#334155",
+                        fontWeight: 800,
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 180,
+                      borderRadius: 12,
+                      overflow: "hidden",
+                      border: "1px solid #e2e8f0",
+                      background: "#f1f5f9",
+                      marginBottom: 10,
+                    }}
+                  >
+                    {expandedImageUrl ? (
+                      <img
+                        src={expandedImageUrl}
+                        alt={expandedTitle}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          display: "grid",
+                          placeItems: "center",
+                          color: "#94a3b8",
+                          fontSize: 12,
+                          fontWeight: 700,
+                        }}
+                      >
+                        Deal image unavailable
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: 13, color: "#475569", marginBottom: 6 }}>
+                    <strong style={{ color: "#0f172a" }}>{expandedStoreName || "Store"}</strong>
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: "#166534", background: "#ecfdf5", border: "1px solid #bbf7d0", borderRadius: 999, padding: "4px 8px" }}>
+                      Local store deal
+                    </span>
+                    {hasProofPhoto ? (
+                      <span style={{ fontSize: 11, fontWeight: 800, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 999, padding: "4px 8px" }}>
+                        Photo verified
+                      </span>
+                    ) : null}
+                    {expandedDistanceLabel ? (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 999, padding: "4px 8px" }}>
+                        {expandedDistanceLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 8 }}>
+                    <div style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "8px 9px", background: "#f8fafc" }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 2 }}>Sale price</div>
+                      <div style={{ fontSize: 15, fontWeight: 900, color: "#16a34a" }}>{expandedSalePrice || "N/A"}</div>
+                    </div>
+                    <div style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "8px 9px", background: "#f8fafc" }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 2 }}>Regular price</div>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>{expandedRegularPrice || "N/A"}</div>
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: 8, fontSize: 12, color: "#334155" }}>
+                    <strong>Savings:</strong>{" "}
+                    {expandedDiscountText || (Number.isFinite(explicitSavings) && explicitSavings > 0 ? `Save ${formatCurrencyValue(explicitSavings)}` : "Not provided")}
+                  </div>
+
+                  {saleTermsText ? (
+                    <div style={{ marginBottom: 8, fontSize: 12, color: "#334155", lineHeight: 1.4 }}>
+                      <strong>Terms/notes:</strong> {saleTermsText}
+                    </div>
+                  ) : null}
+
+                  {expirationLabel ? (
+                    <div style={{ marginBottom: 10, fontSize: 12, color: "#334155" }}>
+                      <strong>Expiration:</strong> {expirationLabel}
+                    </div>
+                  ) : null}
+
+                  <div style={{ fontSize: 12, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
+                    Verify this in-store deal
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+                    {HOME_INSTORE_EXPANDED_ACTIONS.map((actionConfig) => {
+                      const actionType = String(actionConfig?.actionType || "").trim();
+                      const actionAckKey = `${DEAL_TABLE_SOURCE_PHOTO}:${expandedDealId}:${actionType}`;
+                      const isActionAcked = Boolean(homeDealActionAckByKey[actionAckKey]);
+
+                      return (
+                        <button
+                          key={`${expandedDealId}:${actionConfig.key}`}
+                          type="button"
+                          onClick={() => handleHomeDealCardActionTap(expandedDeal, actionConfig)}
+                          disabled={isExpandedActionBusy || isActionAcked}
+                          style={{
+                            ...cleanPillButton,
+                            width: "100%",
+                            minHeight: 34,
+                            marginBottom: 0,
+                            padding: "0 10px",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            border: "1px solid #bbf7d0",
+                            boxShadow: "none",
+                            background: isActionAcked ? "#dcfce7" : "#f8fafc",
+                            color: "#166534",
+                            opacity: isExpandedActionBusy ? 0.75 : 1,
+                          }}
+                        >
+                          {isExpandedActionBusy ? "Submitting..." : (isActionAcked ? "Submitted" : actionConfig.label)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })() : null}
 
           <div style={{ fontSize: 11, color: "#94a3b8", textAlign: "center", marginTop: 0 }}>
             {APP_VERSION_LABEL}
