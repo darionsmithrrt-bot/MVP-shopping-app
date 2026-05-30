@@ -2,12 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CAPACITOR_DEBUG</key>
+	<key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>ShelfProof</string>
+	<string>ShelfProof</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,10 +24,16 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>ShelfProof uses your location to find nearby stores and local deals.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ShelfProof uses the camera to scan product barcodes and capture product or deal photos.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>ShelfProof uses your location to find nearby stores and local deals while you are using the app.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ShelfProof uses your location to find nearby stores and local deals.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ShelfProof may save or process photos you choose to submit for product and deal verification.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ShelfProof lets you choose product, shelf, and deal photos for analysis and verification.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
