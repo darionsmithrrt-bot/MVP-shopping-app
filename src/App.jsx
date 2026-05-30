@@ -6175,14 +6175,90 @@ body {
     })[0];
   };
 
+  const getPositionWithHardTimeout = (options, timeoutMs = 16000) => {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timerId = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const timeoutError = new Error("Location request timed out.");
+        timeoutError.code = 3;
+        reject(timeoutError);
+      }, timeoutMs);
+
+      Geolocation.getCurrentPosition(options)
+        .then((position) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timerId);
+          resolve(position);
+        })
+        .catch((err) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timerId);
+          reject(err);
+        });
+    });
+  };
+
+  const getFreshIosNearbyPosition = async () => {
+    const highAccuracyOptions = {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0,
+    };
+
+    const relaxedOptions = {
+      enableHighAccuracy: false,
+      timeout: 15000,
+      maximumAge: 60000,
+    };
+
+    try {
+      const firstPosition = await getPositionWithHardTimeout(highAccuracyOptions, 16000);
+      const firstSnapshot = getPositionSnapshot(firstPosition);
+      console.info("IOS_NEARBY_LOCATION_SUCCESS", {
+        latitude: firstSnapshot.latitude,
+        longitude: firstSnapshot.longitude,
+        accuracy: firstSnapshot.accuracy,
+      });
+      return firstPosition;
+    } catch (firstErr) {
+      console.warn("IOS_NEARBY_LOCATION_FAILED", {
+        message: firstErr?.message || String(firstErr),
+        code: firstErr?.code || null,
+      });
+    }
+
+    try {
+      const fallbackPosition = await getPositionWithHardTimeout(relaxedOptions, 16000);
+      const fallbackSnapshot = getPositionSnapshot(fallbackPosition);
+      console.info("IOS_NEARBY_LOCATION_SUCCESS", {
+        latitude: fallbackSnapshot.latitude,
+        longitude: fallbackSnapshot.longitude,
+        accuracy: fallbackSnapshot.accuracy,
+      });
+      return fallbackPosition;
+    } catch (fallbackErr) {
+      console.warn("IOS_NEARBY_LOCATION_FAILED", {
+        message: fallbackErr?.message || String(fallbackErr),
+        code: fallbackErr?.code || null,
+      });
+      throw Object.assign(new Error("Could not get iPhone location."), {
+        code: fallbackErr?.code || "IOS_LOCATION_FAILED",
+      });
+    }
+  };
+
   const getFreshNativePositionWithWatch = async () => {
     const collectedPositions = [];
 
-    const firstPosition = await Geolocation.getCurrentPosition({
+    const firstPosition = await getPositionWithHardTimeout({
       enableHighAccuracy: true,
       timeout: 20000,
       maximumAge: 0,
-    });
+    }, 21000);
 
     const firstSnapshot = getPositionSnapshot(firstPosition);
     collectedPositions.push(firstSnapshot);
@@ -6256,6 +6332,14 @@ body {
 
   const getCurrentStoreDetectionPosition = async () => {
     if (Capacitor.isNativePlatform()) {
+      const platform = Capacitor.getPlatform();
+      if (platform === "ios") {
+        console.info("IOS_NEARBY_LOCATION_START", {
+          platform,
+          native: Capacitor.isNativePlatform(),
+        });
+      }
+
       let permissions = await Geolocation.checkPermissions();
 
       if (!isLocationPermissionGranted(permissions)) {
@@ -6264,10 +6348,18 @@ body {
         });
       }
 
+      if (platform === "ios") {
+        console.info("IOS_NEARBY_LOCATION_PERMISSION", permissions);
+      }
+
       if (!isLocationPermissionGranted(permissions)) {
         const deniedError = new Error("Location permission denied.");
         deniedError.code = "PERMISSION_DENIED";
         throw deniedError;
+      }
+
+      if (platform === "ios") {
+        return getFreshIosNearbyPosition();
       }
 
       return getFreshNativePositionWithWatch();
@@ -6540,17 +6632,35 @@ body {
         message.includes("provider");
 
       if (isPermissionDenied) {
-        setNearbyStoreMessage(
-          "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Location permission denied. Open iPhone Settings > Privacy & Security > Location Services > ShelfProof and allow location access."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
+          );
+        }
       } else if (isServicesOff) {
-        setNearbyStoreMessage(
-          "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
+          );
+        }
       } else if (isTimeout) {
-        setNearbyStoreMessage(
-          "Location timed out. Move near a window or store entrance, then try again."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Location timed out. Move near a window or store entrance, then try again."
+          );
+        }
       } else if (code === "DEFAULT_TEST_LOCATION") {
         setNearbyStoreMessage(
           "Your phone appears to be using a default Android test location. Turn off mock location, enable precise location, or test from a real device."
@@ -6566,9 +6676,15 @@ body {
           "Location found, but store lookup could not connect. Check signal, then try again, or use Search Stores."
         );
       } else {
-        setNearbyStoreMessage(
-          "Store lookup failed. Try again, or use Search Stores."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Store lookup failed. Try again, or use Search Stores."
+          );
+        }
       }
 
       // Keep user-facing errors friendly; raw details stay in console and debug state.
@@ -6758,17 +6874,35 @@ body {
         message.includes("provider");
 
       if (isPermissionDenied) {
-        setNearbyStoreMessage(
-          "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Location permission denied. Open iPhone Settings > Privacy & Security > Location Services > ShelfProof and allow location access."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Location permission denied. Open Android Settings > Apps > ShelfProof > Permissions > Location, then allow location while using the app."
+          );
+        }
       } else if (isServicesOff) {
-        setNearbyStoreMessage(
-          "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Phone Location is turned off. Turn on Location/GPS, then tap Use My Location again."
+          );
+        }
       } else if (isTimeout) {
-        setNearbyStoreMessage(
-          "Location timed out. Move near a window or store entrance, then try again."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Location timed out. Move near a window or store entrance, then try again."
+          );
+        }
       } else if (code === "DEFAULT_TEST_LOCATION") {
         setNearbyStoreMessage(
           "Your phone appears to be using a default Android test location. Turn off mock location, enable precise location, or test from a real device."
@@ -6784,9 +6918,15 @@ body {
           "Location found, but store lookup could not connect. Check signal, then try again, or use Search Stores."
         );
       } else {
-        setNearbyStoreMessage(
-          "Store lookup failed. Try again, or use Search Stores."
-        );
+        if (Capacitor.getPlatform() === "ios") {
+          setNearbyStoreMessage(
+            "Could not get your iPhone location. Confirm Location Services are on for ShelfProof, move near a window, or use Search Stores."
+          );
+        } else {
+          setNearbyStoreMessage(
+            "Store lookup failed. Try again, or use Search Stores."
+          );
+        }
       }
 
       setError("");
