@@ -34,8 +34,11 @@ const REGISTRY_DUMP_PATH = path.join(__dirname, "registry-dump.json");
 function getSupabaseConfigFromEnv() {
   const supabaseUrl = normalizeText(process.env.SUPABASE_URL || process.env.API_URL);
   const serviceRoleKey = normalizeText(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY);
-  if (!supabaseUrl || !serviceRoleKey) return null;
-  return { supabaseUrl, serviceRoleKey, source: "environment" };
+  return {
+    supabaseUrl: supabaseUrl || null,
+    serviceRoleKey: serviceRoleKey || null,
+    source: "environment",
+  };
 }
 
 function getSupabaseConfigFromStatus() {
@@ -47,8 +50,11 @@ function getSupabaseConfigFromStatus() {
     const parsed = JSON.parse(statusRaw);
     const supabaseUrl = normalizeText(parsed.API_URL || parsed.SUPABASE_URL || parsed.Project_URL);
     const serviceRoleKey = normalizeText(parsed.SERVICE_ROLE_KEY || parsed.service_role_key);
-    if (!supabaseUrl || !serviceRoleKey) return null;
-    return { supabaseUrl, serviceRoleKey, source: "supabase status" };
+    return {
+      supabaseUrl: supabaseUrl || null,
+      serviceRoleKey: serviceRoleKey || null,
+      source: "supabase status",
+    };
   } catch {
     return null;
   }
@@ -56,10 +62,23 @@ function getSupabaseConfigFromStatus() {
 
 function resolveSupabaseConfig() {
   const envConfig = getSupabaseConfigFromEnv();
-  if (envConfig) return envConfig;
   const statusConfig = getSupabaseConfigFromStatus();
-  if (statusConfig) return statusConfig;
-  return null;
+  const supabaseUrl = envConfig?.supabaseUrl || statusConfig?.supabaseUrl || null;
+  const serviceRoleKey = envConfig?.serviceRoleKey || statusConfig?.serviceRoleKey || null;
+  if (!supabaseUrl || !serviceRoleKey) return null;
+
+  const source = [
+    envConfig?.supabaseUrl ? "environment(url)" : null,
+    envConfig?.serviceRoleKey ? "environment(key)" : null,
+    !envConfig?.supabaseUrl && statusConfig?.supabaseUrl ? "supabase status(url)" : null,
+    !envConfig?.serviceRoleKey && statusConfig?.serviceRoleKey ? "supabase status(key)" : null,
+  ].filter(Boolean).join(" + ");
+
+  return {
+    supabaseUrl,
+    serviceRoleKey,
+    source: source || "unknown",
+  };
 }
 
 // ─── State lookup tables (mirrored from index.ts) ────────────────────────────
