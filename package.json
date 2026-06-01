@@ -7,13 +7,14 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview",
     "test:deal-intent-planner": "node scripts/test-deal-intent-planner.mjs",
     "test:deal-intent-catalog": "node scripts/test-deal-intent-catalog-seed.mjs",
     "test:deal-intent-catalog-consumption": "node scripts/test-deal-intent-catalog-consumption.mjs",
     "test:deal-intent-adapter-contract": "node scripts/test-deal-intent-adapter-contract.mjs",
+    "test:deal-intent-schema-conformance": "node scripts/test-deal-intent-schema-conformance.mjs",
     "test:deal-brain-locality": "node scripts/test-deal-brain-locality.mjs",
-    "test:deal-source-locality": "node scripts/audit-deal-source-locality.mjs"
+    "test:deal-source-locality": "node scripts/audit-deal-source-locality.mjs",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.4",
