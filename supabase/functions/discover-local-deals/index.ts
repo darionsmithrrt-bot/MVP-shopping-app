@@ -18,9 +18,52 @@ const DEFAULT_CACHE_TTL_HOURS = 12;
 const CACHE_TABLE = "deal_discovery_cache";
 const DEAL_DISCOVERY_CACHE_VERSION = "radius_verified_v3";
 
-const DEAL_SEARCH_PROVIDER = (Deno.env.get("DEAL_SEARCH_PROVIDER") || "serpapi").trim().toLowerCase();
-const SERPAPI_API_KEY = (Deno.env.get("SERPAPI_API_KEY") || "").trim();
+const DEAL_SEARCH_PROVIDER = "shelfproof_deal_brain";
 const GOOGLE_PLACES_API_KEY = (Deno.env.get("GOOGLE_PLACES_API_KEY") || "").trim();
+const ENABLE_SHELFPROOF_DEAL_BRAIN = false;
+const ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY = false;
+const ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE = false;
+const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_ALLOWED_DOMAINS = new Set([
+  "ktasuperstores.com",
+  "www.costco.com",
+  "www.safeway.com",
+  "www.target.com",
+  "www.homedepot.com",
+  "corp.commissaries.com",
+]);
+const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_CONTENT_LENGTH_BYTES = 500_000;
+const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_PREVIEW_BYTES = 50_000;
+const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS = 1200;
+const SHELFPROOF_DEAL_BRAIN_PROBE_OBSERVABILITY_SCHEMA_VERSION = "probe_observability_v1";
+const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_COMPONENTS = [
+  "probe_observability_schema_version",
+  "total_results",
+  "attempted_fetch_count",
+  "blocked_count",
+  "preview_success_count",
+  "fetch_error_count",
+  "top_result_source_names",
+  "top_result_source_urls",
+  "deal_brain_enabled",
+  "test_fetch_eligibility_enabled",
+  "single_source_fetch_probe_enabled",
+] as const;
+const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_VERSION = 1;
+const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_REQUIRED_METADATA_KEYS = [
+  "probe_observability_schema_version",
+  "probe_summary_fingerprint_version",
+  "probe_summary_generated_at",
+  "probe_summary_id",
+  "probe_summary_label",
+  "probe_summary_input_fingerprint_components",
+  "dry_run_safe",
+  "user_facing_results_enabled",
+  "candidate_generation_enabled",
+  "ai_extraction_enabled",
+  "cache_write_enabled",
+  "database_write_enabled",
+  "max_probe_count",
+] as const;
 const configuredCacheTtlHours = Number((Deno.env.get("DEAL_DISCOVERY_CACHE_TTL_HOURS") || "").trim());
 const CACHE_TTL_HOURS = Number.isFinite(configuredCacheTtlHours) && configuredCacheTtlHours > 0
   ? configuredCacheTtlHours
@@ -73,6 +116,348 @@ type DiscoverLocalDealsRequest = {
   searchTerm?: unknown;
   dealCategories?: unknown;
   forceRefresh?: unknown;
+};
+
+type ShelfProofDealBrainCandidate = {
+  source_id?: string;
+  source_name?: string;
+  source_url: string;
+  source_domain?: string;
+  store_name?: string;
+  brand_name?: string;
+  title: string;
+  description?: string;
+  raw_text?: string;
+  deal_summary?: string;
+  category?: string;
+  sale_price?: string | number | null;
+  regular_price?: string | number | null;
+  savings_text?: string | null;
+  expiration_date?: string | null;
+  location_text?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  place_id?: string | null;
+  deal_type?: string;
+  local_relevance_type?: string;
+  radius_verified?: boolean;
+  distance_miles?: number | null;
+  confidence?: number;
+  score?: number;
+  reject_reason?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+type ShelfProofDealBrainCollectorParams = {
+  latitude: number;
+  longitude: number;
+  radiusMiles: number;
+  limit: number;
+  locationName: string;
+  searchTerm: string;
+  dealCategories: string[];
+  trustedSources?: DealSourceRegistryRow[];
+  trustedSourcePlans?: ShelfProofDealBrainSourcePlan[];
+  trustedSourceLocalityEligibilities?: ShelfProofDealBrainSourceLocalityEligibility[];
+};
+
+type DealSourceRegistryRow = {
+  id: string;
+  source_name: string;
+  source_url: string;
+  source_domain?: string | null;
+  brand_name?: string | null;
+  store_name?: string | null;
+  store_chain?: string | null;
+  source_type: string;
+  source_scope: string;
+  country?: string | null;
+  state?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  place_id?: string | null;
+  store_id?: string | null;
+  is_official_source?: boolean | null;
+  is_active?: boolean | null;
+  crawl_allowed?: boolean | null;
+  extraction_mode?: string | null;
+  requires_ocr?: boolean | null;
+  requires_js?: boolean | null;
+  trust_score?: number | null;
+  success_count?: number | null;
+  failure_count?: number | null;
+  last_checked_at?: string | null;
+  last_success_at?: string | null;
+  last_failure_at?: string | null;
+  last_failure_reason?: string | null;
+  notes?: string | null;
+  metadata?: Record<string, unknown> | null;
+};
+
+type ShelfProofDealBrainSourcePlan = {
+  source: DealSourceRegistryRow;
+  priority: number;
+  reasons: string[];
+  warnings: string[];
+  planned_action: "skip" | "consider" | "preferred";
+  locality_match: "city" | "state" | "national" | "online" | "brand_or_chain" | "unknown";
+  category_match: "strong" | "weak" | "unknown";
+  requires_special_handling: boolean;
+  is_commissary_source: boolean;
+};
+
+type ShelfProofDealBrainExecutionDecision = {
+  plan: ShelfProofDealBrainSourcePlan;
+  can_execute_now: boolean;
+  execution_mode: "blocked" | "metadata_only" | "html_fetch_later" | "ocr_fetch_later" | "js_required_later" | "manual_review";
+  required_verifications: string[];
+  block_reasons: string[];
+  warnings: string[];
+  locality_required: boolean;
+  store_context_required: boolean;
+  account_or_eligibility_context_required: boolean;
+  safe_for_future_fetch: boolean;
+  safe_for_user_facing_results: boolean;
+};
+
+type ShelfProofDealBrainDryRunFetchIntent = {
+  decision: ShelfProofDealBrainExecutionDecision;
+  source_name: string;
+  source_url: string;
+  source_domain?: string | null;
+  planned_execution_mode: "metadata_only" | "html_fetch_later" | "ocr_fetch_later" | "js_required_later" | "manual_review" | "blocked";
+  priority: number;
+  dry_run_only: true;
+  would_fetch: boolean;
+  would_extract: boolean;
+  would_call_ai: boolean;
+  would_write_cache: boolean;
+  would_return_to_app: boolean;
+  verification_gates: string[];
+  blocked_by: string[];
+  warnings: string[];
+  is_commissary_intent: boolean;
+  requires_local_store_before_user_facing: boolean;
+  safe_for_future_test_fetch: boolean;
+  safe_for_user_facing_results: false;
+};
+
+type ShelfProofDealBrainTestFetchEligibility = {
+  intent: ShelfProofDealBrainDryRunFetchIntent;
+  eligible_for_test_fetch: boolean;
+  test_fetch_mode: "not_allowed" | "html_test_only" | "ocr_test_only" | "manual_review_only" | "js_blocked";
+  eligibility_reasons: string[];
+  ineligibility_reasons: string[];
+  required_before_test_fetch: string[];
+  safe_test_constraints: string[];
+  is_commissary_test_candidate: boolean;
+  requires_local_store_context: boolean;
+  requires_account_or_eligibility_context: boolean;
+  safe_for_user_facing_results: false;
+};
+
+type ShelfProofDealBrainTestFetchResult = {
+  eligibility: ShelfProofDealBrainTestFetchEligibility;
+  source_name: string;
+  source_url: string;
+  source_domain?: string | null;
+  attempted_fetch: false;
+  fetch_allowed: boolean;
+  fetch_skipped_reason:
+    | "deal_brain_disabled"
+    | "test_fetch_eligibility_disabled"
+    | "not_eligible_for_test_fetch"
+    | "js_required_not_supported_in_skeleton"
+    | "manual_review_required"
+    | "account_or_eligibility_context_required"
+    | "skeleton_no_network_execution"
+    | "unknown";
+  http_status?: number | null;
+  content_type?: string | null;
+  content_length?: number | null;
+  raw_text_preview?: string | null;
+  extracted_text_preview?: string | null;
+  candidate_count: 0;
+  would_call_ai: false;
+  would_write_cache: false;
+  would_return_to_app: false;
+  safe_for_user_facing_results: false;
+  warnings: string[];
+  required_verifications: string[];
+  metadata: Record<string, unknown>;
+};
+
+type ShelfProofDealBrainSingleSourceFetchProbeResult = {
+  source_name: string;
+  source_url: string;
+  source_domain?: string | null;
+  probe_enabled: boolean;
+  attempted_fetch: boolean;
+  fetch_allowed: boolean;
+  fetch_blocked_reason: string | null;
+  http_status?: number | null;
+  ok?: boolean | null;
+  content_type?: string | null;
+  content_length?: number | null;
+  text_preview?: string | null;
+  preview_truncated: boolean;
+  candidate_count: 0;
+  extracted_deal_count: 0;
+  would_call_ai: false;
+  would_write_cache: false;
+  would_return_to_app: false;
+  safe_for_user_facing_results: false;
+  warnings: string[];
+  required_verifications: string[];
+  metadata: Record<string, unknown>;
+  body_read_outcome?:
+    | "not_attempted"
+    | "blocked_by_size"
+    | "blocked_by_type"
+    | "stream_unavailable"
+    | "preview_success"
+    | "fetch_error"
+    | "unknown";
+  body_bytes_read?: number;
+  body_preview_chars?: number;
+  response_size_guard_triggered?: boolean;
+  content_type_guard_triggered?: boolean;
+  stream_reader_available?: boolean;
+  probe_duration_ms?: number | null;
+};
+
+type ShelfProofDealBrainReadabilityPreview = {
+  source_name: string;
+  source_url: string;
+  readability_checked: boolean;
+  has_text_preview: boolean;
+  preview_chars: number;
+  readability_score: number;
+  readability_level: "none" | "low" | "medium" | "high";
+  likely_html_shell: boolean;
+  likely_js_shell: boolean;
+  likely_weekly_ad_source: boolean;
+  likely_coupon_source: boolean;
+  likely_store_selector_required: boolean;
+  likely_account_required: boolean;
+  signals: string[];
+  warnings: string[];
+  candidate_count: 0;
+  extracted_deal_count: 0;
+  would_call_ai: false;
+  would_write_cache: false;
+  would_return_to_app: false;
+  safe_for_user_facing_results: false;
+};
+
+type ShelfProofDealBrainParserStrategyHint = {
+  source_name: string;
+  source_url: string;
+  strategy_checked: boolean;
+  recommended_strategy:
+    | "none"
+    | "html_text_parser"
+    | "ocr_parser"
+    | "js_render_required"
+    | "manual_review"
+    | "store_context_required"
+    | "account_context_required";
+  secondary_strategies: string[];
+  parser_readiness: "not_ready" | "needs_review" | "ready_for_preview_parser" | "ready_for_controlled_extraction_later";
+  why: string[];
+  blockers: string[];
+  warnings: string[];
+  requires_store_context: boolean;
+  requires_account_context: boolean;
+  requires_ocr: boolean;
+  requires_js_rendering: boolean;
+  safe_to_attempt_preview_parser_later: boolean;
+  safe_to_extract_user_facing_deals: false;
+  candidate_count: 0;
+  extracted_deal_count: 0;
+  would_call_ai: false;
+  would_write_cache: false;
+  would_return_to_app: false;
+  safe_for_user_facing_results: false;
+};
+
+type ShelfProofDealBrainSourceLocalityEligibility = {
+  source_identity_key: string;
+  source_name: string;
+  source_url: string;
+  source_domain?: string | null;
+  locality_checked: boolean;
+  requested_latitude?: number | null;
+  requested_longitude?: number | null;
+  requested_radius_miles?: number | null;
+  source_scope?: string | null;
+  source_state?: string | null;
+  source_city?: string | null;
+  source_place_id?: string | null;
+  source_latitude?: number | null;
+  source_longitude?: number | null;
+  computed_distance_miles?: number | null;
+  inside_requested_radius: boolean;
+  can_be_considered_nearby: boolean;
+  can_be_considered_local: boolean;
+  requires_store_location_resolution: boolean;
+  requires_redeemable_location_verification: boolean;
+  locality_block_reasons: string[];
+  locality_warnings: string[];
+  safe_for_preview_parser: boolean;
+  safe_for_controlled_extraction: boolean;
+  safe_for_user_facing_results: false;
+};
+
+type ShelfProofDealBrainParserCapability = {
+  source_name: string;
+  source_url: string;
+  capability_checked: boolean;
+  recommended_strategy: string;
+  parser_readiness: string;
+  capability_level: "not_capable" | "review_required" | "preview_parse_capable" | "controlled_extraction_candidate";
+  safe_to_attempt_preview_parser_later: boolean;
+  safe_to_attempt_controlled_extraction_later: boolean;
+  safe_to_extract_user_facing_deals: false;
+  inside_requested_radius: boolean;
+  can_be_considered_nearby: boolean;
+  requires_redeemable_location_verification: boolean;
+  locality_block_reasons: string[];
+  required_before_preview_parser: string[];
+  required_before_controlled_extraction: string[];
+  required_before_user_facing: string[];
+  blockers: string[];
+  warnings: string[];
+  source_verification_summary: {
+    locality_required: boolean;
+    store_context_required: boolean;
+    account_or_eligibility_context_required: boolean;
+    safe_for_future_fetch: boolean;
+    safe_for_user_facing_results: boolean;
+  };
+  probe_summary: {
+    attempted_fetch: boolean;
+    body_read_outcome?: string | null;
+    preview_success: boolean;
+    preview_chars: number;
+  };
+  readability_summary: {
+    readability_level: string;
+    readability_score: number;
+    likely_weekly_ad_source: boolean;
+    likely_js_shell: boolean;
+    likely_store_selector_required: boolean;
+    likely_account_required: boolean;
+  };
+  candidate_count: 0;
+  extracted_deal_count: 0;
+  would_call_ai: false;
+  would_write_cache: false;
+  would_return_to_app: false;
+  safe_for_user_facing_results: false;
 };
 
 type DealRecord = {
@@ -1466,6 +1851,159 @@ function normalizeText(value: unknown): string {
   return String(value || "").trim();
 }
 
+function getHostnameFromUrlSafe(url: string | null | undefined): string | null {
+  const normalizedUrl = normalizeText(url);
+  if (!normalizedUrl) return null;
+
+  try {
+    const parsed = new URL(normalizedUrl);
+    return normalizeText(parsed.hostname).toLowerCase().replace(/\.+$/g, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedDealBrainFetchProbeDomain(url: string | null | undefined): boolean {
+  const normalizedUrl = normalizeText(url);
+  if (!normalizedUrl) return false;
+
+  try {
+    const parsed = new URL(normalizedUrl);
+    const protocol = normalizeText(parsed.protocol).toLowerCase();
+    if (!protocol || (protocol !== "http:" && protocol !== "https:")) return false;
+
+    const hostname = normalizeText(parsed.hostname).toLowerCase().replace(/\.+$/g, "");
+    if (!hostname) return false;
+    if (hostname === "localhost") return false;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return false;
+
+    for (const allowedDomain of SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_ALLOWED_DOMAINS) {
+      const normalizedAllowed = normalizeText(allowedDomain).toLowerCase().replace(/\.+$/g, "");
+      if (!normalizedAllowed) continue;
+      if (hostname === normalizedAllowed || hostname.endsWith(`.${normalizedAllowed}`)) {
+        return true;
+      }
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDealBrainProbePreview(text: string, maxLength = 1200): string {
+  const safeMaxLength = Number.isFinite(maxLength) && maxLength > 0 ? Math.floor(maxLength) : 1200;
+  const strippedBlocks = String(text || "")
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ");
+  const plainText = stripHtml(strippedBlocks).replace(/\s+/g, " ").trim();
+  if (plainText.length <= safeMaxLength) return plainText;
+  return plainText.slice(0, safeMaxLength);
+}
+
+function parseContentLengthSafe(value: string | null): number | null {
+  const normalizedValue = normalizeText(value);
+  if (!normalizedValue) return null;
+
+  const parsed = Number.parseInt(normalizedValue, 10);
+  if (!Number.isFinite(parsed)) return null;
+  if (parsed < 0) return null;
+
+  return parsed;
+}
+
+function isDealBrainFetchProbeAllowedContentType(contentType: string | null): boolean {
+  const normalized = normalizeText(contentType).toLowerCase();
+  if (!normalized) return false;
+  const baseType = normalized.split(";")[0].trim();
+
+  if (baseType === "text/html") return true;
+  if (baseType === "text/plain") return true;
+  if (baseType === "application/xhtml+xml") return true;
+
+  if (baseType === "application/pdf") return false;
+  if (baseType === "application/octet-stream") return false;
+  if (baseType.startsWith("image/")) return false;
+  if (baseType.startsWith("video/")) return false;
+  if (baseType.startsWith("audio/")) return false;
+
+  return false;
+}
+
+async function readDealBrainProbeBodyPreviewSafe(
+  response: Response,
+  maxBytes: number,
+): Promise<{ text: string; truncated: boolean; bytesRead: number; warning?: string }> {
+  const safeMaxBytes = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : 50_000;
+
+  if (!response.body || typeof response.body.getReader !== "function") {
+    return {
+      text: "",
+      truncated: false,
+      bytesRead: 0,
+      warning: "stream_reader_unavailable_body_not_read",
+    };
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytesRead = 0;
+  let truncated = false;
+
+  try {
+    while (bytesRead < safeMaxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+
+      const remaining = safeMaxBytes - bytesRead;
+      if (value.length <= remaining) {
+        chunks.push(value);
+        bytesRead += value.length;
+      } else {
+        chunks.push(value.slice(0, remaining));
+        bytesRead += remaining;
+        truncated = true;
+        break;
+      }
+    }
+
+    if (bytesRead >= safeMaxBytes) {
+      truncated = true;
+      try {
+        await reader.cancel();
+      } catch {
+        // no-op: cancellation can fail depending on runtime stream state
+      }
+    }
+
+    const decoder = new TextDecoder();
+    let text = "";
+    for (const chunk of chunks) {
+      text += decoder.decode(chunk, { stream: true });
+    }
+    text += decoder.decode();
+
+    return {
+      text,
+      truncated,
+      bytesRead,
+    };
+  } catch {
+    try {
+      await reader.cancel();
+    } catch {
+      // no-op
+    }
+    return {
+      text: "",
+      truncated: false,
+      bytesRead: 0,
+      warning: "stream_read_error",
+    };
+  }
+}
+
 function sanitizeDealCategories(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -1919,41 +2457,3077 @@ async function writeDealsCache(
   });
 }
 
-async function fetchSerpApi(engine: "google" | "google_shopping", params: {
-  query: string;
-  limit: number;
-  locationName: string;
-  latitude: number;
-  longitude: number;
-}): Promise<Record<string, unknown>> {
-  const searchParams = new URLSearchParams({
-    api_key: SERPAPI_API_KEY,
-    engine,
-    q: params.query,
-    hl: "en",
-    gl: "us",
-    num: String(Math.min(Math.max(params.limit * 2, 20), 100)),
+async function collectShelfProofDealBrainCandidates(
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<ShelfProofDealBrainCandidate[]> {
+  // Foundation-only placeholder. Future phases will add:
+  // 1) trusted deal source registry, 2) store-first source lookup,
+  // 3) official weekly ad/source fetch, 4) AI extraction,
+  // 5) locality/radius verification, 6) scoring,
+  // 7) cache, and 8) user verification feedback loop.
+  console.info("SHELFPROOF_DEAL_BRAIN_COLLECTOR_PLACEHOLDER", {
+    enabled: ENABLE_SHELFPROOF_DEAL_BRAIN,
+    latitude: params.latitude,
+    longitude: params.longitude,
+    radius_miles: params.radiusMiles,
+    limit: params.limit,
+    has_location_name: Boolean(params.locationName),
+    has_search_term: Boolean(params.searchTerm),
+    deal_categories_count: params.dealCategories.length,
+    trusted_source_count: Array.isArray(params.trustedSources) ? params.trustedSources.length : 0,
+    trusted_source_plan_count: Array.isArray(params.trustedSourcePlans) ? params.trustedSourcePlans.length : 0,
   });
 
-  if (params.locationName) {
-    searchParams.set("location", params.locationName);
+  return [];
+}
+
+function isCommissaryDealSource(source: DealSourceRegistryRow): boolean {
+  const commissaryPattern = /(commissary|deca|defense commissary agency|mycommissary|military commissary)/i;
+
+  const metadata = source.metadata && typeof source.metadata === "object"
+    ? source.metadata
+    : null;
+  const priorityDomainRaw = metadata
+    ? normalizeText((metadata as Record<string, unknown>).priority_domain)
+    : "";
+  const priorityDomain = priorityDomainRaw.toLowerCase();
+
+  const candidateFields = [
+    source.source_name,
+    source.brand_name,
+    source.store_name,
+    source.store_chain,
+  ]
+    .map((value) => normalizeText(value).toLowerCase())
+    .filter(Boolean);
+
+  const hasFieldMatch = candidateFields.some((value) => commissaryPattern.test(value));
+  const hasDomainMatch = normalizeText(source.source_domain).toLowerCase().includes("commissaries.com");
+  const hasPriorityDomainMatch = priorityDomain === "military_commissary";
+
+  return hasFieldMatch || hasDomainMatch || hasPriorityDomainMatch;
+}
+
+function isCommissaryRelevantCategory(category?: string | null, query?: string | null): boolean {
+  const categoryText = normalizeText(category).toLowerCase();
+  const queryText = normalizeText(query).toLowerCase();
+  const combined = `${categoryText} ${queryText}`.trim();
+
+  if (!combined) {
+    return true;
   }
 
-  searchParams.set("ll", `@${params.latitude.toFixed(6)},${params.longitude.toFixed(6)},12z`);
+  const commissaryRelevantTerms = [
+    "all",
+    "broad",
+    "general",
+    "grocery",
+    "groceries",
+    "food",
+    "essentials",
+    "household",
+    "military",
+    "commissary",
+    "deca",
+    "savings",
+    "weekly ad",
+    "coupons",
+    "local deals",
+  ];
 
-  const response = await fetch(`https://serpapi.com/search.json?${searchParams.toString()}`, {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
+  return commissaryRelevantTerms.some((term) => combined.includes(term));
+}
+
+function calculateDealBrainDistanceMiles(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const result = calculateDistanceMiles(lat1, lng1, lat2, lng2);
+  if (!Number.isFinite(Number(result))) return Number.NaN;
+  return Number(result);
+}
+
+function createDealBrainSourceIdentityKey(source: DealSourceRegistryRow): string {
+  const sourceId = normalizeText(source.id);
+  if (sourceId) return sourceId;
+  const sourceUrl = normalizeText(source.source_url).toLowerCase();
+  if (sourceUrl) return sourceUrl;
+  return normalizeText(source.source_name).toLowerCase();
+}
+
+function getDealBrainSourceNumericValue(
+  source: DealSourceRegistryRow,
+  directKeys: string[],
+  metadataKeys: string[],
+): number | null {
+  const sourceRecord = source as unknown as Record<string, unknown>;
+  for (const key of directKeys) {
+    const value = toFiniteNumber(sourceRecord[key]);
+    if (value !== null) return value;
+  }
+
+  const metadata = source.metadata && typeof source.metadata === "object"
+    ? source.metadata as Record<string, unknown>
+    : null;
+  if (!metadata) return null;
+
+  for (const key of metadataKeys) {
+    const value = toFiniteNumber(metadata[key]);
+    if (value !== null) return value;
+  }
+
+  return null;
+}
+
+function evaluateDealBrainSourceLocalityEligibility(
+  source: DealSourceRegistryRow,
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainSourceLocalityEligibility {
+  const sourceName = normalizeText(source.source_name);
+  const sourceUrl = normalizeText(source.source_url);
+  const sourceDomain = normalizeText(source.source_domain) || getHostnameFromUrlSafe(sourceUrl) || null;
+  const sourceScope = normalizeText(source.source_scope).toLowerCase();
+  const sourceState = normalizeStateNameOrAbbreviation(normalizeText(source.state)) || null;
+  const sourceCity = normalizeText(source.city) || null;
+  const sourcePlaceId = normalizeText(source.place_id) || null;
+  const sourceIdentityKey = createDealBrainSourceIdentityKey(source);
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: params.locationName,
+    latitude: params.latitude,
+    longitude: params.longitude,
+    radiusMiles: params.radiusMiles,
+  });
+  const requestedLatitude = Number.isFinite(params.latitude) ? Number(params.latitude) : null;
+  const requestedLongitude = Number.isFinite(params.longitude) ? Number(params.longitude) : null;
+  const requestedRadiusMiles = Number.isFinite(params.radiusMiles) ? Math.max(0, Number(params.radiusMiles)) : null;
+  const requestedState = normalizeStateNameOrAbbreviation(requestedLocality.requested_state_abbr) || "";
+
+  const sourceLatitude = getDealBrainSourceNumericValue(
+    source,
+    ["latitude", "lat", "store_latitude", "verified_latitude"],
+    ["latitude", "lat", "store_latitude", "verified_latitude"],
+  );
+  const sourceLongitude = getDealBrainSourceNumericValue(
+    source,
+    ["longitude", "lng", "lon", "store_longitude", "verified_longitude"],
+    ["longitude", "lng", "lon", "store_longitude", "verified_longitude"],
+  );
+
+  const localityBlockReasons: string[] = [];
+  const localityWarnings: string[] = [];
+
+  let computedDistanceMiles: number | null = null;
+  let insideRequestedRadius = false;
+  let canBeConsideredNearby = false;
+  let canBeConsideredLocal = false;
+  let requiresStoreLocationResolution = false;
+  let requiresRedeemableLocationVerification = false;
+
+  const hasRequestedCoordinates = requestedLatitude !== null && requestedLongitude !== null && requestedRadiusMiles !== null;
+  const hasSourceCoordinates = sourceLatitude !== null && sourceLongitude !== null;
+  const isCommissarySource = isCommissaryDealSource(source);
+  const sourceNameLower = sourceName.toLowerCase();
+  const sourceDomainLower = normalizeText(sourceDomain).toLowerCase();
+  const isKtaSource = sourceNameLower.includes("kta") || sourceDomainLower.includes("ktasuperstores.com");
+  const isOnlineScope = sourceScope === "online";
+
+  if (hasRequestedCoordinates && hasSourceCoordinates) {
+    const distance = calculateDealBrainDistanceMiles(
+      Number(requestedLatitude),
+      Number(requestedLongitude),
+      Number(sourceLatitude),
+      Number(sourceLongitude),
+    );
+    if (Number.isFinite(distance)) {
+      computedDistanceMiles = Number(distance.toFixed(2));
+      if (distance <= Number(requestedRadiusMiles)) {
+        insideRequestedRadius = true;
+        canBeConsideredNearby = true;
+        canBeConsideredLocal = true;
+      } else {
+        localityBlockReasons.push("source_outside_requested_radius");
+        requiresRedeemableLocationVerification = true;
+      }
+    } else {
+      localityBlockReasons.push("unable_to_compute_source_distance");
+      requiresStoreLocationResolution = true;
+      requiresRedeemableLocationVerification = true;
+    }
+  } else {
+    if (!hasRequestedCoordinates) {
+      localityWarnings.push("missing_request_coordinates_for_locality_gate");
+    }
+
+    if (["state", "city", "specific_store", "brand_or_chain"].includes(sourceScope)) {
+      localityBlockReasons.push("source_coordinates_missing_for_locality_scope");
+      requiresStoreLocationResolution = true;
+      requiresRedeemableLocationVerification = true;
+    }
+
+    if (sourceScope === "national") {
+      localityWarnings.push("national_source_not_nearby_without_redeemable_location");
+      requiresRedeemableLocationVerification = true;
+    }
+
+    if (sourceScope === "online") {
+      localityWarnings.push("online_scope_not_nearby_by_default");
+    }
+  }
+
+  if (sourceScope === "state" && requestedState && sourceState && sourceState !== requestedState) {
+    canBeConsideredNearby = false;
+    canBeConsideredLocal = false;
+    localityBlockReasons.push("source_state_mismatch_requested_state");
+    requiresRedeemableLocationVerification = true;
+  }
+
+  if (sourceScope === "state" && requestedState && sourceState && sourceState === requestedState && !insideRequestedRadius) {
+    localityWarnings.push("state_match_without_radius_verification");
+    requiresStoreLocationResolution = true;
+    requiresRedeemableLocationVerification = true;
+  }
+
+  if (isKtaSource && !insideRequestedRadius) {
+    canBeConsideredNearby = false;
+    canBeConsideredLocal = false;
+    requiresStoreLocationResolution = true;
+    requiresRedeemableLocationVerification = true;
+    localityBlockReasons.push("kta_requires_redeemable_location_inside_radius");
+    localityWarnings.push("kta_not_nearby_without_verified_redeemable_location");
+  }
+
+  if (isCommissarySource && !insideRequestedRadius) {
+    canBeConsideredNearby = false;
+    canBeConsideredLocal = false;
+    requiresStoreLocationResolution = true;
+    requiresRedeemableLocationVerification = true;
+    localityWarnings.push("commissary_requires_local_store_selection_or_verification");
+  }
+
+  if (isOnlineScope) {
+    canBeConsideredNearby = false;
+    canBeConsideredLocal = false;
+  }
+
+  return {
+    source_identity_key: sourceIdentityKey,
+    source_name: sourceName,
+    source_url: sourceUrl,
+    source_domain: sourceDomain,
+    locality_checked: true,
+    requested_latitude: requestedLatitude,
+    requested_longitude: requestedLongitude,
+    requested_radius_miles: requestedRadiusMiles,
+    source_scope: sourceScope || null,
+    source_state: sourceState,
+    source_city: sourceCity,
+    source_place_id: sourcePlaceId,
+    source_latitude: sourceLatitude,
+    source_longitude: sourceLongitude,
+    computed_distance_miles: computedDistanceMiles,
+    inside_requested_radius: insideRequestedRadius,
+    can_be_considered_nearby: canBeConsideredNearby,
+    can_be_considered_local: canBeConsideredLocal,
+    requires_store_location_resolution: requiresStoreLocationResolution,
+    requires_redeemable_location_verification: requiresRedeemableLocationVerification,
+    locality_block_reasons: Array.from(new Set(localityBlockReasons)),
+    locality_warnings: Array.from(new Set(localityWarnings)),
+    safe_for_preview_parser: true,
+    safe_for_controlled_extraction: canBeConsideredLocal && insideRequestedRadius && !requiresRedeemableLocationVerification,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function evaluateDealBrainSourceLocalityEligibilities(
+  sources: DealSourceRegistryRow[],
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainSourceLocalityEligibility[] {
+  const safeSources = Array.isArray(sources) ? sources : [];
+  return safeSources.map((source) => evaluateDealBrainSourceLocalityEligibility(source, params));
+}
+
+function summarizeDealBrainSourceLocalityEligibilities(
+  eligibilities: ShelfProofDealBrainSourceLocalityEligibility[],
+): Record<string, unknown> {
+  const safeEligibilities = Array.isArray(eligibilities) ? eligibilities : [];
+  const insideRadiusCount = safeEligibilities.filter((item) => item.inside_requested_radius).length;
+  const outsideRadiusCount = safeEligibilities.filter((item) =>
+    item.computed_distance_miles !== null && !item.inside_requested_radius
+  ).length;
+  const unresolvedLocationCount = safeEligibilities.filter((item) => item.computed_distance_miles === null).length;
+  const requiresStoreLocationResolutionCount = safeEligibilities.filter((item) => item.requires_store_location_resolution).length;
+  const requiresRedeemableLocationVerificationCount = safeEligibilities.filter((item) =>
+    item.requires_redeemable_location_verification
+  ).length;
+  const canBeConsideredNearbyCount = safeEligibilities.filter((item) => item.can_be_considered_nearby).length;
+  const canBeConsideredLocalCount = safeEligibilities.filter((item) => item.can_be_considered_local).length;
+  const ktaSourceCount = safeEligibilities.filter((item) => item.source_name.toLowerCase().includes("kta")).length;
+  const ktaNearbyCount = safeEligibilities.filter((item) =>
+    item.source_name.toLowerCase().includes("kta") && item.can_be_considered_nearby
+  ).length;
+  const commissarySourceCount = safeEligibilities.filter((item) =>
+    item.source_name.toLowerCase().includes("deca") || item.source_domain?.includes("commissaries.com")
+  ).length;
+  const commissaryRequiresStoreVerificationCount = safeEligibilities.filter((item) =>
+    (item.source_name.toLowerCase().includes("deca") || item.source_domain?.includes("commissaries.com")) &&
+    item.requires_store_location_resolution
+  ).length;
+  const topSources = safeEligibilities.slice(0, 10).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    source_scope: item.source_scope,
+    source_state: item.source_state,
+    computed_distance_miles: item.computed_distance_miles,
+    inside_requested_radius: item.inside_requested_radius,
+    can_be_considered_nearby: item.can_be_considered_nearby,
+    requires_redeemable_location_verification: item.requires_redeemable_location_verification,
+    locality_block_reasons: item.locality_block_reasons,
+    locality_warnings: item.locality_warnings,
+  }));
+
+  return {
+    total_sources_checked: safeEligibilities.length,
+    inside_radius_count: insideRadiusCount,
+    outside_radius_count: outsideRadiusCount,
+    unresolved_location_count: unresolvedLocationCount,
+    requires_store_location_resolution_count: requiresStoreLocationResolutionCount,
+    requires_redeemable_location_verification_count: requiresRedeemableLocationVerificationCount,
+    can_be_considered_nearby_count: canBeConsideredNearbyCount,
+    can_be_considered_local_count: canBeConsideredLocalCount,
+    kta_source_count: ktaSourceCount,
+    kta_nearby_count: ktaNearbyCount,
+    commissary_source_count: commissarySourceCount,
+    commissary_requires_store_verification_count: commissaryRequiresStoreVerificationCount,
+    top_sources: topSources,
+  };
+}
+
+function planTrustedDealSourcesForDealBrain(
+  trustedSources: DealSourceRegistryRow[],
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainSourcePlan[] {
+  if (!Array.isArray(trustedSources) || trustedSources.length === 0) {
+    return [];
+  }
+
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: params.locationName,
+    latitude: params.latitude,
+    longitude: params.longitude,
+    radiusMiles: params.radiusMiles,
+  });
+
+  const requestedCountry = requestedLocality.requested_country ? "US" : "US";
+  const requestedState = normalizeStateNameOrAbbreviation(requestedLocality.requested_state_abbr || "") || "";
+  const requestedCity = normalizeText(requestedLocality.requested_city).toLowerCase();
+  const categoryContext = normalizeText(params.dealCategories.join(" "));
+  const queryContext = normalizeText(`${params.searchTerm} ${params.locationName}`);
+  const commissaryRelevant = isCommissaryRelevantCategory(categoryContext, queryContext);
+  const contextText = `${categoryContext} ${queryContext}`.toLowerCase();
+  const hasCommissaryContextSignal = /(commissary|deca|defense commissary agency|mycommissary|military commissary)/i
+    .test(contextText);
+  const localityEligibilityMap = new Map<string, ShelfProofDealBrainSourceLocalityEligibility>();
+  const safeLocalityEligibilities = Array.isArray(params.trustedSourceLocalityEligibilities)
+    ? params.trustedSourceLocalityEligibilities
+    : [];
+  for (const item of safeLocalityEligibilities) {
+    localityEligibilityMap.set(item.source_identity_key, item);
+  }
+
+  const weightedPlans = trustedSources.map((source, index) => {
+    const reasons: string[] = [];
+    const warnings: string[] = [];
+    const isActive = source.is_active !== false;
+    const crawlAllowed = source.crawl_allowed !== false;
+    const isOfficial = source.is_official_source === true;
+    const scope = normalizeText(source.source_scope).toLowerCase();
+    const sourceType = normalizeText(source.source_type).toLowerCase();
+    const sourceCountry = normalizeText(source.country).toUpperCase();
+    const sourceState = normalizeStateNameOrAbbreviation(normalizeText(source.state)) || "";
+    const sourceCity = normalizeText(source.city).toLowerCase();
+    const sourceTrust = Number.isFinite(Number(source.trust_score)) ? Number(source.trust_score) : 0;
+    const sourceSuccessCount = Number.isFinite(Number(source.success_count)) ? Number(source.success_count) : 0;
+    const sourceFailureCount = Number.isFinite(Number(source.failure_count)) ? Number(source.failure_count) : 0;
+    const isCommissary = isCommissaryDealSource(source);
+    const localityEligibility = localityEligibilityMap.get(createDealBrainSourceIdentityKey(source));
+
+    let priority = sourceTrust * 100;
+    let localityMatch: ShelfProofDealBrainSourcePlan["locality_match"] = "unknown";
+
+    if (isOfficial) {
+      priority += 20;
+      reasons.push("official_source");
+    }
+
+    if (scope === "city") {
+      localityMatch = "city";
+      if (requestedCity && sourceCity && requestedCity === sourceCity) {
+        priority += 22;
+        reasons.push("city_scope_match");
+      }
+    } else if (scope === "state") {
+      localityMatch = "state";
+      if (requestedState && sourceState && requestedState === sourceState) {
+        priority += 20;
+        reasons.push("state_scope_match");
+      }
+    } else if (scope === "national") {
+      localityMatch = "national";
+      if (!sourceCountry || sourceCountry === requestedCountry) {
+        priority += 10;
+        reasons.push("national_scope_match");
+      }
+    } else if (scope === "online") {
+      localityMatch = "online";
+      priority += 6;
+      reasons.push("online_scope_consideration");
+    } else if (scope === "brand_or_chain") {
+      localityMatch = "brand_or_chain";
+      if (normalizeText(source.brand_name) || normalizeText(source.store_chain)) {
+        priority += 8;
+        reasons.push("brand_or_chain_context_available");
+      }
+    } else if (scope === "specific_store") {
+      localityMatch = "brand_or_chain";
+      if (normalizeText(source.store_name) || normalizeText(source.store_chain)) {
+        priority += 12;
+        reasons.push("specific_store_context_available");
+      }
+    }
+
+    if (["weekly_ad", "warehouse_savings", "promotion_page", "sale_page", "coupon_page", "restaurant_specials"].includes(sourceType)) {
+      priority += 8;
+      reasons.push("preferred_source_type");
+    }
+
+    if (sourceSuccessCount > 0) {
+      priority += Math.min(10, sourceSuccessCount);
+      reasons.push("historical_success_signal");
+    }
+
+    if (isCommissary) {
+      priority += 35;
+      reasons.push("commissary_priority_source");
+
+      const metadata = source.metadata && typeof source.metadata === "object"
+        ? source.metadata
+        : null;
+      const priorityDomain = metadata
+        ? normalizeText((metadata as Record<string, unknown>).priority_domain).toLowerCase()
+        : "";
+
+      if (priorityDomain === "military_commissary") {
+        priority += 12;
+        reasons.push("military_commissary_registry_match");
+      }
+
+      if (commissaryRelevant) {
+        priority += 25;
+        reasons.push("commissary_relevant_category");
+      }
+
+      if (hasCommissaryContextSignal) {
+        priority += 20;
+        reasons.push("commissary_context_signal");
+      }
+
+      reasons.push("requires_local_commissary_store_verification");
+    }
+
+    if (localityEligibility) {
+      if (localityEligibility.can_be_considered_local) {
+        priority += 14;
+        reasons.push("locality_eligibility_passed");
+      } else {
+        priority -= 18;
+        reasons.push("locality_eligibility_requires_redeemable_location_verification");
+      }
+
+      if (localityEligibility.requires_redeemable_location_verification) {
+        warnings.push("source_not_verified_inside_requested_radius");
+      }
+      if (localityEligibility.requires_store_location_resolution) {
+        warnings.push("store_location_resolution_required_before_local_promotion");
+      }
+      if (!localityEligibility.inside_requested_radius && localityEligibility.computed_distance_miles !== null) {
+        warnings.push("source_computed_outside_requested_radius");
+      }
+    }
+
+    if (source.requires_js) {
+      warnings.push("requires_js_rendering");
+    }
+
+    if (source.requires_ocr) {
+      warnings.push("requires_ocr_processing");
+    }
+
+    if (scope === "national") {
+      warnings.push("national_source_requires_local_verification");
+    }
+
+    if (scope === "online") {
+      warnings.push("online_source_requires_local_verification");
+    }
+
+    if (sourceTrust < 0.6) {
+      warnings.push("low_trust_score");
+    }
+
+    if (sourceFailureCount > sourceSuccessCount) {
+      warnings.push("failure_rate_exceeds_success");
+    }
+
+    if (isCommissary) {
+      warnings.push("commissary_store_or_account_context_required");
+    }
+
+    let categoryMatch: ShelfProofDealBrainSourcePlan["category_match"] = "unknown";
+    if (isCommissary && commissaryRelevant) {
+      categoryMatch = "strong";
+    } else if (["weekly_ad", "warehouse_savings", "promotion_page", "sale_page", "coupon_page", "restaurant_specials"].includes(sourceType)) {
+      categoryMatch = "weak";
+    }
+
+    let plannedAction: ShelfProofDealBrainSourcePlan["planned_action"] = "consider";
+    if (!isActive || !crawlAllowed) {
+      plannedAction = "skip";
+      reasons.push("inactive_or_crawl_disallowed");
+      priority = -100;
+    } else if (
+      isCommissary && (commissaryRelevant || hasCommissaryContextSignal)
+    ) {
+      plannedAction = localityEligibility?.can_be_considered_local ? "preferred" : "consider";
+      if (!localityEligibility?.can_be_considered_local) {
+        reasons.push("commissary_requires_resolved_local_store_before_preferred");
+      }
+    } else if (
+      isOfficial &&
+      (localityMatch === "city" || localityMatch === "state" || priority >= 120) &&
+      (localityEligibility?.can_be_considered_local ?? false)
+    ) {
+      plannedAction = "preferred";
+    } else if (
+      isOfficial &&
+      (localityMatch === "city" || localityMatch === "state") &&
+      localityEligibility &&
+      !localityEligibility.can_be_considered_local
+    ) {
+      reasons.push("local_scope_requires_radius_verified_redeemable_location");
+    }
+
+    const requiresSpecialHandling = Boolean(
+      source.requires_js ||
+      source.requires_ocr ||
+      isCommissary ||
+      scope === "national" ||
+      scope === "online",
+    );
+
+    const plan: ShelfProofDealBrainSourcePlan = {
+      source,
+      priority,
+      reasons,
+      warnings,
+      planned_action: plannedAction,
+      locality_match: localityMatch,
+      category_match: categoryMatch,
+      requires_special_handling: requiresSpecialHandling,
+      is_commissary_source: isCommissary,
+    };
+
+    return {
+      plan,
+      index,
+    };
+  });
+
+  return weightedPlans
+    .sort((a, b) => {
+      if (b.plan.priority !== a.plan.priority) return b.plan.priority - a.plan.priority;
+      const aName = normalizeText(a.plan.source.source_name).toLowerCase();
+      const bName = normalizeText(b.plan.source.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+      return a.index - b.index;
+    })
+    .map((entry) => entry.plan);
+}
+
+function summarizeDealBrainSourcePlans(
+  plans: ShelfProofDealBrainSourcePlan[],
+  localityEligibilities?: ShelfProofDealBrainSourceLocalityEligibility[],
+): Record<string, unknown> {
+  const safePlans = Array.isArray(plans) ? plans : [];
+  const safeLocalities = Array.isArray(localityEligibilities) ? localityEligibilities : [];
+  const preferredCount = safePlans.filter((plan) => plan.planned_action === "preferred").length;
+  const considerCount = safePlans.filter((plan) => plan.planned_action === "consider").length;
+  const skipCount = safePlans.filter((plan) => plan.planned_action === "skip").length;
+  const commissarySourceCount = safePlans.filter((plan) => plan.is_commissary_source).length;
+  const commissaryPreferredCount = safePlans.filter((plan) => plan.is_commissary_source && plan.planned_action === "preferred")
+    .length;
+  const requiresJsCount = safePlans.filter((plan) => Boolean(plan.source.requires_js)).length;
+  const requiresOcrCount = safePlans.filter((plan) => Boolean(plan.source.requires_ocr)).length;
+  const nationalCount = safePlans.filter((plan) => normalizeText(plan.source.source_scope).toLowerCase() === "national").length;
+  const stateCount = safePlans.filter((plan) => normalizeText(plan.source.source_scope).toLowerCase() === "state").length;
+  const cityCount = safePlans.filter((plan) => normalizeText(plan.source.source_scope).toLowerCase() === "city").length;
+  const onlineCount = safePlans.filter((plan) => normalizeText(plan.source.source_scope).toLowerCase() === "online").length;
+  const nearbyEligibleCount = safeLocalities.filter((item) => item.can_be_considered_nearby).length;
+  const localEligibleCount = safeLocalities.filter((item) => item.can_be_considered_local).length;
+  const localityVerificationRequiredCount = safeLocalities.filter((item) => item.requires_redeemable_location_verification)
+    .length;
+
+  const sourceTypeCounts = safePlans.reduce<Record<string, number>>((acc, plan) => {
+    const sourceType = normalizeText(plan.source.source_type).toLowerCase() || "unknown";
+    acc[sourceType] = (acc[sourceType] || 0) + 1;
+    return acc;
+  }, {});
+
+  const topSources = safePlans.slice(0, 10).map((plan) => ({
+    source_name: plan.source.source_name,
+    priority: plan.priority,
+    planned_action: plan.planned_action,
+    is_commissary_source: plan.is_commissary_source,
+    warnings: plan.warnings,
+  }));
+
+  return {
+    total_sources: safePlans.length,
+    preferred_count: preferredCount,
+    consider_count: considerCount,
+    skip_count: skipCount,
+    commissary_source_count: commissarySourceCount,
+    commissary_preferred_count: commissaryPreferredCount,
+    requires_js_count: requiresJsCount,
+    requires_ocr_count: requiresOcrCount,
+    national_count: nationalCount,
+    state_count: stateCount,
+    city_count: cityCount,
+    online_count: onlineCount,
+    nearby_eligible_count: nearbyEligibleCount,
+    local_eligible_count: localEligibleCount,
+    locality_verification_required_count: localityVerificationRequiredCount,
+    source_type_counts: sourceTypeCounts,
+    top_sources: topSources,
+  };
+}
+
+function evaluateDealBrainSourceExecutionGuard(
+  plan: ShelfProofDealBrainSourcePlan,
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainExecutionDecision {
+  const source = plan.source;
+  const requiredVerifications: string[] = [];
+  const blockReasons: string[] = [];
+  const warnings = [...plan.warnings];
+  const isActive = source.is_active !== false;
+  const crawlAllowed = source.crawl_allowed !== false;
+  const hasSourceUrl = Boolean(normalizeText(source.source_url));
+  const isOfficial = source.is_official_source === true;
+  const scope = normalizeText(source.source_scope).toLowerCase();
+  const sourceType = normalizeText(source.source_type).toLowerCase();
+  const extractionMode = normalizeText(source.extraction_mode || "html").toLowerCase();
+  const trustScore = Number.isFinite(Number(source.trust_score)) ? Number(source.trust_score) : 0;
+  const successCount = Number.isFinite(Number(source.success_count)) ? Number(source.success_count) : 0;
+  const failureCount = Number.isFinite(Number(source.failure_count)) ? Number(source.failure_count) : 0;
+  const notes = normalizeText(source.notes).toLowerCase();
+  const sourceUrl = normalizeText(source.source_url).toLowerCase();
+  const sourceName = normalizeText(source.source_name).toLowerCase();
+  const isCommissary = plan.is_commissary_source;
+  const localityEligibilityMap = new Map<string, ShelfProofDealBrainSourceLocalityEligibility>();
+  const safeLocalityEligibilities = Array.isArray(params.trustedSourceLocalityEligibilities)
+    ? params.trustedSourceLocalityEligibilities
+    : [];
+  for (const item of safeLocalityEligibilities) {
+    localityEligibilityMap.set(item.source_identity_key, item);
+  }
+  const localityEligibility = localityEligibilityMap.get(createDealBrainSourceIdentityKey(source)) || null;
+
+  const supportedScopes = ["national", "state", "city", "online", "brand_or_chain", "specific_store"];
+  const supportedSourceTypes = [
+    "weekly_ad",
+    "coupon_page",
+    "sale_page",
+    "clearance_page",
+    "local_ad",
+    "warehouse_savings",
+    "restaurant_specials",
+    "promotion_page",
+    "retailer_homepage",
+    "other",
+  ];
+  const supportedExtractionModes = ["html", "text", "pdf", "image", "ocr", "manual", "unknown"];
+
+  if (!isActive) {
+    blockReasons.push("inactive_source");
+  }
+  if (!crawlAllowed) {
+    blockReasons.push("crawl_disallowed");
+  }
+  if (!hasSourceUrl) {
+    blockReasons.push("missing_source_url");
+  }
+  if (plan.planned_action === "skip") {
+    blockReasons.push("planner_marked_skip");
+  }
+  if (!supportedScopes.includes(scope)) {
+    blockReasons.push("unsupported_source_scope");
+  }
+  if (!supportedSourceTypes.includes(sourceType)) {
+    blockReasons.push("unsupported_source_type");
+  }
+  if (!supportedExtractionModes.includes(extractionMode)) {
+    blockReasons.push("unsupported_extraction_mode");
+  }
+  if (trustScore < 0.4 && !isOfficial) {
+    blockReasons.push("trust_too_low_and_not_official");
+  }
+
+  const mentionsLocationVerification =
+    /(location|selected store|local applicability|participating stores|pickup|delivery|warehouse|store context|location-specific|selected commissary)/i
+      .test(notes);
+  const localityRequired =
+    ["national", "state", "city", "online"].includes(scope) ||
+    isCommissary ||
+    mentionsLocationVerification;
+  if (localityRequired) {
+    requiredVerifications.push("locality_verification_required");
+  }
+
+  const contextText = `${normalizeText(params.locationName)} ${normalizeText(params.searchTerm)} ${normalizeText(params.dealCategories.join(" "))}`
+    .toLowerCase();
+  const hasCommissaryContextSignal = /(commissary|deca|defense commissary agency|mycommissary|military commissary)/i
+    .test(contextText);
+
+  const mentionsStoreContext =
+    /(selected store|commissary store|warehouse|pickup|delivery|location-specific pricing|store locator|my-store)/i.test(notes) ||
+    /(my-store|store-locator|shop\.commissaries\.com\/)/i.test(sourceUrl);
+  const storeContextRequired =
+    isCommissary ||
+    scope === "specific_store" ||
+    (scope === "national" && Boolean(normalizeText(source.brand_name) || normalizeText(source.store_chain))) ||
+    (Boolean(source.requires_js) && (isCommissary || hasCommissaryContextSignal)) ||
+    mentionsStoreContext;
+  if (storeContextRequired) {
+    requiredVerifications.push("store_context_required");
+  }
+
+  const mentionsAccountEligibility = /(coupon|rewards|account|eligibility|membership|login|card)/i.test(notes);
+  const isDecaCouponOrRewards =
+    sourceName.includes("deca digital coupons") ||
+    sourceName.includes("deca rewards card") ||
+    sourceType === "coupon_page";
+  const hasCommissaryCouponPath =
+    sourceUrl.includes("shop.commissaries.com") &&
+    (sourceUrl.includes("coupon") || sourceUrl.includes("digital-coupons") || sourceUrl.includes("shop"));
+  const isCostcoWarehouseSavings =
+    sourceName.includes("costco warehouse savings") ||
+    sourceType === "warehouse_savings";
+  const accountOrEligibilityContextRequired =
+    isDecaCouponOrRewards ||
+    mentionsAccountEligibility ||
+    hasCommissaryCouponPath ||
+    isCostcoWarehouseSavings;
+  if (accountOrEligibilityContextRequired) {
+    requiredVerifications.push("account_or_eligibility_context_required");
+  }
+
+  if (isCommissary) {
+    requiredVerifications.push("commissary_requires_local_store_selection");
+    requiredVerifications.push("deca_source_requires_local_applicability_verification");
+    warnings.push("commissary_source_requires_store_context_before_user_visible_results");
+  }
+  if (isCommissary && accountOrEligibilityContextRequired) {
+    requiredVerifications.push("deca_coupon_or_rewards_requires_eligibility_context");
+  }
+
+  if (localityEligibility) {
+    if (!localityEligibility.can_be_considered_nearby) {
+      warnings.push("source_not_eligible_as_nearby_without_location_resolution");
+    }
+    if (localityEligibility.requires_redeemable_location_verification) {
+      requiredVerifications.push("redeemable_location_verification_required");
+      requiredVerifications.push("source_location_must_be_inside_selected_radius");
+      warnings.push("source_not_verified_inside_requested_radius");
+    }
+    if (localityEligibility.requires_store_location_resolution) {
+      requiredVerifications.push("store_location_resolution_required");
+    }
+  }
+
+  if (Boolean(source.requires_js)) {
+    warnings.push("requires_js_execution_path");
+  }
+  if (Boolean(source.requires_ocr)) {
+    warnings.push("requires_ocr_execution_path");
+  }
+  if (scope === "national") {
+    warnings.push("national_source_requires_local_applicability_check");
+  }
+  if (scope === "online") {
+    warnings.push("online_scope_not_local_without_verification");
+  }
+  if (failureCount > successCount) {
+    warnings.push("historical_failures_exceed_successes");
+  }
+
+  const isBlocked = blockReasons.length > 0;
+  const trustAcceptableOrOfficial = trustScore >= 0.6 || isOfficial;
+  const safeForFutureFetch =
+    !isBlocked &&
+    isActive &&
+    crawlAllowed &&
+    hasSourceUrl &&
+    plan.planned_action !== "skip" &&
+    trustAcceptableOrOfficial &&
+    supportedExtractionModes.includes(extractionMode);
+
+  let executionMode: ShelfProofDealBrainExecutionDecision["execution_mode"] = "blocked";
+  if (!isBlocked) {
+    if (sourceType === "retailer_homepage" || sourceType === "other") {
+      executionMode = "metadata_only";
+    } else if (Boolean(source.requires_js)) {
+      executionMode = "js_required_later";
+    } else if (Boolean(source.requires_ocr) && !Boolean(source.requires_js)) {
+      executionMode = "ocr_fetch_later";
+    } else if (extractionMode === "html" || extractionMode === "text") {
+      executionMode = "html_fetch_later";
+    } else {
+      executionMode = "manual_review";
+    }
+
+    if (!safeForFutureFetch) {
+      executionMode = "manual_review";
+    }
+  }
+
+  return {
+    plan,
+    can_execute_now: false,
+    execution_mode: executionMode,
+    required_verifications: Array.from(new Set(requiredVerifications)),
+    block_reasons: Array.from(new Set(blockReasons)),
+    warnings: Array.from(new Set(warnings)),
+    locality_required: localityRequired,
+    store_context_required: storeContextRequired,
+    account_or_eligibility_context_required: accountOrEligibilityContextRequired,
+    safe_for_future_fetch: safeForFutureFetch,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function evaluateDealBrainSourceExecutionGuards(
+  plans: ShelfProofDealBrainSourcePlan[],
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainExecutionDecision[] {
+  const safePlans = Array.isArray(plans) ? plans : [];
+  const commissaryRelevant = isCommissaryRelevantCategory(
+    normalizeText(params.dealCategories.join(" ")),
+    normalizeText(`${params.searchTerm} ${params.locationName}`),
+  );
+
+  return safePlans
+    .map((plan, index) => ({
+      decision: evaluateDealBrainSourceExecutionGuard(plan, params),
+      index,
+    }))
+    .sort((a, b) => {
+      const aSafe = a.decision.safe_for_future_fetch ? 1 : 0;
+      const bSafe = b.decision.safe_for_future_fetch ? 1 : 0;
+      if (bSafe !== aSafe) return bSafe - aSafe;
+
+      const aCommissary = a.decision.plan.is_commissary_source ? 1 : 0;
+      const bCommissary = b.decision.plan.is_commissary_source ? 1 : 0;
+      if (commissaryRelevant && bCommissary !== aCommissary) return bCommissary - aCommissary;
+
+      if (b.decision.plan.priority !== a.decision.plan.priority) {
+        return b.decision.plan.priority - a.decision.plan.priority;
+      }
+
+      return a.index - b.index;
+    })
+    .map((entry) => entry.decision);
+}
+
+function summarizeDealBrainExecutionDecisions(
+  decisions: ShelfProofDealBrainExecutionDecision[],
+  localityEligibilities?: ShelfProofDealBrainSourceLocalityEligibility[],
+): Record<string, unknown> {
+  const safeDecisions = Array.isArray(decisions) ? decisions : [];
+  const safeLocalities = Array.isArray(localityEligibilities) ? localityEligibilities : [];
+  const safeForFutureFetchCount = safeDecisions.filter((decision) => decision.safe_for_future_fetch).length;
+  const blockedCount = safeDecisions.filter((decision) => decision.execution_mode === "blocked").length;
+  const manualReviewCount = safeDecisions.filter((decision) => decision.execution_mode === "manual_review").length;
+  const jsRequiredCount = safeDecisions.filter((decision) => decision.execution_mode === "js_required_later").length;
+  const ocrRequiredCount = safeDecisions.filter((decision) => decision.execution_mode === "ocr_fetch_later").length;
+  const localityRequiredCount = safeDecisions.filter((decision) => decision.locality_required).length;
+  const storeContextRequiredCount = safeDecisions.filter((decision) => decision.store_context_required).length;
+  const accountOrEligibilityContextRequiredCount = safeDecisions.filter((decision) => decision.account_or_eligibility_context_required)
+    .length;
+  const commissaryDecisionCount = safeDecisions.filter((decision) => decision.plan.is_commissary_source).length;
+  const commissaryStoreContextRequiredCount = safeDecisions.filter((decision) =>
+    decision.plan.is_commissary_source && decision.store_context_required
+  ).length;
+  const safeForUserFacingResultsCount = safeDecisions.filter((decision) => decision.safe_for_user_facing_results).length;
+  const insideRadiusCount = safeLocalities.filter((item) => item.inside_requested_radius).length;
+  const unresolvedLocalityCount = safeLocalities.filter((item) => item.computed_distance_miles === null).length;
+  const localityVerificationRequiredCount = safeLocalities.filter((item) => item.requires_redeemable_location_verification)
+    .length;
+
+  const topDecisions = safeDecisions.slice(0, 10).map((decision) => ({
+    source_name: decision.plan.source.source_name,
+    planned_action: decision.plan.planned_action,
+    can_execute_now: decision.can_execute_now,
+    execution_mode: decision.execution_mode,
+    safe_for_future_fetch: decision.safe_for_future_fetch,
+    safe_for_user_facing_results: decision.safe_for_user_facing_results,
+    required_verifications: decision.required_verifications,
+    block_reasons: decision.block_reasons,
+    warnings: decision.warnings,
+  }));
+
+  return {
+    total_decisions: safeDecisions.length,
+    safe_for_future_fetch_count: safeForFutureFetchCount,
+    blocked_count: blockedCount,
+    manual_review_count: manualReviewCount,
+    js_required_count: jsRequiredCount,
+    ocr_required_count: ocrRequiredCount,
+    locality_required_count: localityRequiredCount,
+    store_context_required_count: storeContextRequiredCount,
+    account_or_eligibility_context_required_count: accountOrEligibilityContextRequiredCount,
+    commissary_decision_count: commissaryDecisionCount,
+    commissary_store_context_required_count: commissaryStoreContextRequiredCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    inside_radius_count: insideRadiusCount,
+    unresolved_locality_count: unresolvedLocalityCount,
+    locality_verification_required_count: localityVerificationRequiredCount,
+    top_decisions: topDecisions,
+  };
+}
+
+function createDealBrainDryRunFetchIntent(
+  decision: ShelfProofDealBrainExecutionDecision,
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainDryRunFetchIntent {
+  const source = decision.plan.source;
+  const sourceUrl = normalizeText(source.source_url);
+  const scope = normalizeText(source.source_scope).toLowerCase();
+  const isCommissaryIntent = decision.plan.is_commissary_source;
+  const requiresLocalStoreBeforeUserFacing =
+    decision.locality_required ||
+    decision.store_context_required ||
+    isCommissaryIntent ||
+    ["national", "state", "city", "online"].includes(scope);
+
+  const contextText = `${normalizeText(params.searchTerm)} ${normalizeText(params.locationName)} ${normalizeText(params.dealCategories.join(" "))}`
+    .toLowerCase();
+  const hasCommissaryContext = /(commissary|deca|defense commissary agency|mycommissary|military commissary)/i
+    .test(contextText);
+
+  const safeForFutureTestFetch =
+    decision.safe_for_future_fetch &&
+    decision.can_execute_now &&
+    decision.execution_mode !== "blocked" &&
+    Boolean(sourceUrl) &&
+    decision.plan.planned_action !== "skip";
+
+  const mergedVerificationGates = Array.from(new Set([
+    ...decision.required_verifications,
+    ...(hasCommissaryContext && isCommissaryIntent ? ["commissary_context_present"] : []),
+  ]));
+
+  return {
+    decision,
+    source_name: source.source_name,
+    source_url: sourceUrl,
+    source_domain: source.source_domain || null,
+    planned_execution_mode: decision.execution_mode,
+    priority: decision.plan.priority,
+    dry_run_only: true,
+    would_fetch: false,
+    would_extract: false,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    verification_gates: mergedVerificationGates,
+    blocked_by: [...decision.block_reasons],
+    warnings: [...decision.warnings],
+    is_commissary_intent: isCommissaryIntent,
+    requires_local_store_before_user_facing: requiresLocalStoreBeforeUserFacing,
+    safe_for_future_test_fetch: safeForFutureTestFetch,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function createDealBrainDryRunFetchIntents(
+  decisions: ShelfProofDealBrainExecutionDecision[],
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainDryRunFetchIntent[] {
+  const safeDecisions = Array.isArray(decisions) ? decisions : [];
+  const commissaryRelevant = isCommissaryRelevantCategory(
+    normalizeText(params.dealCategories.join(" ")),
+    normalizeText(`${params.searchTerm} ${params.locationName}`),
+  );
+
+  return safeDecisions
+    .map((decision, index) => ({
+      intent: createDealBrainDryRunFetchIntent(decision, params),
+      index,
+    }))
+    .sort((a, b) => {
+      const aSafe = a.intent.safe_for_future_test_fetch ? 1 : 0;
+      const bSafe = b.intent.safe_for_future_test_fetch ? 1 : 0;
+      if (bSafe !== aSafe) return bSafe - aSafe;
+
+      const aCommissary = a.intent.is_commissary_intent ? 1 : 0;
+      const bCommissary = b.intent.is_commissary_intent ? 1 : 0;
+      if (commissaryRelevant && bCommissary !== aCommissary) return bCommissary - aCommissary;
+
+      if (b.intent.priority !== a.intent.priority) return b.intent.priority - a.intent.priority;
+
+      const aName = normalizeText(a.intent.source_name).toLowerCase();
+      const bName = normalizeText(b.intent.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+
+      return a.index - b.index;
+    })
+    .map((entry) => entry.intent);
+}
+
+function summarizeDealBrainDryRunFetchIntents(
+  intents: ShelfProofDealBrainDryRunFetchIntent[],
+): Record<string, unknown> {
+  const safeIntents = Array.isArray(intents) ? intents : [];
+  const safeForFutureTestFetchCount = safeIntents.filter((intent) => intent.safe_for_future_test_fetch).length;
+  const blockedCount = safeIntents.filter((intent) => intent.planned_execution_mode === "blocked").length;
+  const metadataOnlyCount = safeIntents.filter((intent) => intent.planned_execution_mode === "metadata_only").length;
+  const htmlFetchLaterCount = safeIntents.filter((intent) => intent.planned_execution_mode === "html_fetch_later").length;
+  const ocrFetchLaterCount = safeIntents.filter((intent) => intent.planned_execution_mode === "ocr_fetch_later").length;
+  const jsRequiredLaterCount = safeIntents.filter((intent) => intent.planned_execution_mode === "js_required_later").length;
+  const manualReviewCount = safeIntents.filter((intent) => intent.planned_execution_mode === "manual_review").length;
+  const commissaryIntentCount = safeIntents.filter((intent) => intent.is_commissary_intent).length;
+  const commissaryRequiresLocalStoreCount = safeIntents.filter((intent) =>
+    intent.is_commissary_intent && intent.requires_local_store_before_user_facing
+  ).length;
+  const wouldFetchCount = safeIntents.filter((intent) => intent.would_fetch).length;
+  const wouldExtractCount = safeIntents.filter((intent) => intent.would_extract).length;
+  const wouldCallAiCount = safeIntents.filter((intent) => intent.would_call_ai).length;
+  const wouldWriteCacheCount = safeIntents.filter((intent) => intent.would_write_cache).length;
+  const wouldReturnToAppCount = safeIntents.filter((intent) => intent.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safeIntents.filter((intent) => intent.safe_for_user_facing_results).length;
+
+  const topIntents = safeIntents.slice(0, 10).map((intent) => ({
+    source_name: intent.source_name,
+    planned_execution_mode: intent.planned_execution_mode,
+    priority: intent.priority,
+    safe_for_future_test_fetch: intent.safe_for_future_test_fetch,
+    is_commissary_intent: intent.is_commissary_intent,
+    requires_local_store_before_user_facing: intent.requires_local_store_before_user_facing,
+    verification_gates: intent.verification_gates,
+    blocked_by: intent.blocked_by,
+    warnings: intent.warnings,
+  }));
+
+  return {
+    total_intents: safeIntents.length,
+    safe_for_future_test_fetch_count: safeForFutureTestFetchCount,
+    blocked_count: blockedCount,
+    metadata_only_count: metadataOnlyCount,
+    html_fetch_later_count: htmlFetchLaterCount,
+    ocr_fetch_later_count: ocrFetchLaterCount,
+    js_required_later_count: jsRequiredLaterCount,
+    manual_review_count: manualReviewCount,
+    commissary_intent_count: commissaryIntentCount,
+    commissary_requires_local_store_count: commissaryRequiresLocalStoreCount,
+    would_fetch_count: wouldFetchCount,
+    would_extract_count: wouldExtractCount,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    top_intents: topIntents,
+  };
+}
+
+function evaluateDealBrainTestFetchEligibility(
+  intent: ShelfProofDealBrainDryRunFetchIntent,
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainTestFetchEligibility {
+  const source = intent.decision.plan.source;
+  const scope = normalizeText(source.source_scope).toLowerCase();
+  const sourceName = normalizeText(source.source_name).toLowerCase();
+  const sourceUrl = normalizeText(source.source_url).toLowerCase();
+  const notes = normalizeText(source.notes).toLowerCase();
+  const isOfficial = source.is_official_source === true;
+  const isActive = source.is_active !== false;
+  const crawlAllowed = source.crawl_allowed !== false;
+  const hasSourceUrl = Boolean(normalizeText(source.source_url));
+  const hasHardBlock = intent.blocked_by.length > 0 || intent.decision.plan.planned_action === "skip" ||
+    intent.planned_execution_mode === "blocked";
+  const requiresJs = Boolean(source.requires_js) || intent.planned_execution_mode === "js_required_later";
+  const hasCouponRewardsAccountSignal =
+    /(coupon|coupons|rewards|account|eligibility|membership|login|card)/i.test(notes) ||
+    sourceName.includes("deca digital coupons") ||
+    sourceName.includes("deca rewards card") ||
+    sourceUrl.includes("digital-coupons") ||
+    (sourceUrl.includes("shop.commissaries.com") && (sourceUrl.includes("shop") || sourceUrl.includes("coupon"))) ||
+    sourceName.includes("costco warehouse savings");
+
+  const isCommissaryCandidate = intent.is_commissary_intent;
+  const requiresLocalStoreContext =
+    intent.requires_local_store_before_user_facing ||
+    intent.decision.locality_required ||
+    intent.decision.store_context_required ||
+    isCommissaryCandidate ||
+    ["national", "state", "city", "online"].includes(scope);
+  const requiresAccountOrEligibilityContext =
+    intent.decision.account_or_eligibility_context_required ||
+    hasCouponRewardsAccountSignal;
+
+  const eligibilityReasons: string[] = [];
+  const ineligibilityReasons: string[] = [];
+  const requiredBeforeTestFetch: string[] = [];
+  const safeTestConstraints: string[] = [
+    "dry_run_only_no_network_calls",
+    "no_ai_or_external_provider_calls",
+    "no_cache_writes",
+    "no_app_return",
+    "no_user_facing_results",
+  ];
+
+  const hasContextSignal = /(commissary|deca|defense commissary agency|mycommissary|military commissary)/i
+    .test(`${normalizeText(params.searchTerm)} ${normalizeText(params.locationName)} ${normalizeText(params.dealCategories.join(" "))}`);
+  if (isCommissaryCandidate && hasContextSignal) {
+    eligibilityReasons.push("commissary_context_detected");
+  }
+
+  if (requiresLocalStoreContext) {
+    requiredBeforeTestFetch.push("local_store_context_required");
+  }
+  if (requiresAccountOrEligibilityContext) {
+    requiredBeforeTestFetch.push("account_or_eligibility_context_required");
+  }
+  if (isCommissaryCandidate) {
+    requiredBeforeTestFetch.push("commissary_store_selection_required");
+    requiredBeforeTestFetch.push("deca_local_applicability_verification_required");
+    safeTestConstraints.push("commissary_never_user_facing_without_local_verification");
+  }
+
+  const baseCandidate =
+    intent.safe_for_future_test_fetch ||
+    (isOfficial && isActive && crawlAllowed && hasSourceUrl && !hasHardBlock);
+
+  let eligibleForTestFetch = false;
+  let testFetchMode: ShelfProofDealBrainTestFetchEligibility["test_fetch_mode"] = "not_allowed";
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY) {
+    ineligibilityReasons.push("test_fetch_eligibility_flag_disabled");
+  } else if (!baseCandidate) {
+    ineligibilityReasons.push("base_test_candidate_requirements_not_met");
+  } else if (!isOfficial) {
+    ineligibilityReasons.push("source_not_official");
+  } else if (!hasSourceUrl) {
+    ineligibilityReasons.push("missing_source_url");
+  } else if (intent.decision.plan.planned_action === "skip") {
+    ineligibilityReasons.push("planned_action_skip");
+  } else if (hasHardBlock) {
+    ineligibilityReasons.push("hard_block_present");
+  } else if (requiresJs) {
+    ineligibilityReasons.push("requires_js_not_supported_for_test_fetch");
+    testFetchMode = "js_blocked";
+  } else if (requiresAccountOrEligibilityContext) {
+    ineligibilityReasons.push("requires_account_or_eligibility_context");
+    testFetchMode = "manual_review_only";
+  } else if (!["html", "text", "ocr", "image", "manual", "unknown", "pdf", ""].includes(
+    normalizeText(source.extraction_mode).toLowerCase(),
+  )) {
+    ineligibilityReasons.push("unsupported_extraction_mode");
+  } else {
+    eligibleForTestFetch = true;
+    eligibilityReasons.push("official_source_test_candidate");
+    eligibilityReasons.push("dry_run_guard_requirements_met");
+    if (intent.planned_execution_mode === "ocr_fetch_later" || Boolean(source.requires_ocr)) {
+      testFetchMode = "ocr_test_only";
+      eligibilityReasons.push("ocr_test_path_supported");
+    } else {
+      testFetchMode = "html_test_only";
+      eligibilityReasons.push("html_test_path_supported");
+    }
+  }
+
+  if (!eligibleForTestFetch && testFetchMode === "not_allowed") {
+    if (requiresAccountOrEligibilityContext) {
+      testFetchMode = "manual_review_only";
+    }
+    if (requiresJs) {
+      testFetchMode = "js_blocked";
+    }
+  }
+
+  return {
+    intent,
+    eligible_for_test_fetch: eligibleForTestFetch,
+    test_fetch_mode: testFetchMode,
+    eligibility_reasons: Array.from(new Set(eligibilityReasons)),
+    ineligibility_reasons: Array.from(new Set(ineligibilityReasons)),
+    required_before_test_fetch: Array.from(new Set(requiredBeforeTestFetch)),
+    safe_test_constraints: Array.from(new Set(safeTestConstraints)),
+    is_commissary_test_candidate: isCommissaryCandidate,
+    requires_local_store_context: requiresLocalStoreContext,
+    requires_account_or_eligibility_context: requiresAccountOrEligibilityContext,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function evaluateDealBrainTestFetchEligibilities(
+  intents: ShelfProofDealBrainDryRunFetchIntent[],
+  params: ShelfProofDealBrainCollectorParams,
+): ShelfProofDealBrainTestFetchEligibility[] {
+  const safeIntents = Array.isArray(intents) ? intents : [];
+
+  return safeIntents
+    .map((intent, index) => ({
+      eligibility: evaluateDealBrainTestFetchEligibility(intent, params),
+      index,
+    }))
+    .sort((a, b) => {
+      const aEligible = a.eligibility.eligible_for_test_fetch ? 1 : 0;
+      const bEligible = b.eligibility.eligible_for_test_fetch ? 1 : 0;
+      if (bEligible !== aEligible) return bEligible - aEligible;
+
+      const aCommissary = a.eligibility.is_commissary_test_candidate ? 1 : 0;
+      const bCommissary = b.eligibility.is_commissary_test_candidate ? 1 : 0;
+      if (bCommissary !== aCommissary) return bCommissary - aCommissary;
+
+      if (b.eligibility.intent.priority !== a.eligibility.intent.priority) {
+        return b.eligibility.intent.priority - a.eligibility.intent.priority;
+      }
+
+      const aName = normalizeText(a.eligibility.intent.source_name).toLowerCase();
+      const bName = normalizeText(b.eligibility.intent.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+
+      return a.index - b.index;
+    })
+    .map((entry) => entry.eligibility);
+}
+
+function summarizeDealBrainTestFetchEligibilities(
+  eligibilities: ShelfProofDealBrainTestFetchEligibility[],
+): Record<string, unknown> {
+  const safeEligibilities = Array.isArray(eligibilities) ? eligibilities : [];
+  const eligibleForTestFetchCount = safeEligibilities.filter((item) => item.eligible_for_test_fetch).length;
+  const notAllowedCount = safeEligibilities.filter((item) => item.test_fetch_mode === "not_allowed").length;
+  const htmlTestOnlyCount = safeEligibilities.filter((item) => item.test_fetch_mode === "html_test_only").length;
+  const ocrTestOnlyCount = safeEligibilities.filter((item) => item.test_fetch_mode === "ocr_test_only").length;
+  const manualReviewOnlyCount = safeEligibilities.filter((item) => item.test_fetch_mode === "manual_review_only").length;
+  const jsBlockedCount = safeEligibilities.filter((item) => item.test_fetch_mode === "js_blocked").length;
+  const commissaryTestCandidateCount = safeEligibilities.filter((item) => item.is_commissary_test_candidate).length;
+  const commissaryEligibleCount = safeEligibilities.filter((item) =>
+    item.is_commissary_test_candidate && item.eligible_for_test_fetch
+  ).length;
+  const requiresLocalStoreContextCount = safeEligibilities.filter((item) => item.requires_local_store_context).length;
+  const requiresAccountOrEligibilityContextCount = safeEligibilities.filter((item) =>
+    item.requires_account_or_eligibility_context
+  ).length;
+  const safeForUserFacingResultsCount = safeEligibilities.filter((item) => item.safe_for_user_facing_results).length;
+
+  const topEligibilities = safeEligibilities.slice(0, 10).map((item) => ({
+    source_name: item.intent.source_name,
+    test_fetch_mode: item.test_fetch_mode,
+    eligible_for_test_fetch: item.eligible_for_test_fetch,
+    is_commissary_test_candidate: item.is_commissary_test_candidate,
+    requires_local_store_context: item.requires_local_store_context,
+    requires_account_or_eligibility_context: item.requires_account_or_eligibility_context,
+    eligibility_reasons: item.eligibility_reasons,
+    ineligibility_reasons: item.ineligibility_reasons,
+    required_before_test_fetch: item.required_before_test_fetch,
+    safe_test_constraints: item.safe_test_constraints,
+  }));
+
+  return {
+    total_eligibilities: safeEligibilities.length,
+    eligible_for_test_fetch_count: eligibleForTestFetchCount,
+    not_allowed_count: notAllowedCount,
+    html_test_only_count: htmlTestOnlyCount,
+    ocr_test_only_count: ocrTestOnlyCount,
+    manual_review_only_count: manualReviewOnlyCount,
+    js_blocked_count: jsBlockedCount,
+    commissary_test_candidate_count: commissaryTestCandidateCount,
+    commissary_eligible_count: commissaryEligibleCount,
+    requires_local_store_context_count: requiresLocalStoreContextCount,
+    requires_account_or_eligibility_context_count: requiresAccountOrEligibilityContextCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    top_eligibilities: topEligibilities,
+  };
+}
+
+async function executeDealBrainTestFetchSkeleton(
+  eligibility: ShelfProofDealBrainTestFetchEligibility,
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<ShelfProofDealBrainTestFetchResult> {
+  const source = eligibility.intent.decision.plan.source;
+  const sourceName = normalizeText(eligibility.intent.source_name || source.source_name);
+  const sourceUrl = normalizeText(eligibility.intent.source_url || source.source_url);
+  const sourceDomain = normalizeText(eligibility.intent.source_domain || source.source_domain || null) || null;
+  const sourceNameLower = sourceName.toLowerCase();
+  const sourceUrlLower = sourceUrl.toLowerCase();
+  const isCommissary = eligibility.is_commissary_test_candidate;
+  const isDeCaDigitalCoupons =
+    sourceNameLower.includes("deca digital coupons") || sourceUrlLower.includes("digital-coupons");
+  const isDeCaRewardsCard =
+    sourceNameLower.includes("deca rewards card") || sourceUrlLower.includes("rewards-card") ||
+    sourceUrlLower.includes("rewards");
+
+  const warnings: string[] = [];
+  const requiredVerifications = [
+    ...eligibility.required_before_test_fetch,
+  ];
+
+  if (isCommissary) {
+    requiredVerifications.push("local_commissary_store_required_before_user_facing");
+    requiredVerifications.push("deca_local_applicability_required");
+  }
+
+  if (eligibility.requires_local_store_context) {
+    requiredVerifications.push("local_store_context_required_before_user_facing");
+  }
+
+  if (eligibility.requires_account_or_eligibility_context) {
+    requiredVerifications.push("account_or_eligibility_context_required");
+  }
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN) {
+    return {
+      eligibility,
+      source_name: sourceName,
+      source_url: sourceUrl,
+      source_domain: sourceDomain,
+      attempted_fetch: false,
+      fetch_allowed: false,
+      fetch_skipped_reason: "deal_brain_disabled",
+      http_status: null,
+      content_type: null,
+      content_length: null,
+      raw_text_preview: null,
+      extracted_text_preview: null,
+      candidate_count: 0,
+      would_call_ai: false,
+      would_write_cache: false,
+      would_return_to_app: false,
+      safe_for_user_facing_results: false,
+      warnings: Array.from(new Set(warnings)),
+      required_verifications: Array.from(new Set(requiredVerifications)),
+      metadata: {
+        skeleton_version: "step_10b",
+        test_fetch_mode: eligibility.test_fetch_mode,
+        is_commissary_test_candidate: isCommissary,
+        location_name: normalizeText(params.locationName),
+      },
+    };
+  }
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY) {
+    warnings.push("test_fetch_eligibility_flag_disabled");
+    return {
+      eligibility,
+      source_name: sourceName,
+      source_url: sourceUrl,
+      source_domain: sourceDomain,
+      attempted_fetch: false,
+      fetch_allowed: false,
+      fetch_skipped_reason: "test_fetch_eligibility_disabled",
+      http_status: null,
+      content_type: null,
+      content_length: null,
+      raw_text_preview: null,
+      extracted_text_preview: null,
+      candidate_count: 0,
+      would_call_ai: false,
+      would_write_cache: false,
+      would_return_to_app: false,
+      safe_for_user_facing_results: false,
+      warnings: Array.from(new Set(warnings)),
+      required_verifications: Array.from(new Set(requiredVerifications)),
+      metadata: {
+        skeleton_version: "step_10b",
+        test_fetch_mode: eligibility.test_fetch_mode,
+        is_commissary_test_candidate: isCommissary,
+        location_name: normalizeText(params.locationName),
+      },
+    };
+  }
+
+  const fetchAllowed =
+    eligibility.eligible_for_test_fetch === true &&
+    ["html_test_only", "ocr_test_only"].includes(eligibility.test_fetch_mode) &&
+    Boolean(sourceUrl) &&
+    eligibility.safe_for_user_facing_results === false;
+
+  let fetchSkippedReason: ShelfProofDealBrainTestFetchResult["fetch_skipped_reason"] = "unknown";
+  if (isDeCaDigitalCoupons || isDeCaRewardsCard || eligibility.requires_account_or_eligibility_context) {
+    fetchSkippedReason = "account_or_eligibility_context_required";
+  } else if (eligibility.test_fetch_mode === "manual_review_only") {
+    fetchSkippedReason = "manual_review_required";
+  } else if (eligibility.test_fetch_mode === "js_blocked") {
+    fetchSkippedReason = "js_required_not_supported_in_skeleton";
+  } else if (!eligibility.eligible_for_test_fetch) {
+    fetchSkippedReason = "not_eligible_for_test_fetch";
+  } else if (fetchAllowed) {
+    fetchSkippedReason = "skeleton_no_network_execution";
+  }
+
+  if (fetchAllowed) {
+    warnings.push("fetch_allowed_but_network_execution_disabled_in_step_10b");
+  }
+
+  if (isCommissary) {
+    warnings.push("commissary_verification_required_before_any_user_facing_output");
+  }
+
+  return {
+    eligibility,
+    source_name: sourceName,
+    source_url: sourceUrl,
+    source_domain: sourceDomain,
+    attempted_fetch: false,
+    fetch_allowed: fetchAllowed,
+    fetch_skipped_reason: fetchSkippedReason,
+    http_status: null,
+    content_type: null,
+    content_length: null,
+    raw_text_preview: null,
+    extracted_text_preview: null,
+    candidate_count: 0,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+    warnings: Array.from(new Set(warnings)),
+    required_verifications: Array.from(new Set(requiredVerifications)),
+    metadata: {
+      skeleton_version: "step_10b",
+      test_fetch_mode: eligibility.test_fetch_mode,
+      is_commissary_test_candidate: isCommissary,
+      eligibility_reasons: eligibility.eligibility_reasons,
+      ineligibility_reasons: eligibility.ineligibility_reasons,
+      location_name: normalizeText(params.locationName),
     },
-  });
+  };
+}
 
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload?.error) {
-    throw new Error(payload?.error || `SerpAPI ${engine} request failed with status ${response.status}`);
+async function executeDealBrainTestFetchSkeletons(
+  eligibilities: ShelfProofDealBrainTestFetchEligibility[],
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<ShelfProofDealBrainTestFetchResult[]> {
+  const safeEligibilities = Array.isArray(eligibilities) ? eligibilities : [];
+  const maxSkeletons = 5;
+  const prioritizedEligibilities = safeEligibilities
+    .slice()
+    .sort((a, b) => {
+      const aEligible = a.eligible_for_test_fetch ? 1 : 0;
+      const bEligible = b.eligible_for_test_fetch ? 1 : 0;
+      if (bEligible !== aEligible) return bEligible - aEligible;
+
+      const aCommissary = a.is_commissary_test_candidate ? 1 : 0;
+      const bCommissary = b.is_commissary_test_candidate ? 1 : 0;
+      if (bCommissary !== aCommissary) return bCommissary - aCommissary;
+
+      if (b.intent.priority !== a.intent.priority) return b.intent.priority - a.intent.priority;
+
+      const aName = normalizeText(a.intent.source_name).toLowerCase();
+      const bName = normalizeText(b.intent.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+
+      return 0;
+    })
+    .slice(0, maxSkeletons);
+
+  const results: ShelfProofDealBrainTestFetchResult[] = [];
+  for (const eligibility of prioritizedEligibilities) {
+    const result = await executeDealBrainTestFetchSkeleton(eligibility, params);
+    results.push(result);
   }
 
-  return payload as Record<string, unknown>;
+  return results;
+}
+
+function summarizeDealBrainTestFetchSkeletonResults(
+  results: ShelfProofDealBrainTestFetchResult[],
+): Record<string, unknown> {
+  const safeResults = Array.isArray(results) ? results : [];
+  const attemptedFetchCount = safeResults.filter((item) => item.attempted_fetch).length;
+  const fetchAllowedCount = safeResults.filter((item) => item.fetch_allowed).length;
+  const candidateCountTotal = safeResults.reduce((sum, item) => sum + Number(item.candidate_count || 0), 0);
+  const wouldCallAiCount = safeResults.filter((item) => item.would_call_ai).length;
+  const wouldWriteCacheCount = safeResults.filter((item) => item.would_write_cache).length;
+  const wouldReturnToAppCount = safeResults.filter((item) => item.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safeResults.filter((item) => item.safe_for_user_facing_results).length;
+  const commissaryResultCount = safeResults.filter((item) => item.eligibility.is_commissary_test_candidate).length;
+  const manualReviewRequiredCount = safeResults.filter((item) => item.fetch_skipped_reason === "manual_review_required")
+    .length;
+  const accountOrEligibilityContextRequiredCount = safeResults.filter((item) =>
+    item.fetch_skipped_reason === "account_or_eligibility_context_required"
+  ).length;
+
+  const skipReasonCounts = safeResults.reduce<Record<string, number>>((acc, item) => {
+    const key = normalizeText(item.fetch_skipped_reason) || "unknown";
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const topResults = safeResults.slice(0, 10).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    fetch_allowed: item.fetch_allowed,
+    attempted_fetch: item.attempted_fetch,
+    fetch_skipped_reason: item.fetch_skipped_reason,
+    candidate_count: item.candidate_count,
+    safe_for_user_facing_results: item.safe_for_user_facing_results,
+    warnings: item.warnings,
+    required_verifications: item.required_verifications,
+  }));
+
+  return {
+    total_results: safeResults.length,
+    attempted_fetch_count: attemptedFetchCount,
+    fetch_allowed_count: fetchAllowedCount,
+    candidate_count_total: candidateCountTotal,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    commissary_result_count: commissaryResultCount,
+    manual_review_required_count: manualReviewRequiredCount,
+    account_or_eligibility_context_required_count: accountOrEligibilityContextRequiredCount,
+    skip_reason_counts: skipReasonCounts,
+    top_results: topResults,
+  };
+}
+
+async function executeDealBrainSingleSourceFetchProbe(
+  eligibility: ShelfProofDealBrainTestFetchEligibility,
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<ShelfProofDealBrainSingleSourceFetchProbeResult> {
+  const source = eligibility.intent.decision.plan.source;
+  const sourceName = normalizeText(eligibility.intent.source_name || source.source_name);
+  const sourceUrl = normalizeText(eligibility.intent.source_url || source.source_url);
+  const sourceDomain = getHostnameFromUrlSafe(sourceUrl) ||
+    normalizeText(eligibility.intent.source_domain || source.source_domain || null) || null;
+  const sourceNameLower = sourceName.toLowerCase();
+  const sourceUrlLower = sourceUrl.toLowerCase();
+  const isCommissary = eligibility.is_commissary_test_candidate;
+  const isDeCaDigitalCoupons =
+    sourceNameLower.includes("deca digital coupons") || sourceUrlLower.includes("digital-coupons");
+  const isDeCaRewardsCard =
+    sourceNameLower.includes("deca rewards card") || sourceUrlLower.includes("rewards-card") ||
+    sourceUrlLower.includes("rewards");
+
+  const warnings: string[] = [];
+  const requiredVerifications = [
+    ...eligibility.required_before_test_fetch,
+  ];
+
+  if (isCommissary) {
+    requiredVerifications.push("local_commissary_store_required_before_user_facing");
+    requiredVerifications.push("deca_local_applicability_required");
+    warnings.push("commissary_probe_not_user_facing_without_local_verification");
+  }
+
+  if (eligibility.requires_local_store_context) {
+    requiredVerifications.push("local_store_context_required_before_user_facing");
+  }
+
+  if (eligibility.requires_account_or_eligibility_context) {
+    requiredVerifications.push("account_or_eligibility_context_required");
+  }
+
+  const baseResult: ShelfProofDealBrainSingleSourceFetchProbeResult = {
+    source_name: sourceName,
+    source_url: sourceUrl,
+    source_domain: sourceDomain,
+    probe_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE,
+    attempted_fetch: false,
+    fetch_allowed: false,
+    fetch_blocked_reason: "unknown",
+    http_status: null,
+    ok: null,
+    content_type: null,
+    content_length: null,
+    text_preview: null,
+    preview_truncated: false,
+    candidate_count: 0,
+    extracted_deal_count: 0,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+    warnings: Array.from(new Set(warnings)),
+    required_verifications: Array.from(new Set(requiredVerifications)),
+    body_read_outcome: "not_attempted",
+    body_bytes_read: 0,
+    body_preview_chars: 0,
+    response_size_guard_triggered: false,
+    content_type_guard_triggered: false,
+    stream_reader_available: false,
+    probe_duration_ms: null,
+    metadata: {
+      probe_version: "step_10c",
+      location_name: normalizeText(params.locationName),
+      search_term: normalizeText(params.searchTerm),
+      test_fetch_mode: eligibility.test_fetch_mode,
+      is_commissary_probe: isCommissary,
+    },
+  };
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "deal_brain_disabled",
+    };
+  }
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "test_fetch_eligibility_disabled",
+    };
+  }
+
+  if (!ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "single_source_fetch_probe_disabled",
+    };
+  }
+
+  if (!eligibility.eligible_for_test_fetch) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "not_eligible_for_test_fetch",
+    };
+  }
+
+  if (!["html_test_only", "ocr_test_only"].includes(eligibility.test_fetch_mode)) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "unsupported_test_fetch_mode",
+    };
+  }
+
+  if (!sourceUrl) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "missing_source_url",
+    };
+  }
+
+  if (!isAllowedDealBrainFetchProbeDomain(sourceUrl)) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "domain_not_allowlisted",
+    };
+  }
+
+  if (eligibility.test_fetch_mode === "js_blocked") {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "js_required_not_supported",
+    };
+  }
+
+  if (eligibility.test_fetch_mode === "manual_review_only") {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "manual_review_required",
+    };
+  }
+
+  if (isDeCaDigitalCoupons || isDeCaRewardsCard || eligibility.requires_account_or_eligibility_context) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "account_or_eligibility_context_required",
+    };
+  }
+
+  if (eligibility.safe_for_user_facing_results !== false) {
+    return {
+      ...baseResult,
+      fetch_blocked_reason: "user_facing_safety_gate_violation",
+    };
+  }
+
+  const timeoutMs = 8000;
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+  const probeAttemptStartedAt = Date.now();
+
+  try {
+    const response = await fetch(sourceUrl, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+        "User-Agent": "ShelfProofDealBrainProbe/0.1",
+      },
+      signal: controller.signal,
+      credentials: "omit",
+    });
+
+    const contentTypeHeader = response.headers.get("content-type");
+    const contentType = normalizeText(contentTypeHeader || "") || null;
+    const contentLength = parseContentLengthSafe(response.headers.get("content-length"));
+    const streamReaderAvailable = Boolean(response.body && typeof response.body.getReader === "function");
+    const probeDurationMs = Date.now() - probeAttemptStartedAt;
+
+    if (
+      contentLength !== null &&
+      contentLength > SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_CONTENT_LENGTH_BYTES
+    ) {
+      return {
+        ...baseResult,
+        attempted_fetch: true,
+        fetch_allowed: true,
+        fetch_blocked_reason: "content_length_exceeds_probe_limit",
+        http_status: Number(response.status),
+        ok: response.ok,
+        content_type: contentType,
+        content_length: contentLength,
+        text_preview: null,
+        preview_truncated: false,
+        body_read_outcome: "blocked_by_size",
+        body_bytes_read: 0,
+        body_preview_chars: 0,
+        response_size_guard_triggered: true,
+        content_type_guard_triggered: false,
+        stream_reader_available: streamReaderAvailable,
+        probe_duration_ms: probeDurationMs,
+        warnings: Array.from(new Set([
+          ...baseResult.warnings,
+          "probe_body_not_read_due_to_content_length_limit",
+        ])),
+        metadata: {
+          ...baseResult.metadata,
+          probe_timeout_ms: timeoutMs,
+          probe_domain_allowlisted: true,
+        },
+      };
+    }
+
+    const isAllowedContentType = isDealBrainFetchProbeAllowedContentType(contentTypeHeader);
+    if (contentType && !isAllowedContentType) {
+      return {
+        ...baseResult,
+        attempted_fetch: true,
+        fetch_allowed: true,
+        fetch_blocked_reason: "content_type_not_allowed_for_probe",
+        http_status: Number(response.status),
+        ok: response.ok,
+        content_type: contentType,
+        content_length: contentLength,
+        text_preview: null,
+        preview_truncated: false,
+        body_read_outcome: "blocked_by_type",
+        body_bytes_read: 0,
+        body_preview_chars: 0,
+        response_size_guard_triggered: false,
+        content_type_guard_triggered: true,
+        stream_reader_available: streamReaderAvailable,
+        probe_duration_ms: probeDurationMs,
+        warnings: Array.from(new Set([
+          ...baseResult.warnings,
+          "probe_body_not_read_due_to_content_type_gate",
+        ])),
+        metadata: {
+          ...baseResult.metadata,
+          probe_timeout_ms: timeoutMs,
+          probe_domain_allowlisted: true,
+        },
+      };
+    }
+
+    const warningsWithContentType = contentType
+      ? baseResult.warnings
+      : Array.from(new Set([...baseResult.warnings, "missing_content_type"]));
+
+    const bodyPreviewResult = await readDealBrainProbeBodyPreviewSafe(
+      response,
+      SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_PREVIEW_BYTES,
+    );
+
+    if (bodyPreviewResult.warning === "stream_reader_unavailable_body_not_read") {
+      return {
+        ...baseResult,
+        attempted_fetch: true,
+        fetch_allowed: true,
+        fetch_blocked_reason: "stream_reader_unavailable_body_not_read",
+        http_status: Number(response.status),
+        ok: response.ok,
+        content_type: contentType,
+        content_length: contentLength,
+        text_preview: null,
+        preview_truncated: false,
+        body_read_outcome: "stream_unavailable",
+        body_bytes_read: 0,
+        body_preview_chars: 0,
+        response_size_guard_triggered: false,
+        content_type_guard_triggered: false,
+        stream_reader_available: false,
+        probe_duration_ms: probeDurationMs,
+        warnings: Array.from(new Set([
+          ...warningsWithContentType,
+          "stream_reader_unavailable_body_not_read",
+        ])),
+        metadata: {
+          ...baseResult.metadata,
+          probe_timeout_ms: timeoutMs,
+          probe_domain_allowlisted: true,
+          probe_bytes_read: 0,
+          probe_max_preview_bytes: SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_PREVIEW_BYTES,
+          probe_preview_chars: SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS,
+        },
+      };
+    }
+
+    const previewForLimitCheck = sanitizeDealBrainProbePreview(
+      bodyPreviewResult.text,
+      SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS + 1,
+    );
+    const previewTruncated =
+      bodyPreviewResult.truncated ||
+      previewForLimitCheck.length > SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS;
+    const textPreview = previewForLimitCheck.slice(0, SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS) || null;
+    const previewChars = textPreview ? textPreview.length : 0;
+
+    const mergedWarnings = Array.from(new Set([
+      ...warningsWithContentType,
+      ...(bodyPreviewResult.warning ? [bodyPreviewResult.warning] : []),
+    ]));
+
+    return {
+      ...baseResult,
+      attempted_fetch: true,
+      fetch_allowed: true,
+      fetch_blocked_reason: null,
+      http_status: Number(response.status),
+      ok: response.ok,
+      content_type: contentType,
+      content_length: contentLength,
+      text_preview: textPreview,
+      preview_truncated: previewTruncated,
+      body_read_outcome: "preview_success",
+      body_bytes_read: Number(bodyPreviewResult.bytesRead || 0),
+      body_preview_chars: previewChars,
+      response_size_guard_triggered: false,
+      content_type_guard_triggered: false,
+      stream_reader_available: true,
+      probe_duration_ms: probeDurationMs,
+      warnings: mergedWarnings,
+      metadata: {
+        ...baseResult.metadata,
+        probe_timeout_ms: timeoutMs,
+        probe_domain_allowlisted: true,
+        probe_bytes_read: bodyPreviewResult.bytesRead,
+        probe_max_preview_bytes: SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_PREVIEW_BYTES,
+        probe_preview_chars: SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS,
+      },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "unknown_probe_error");
+    const probeDurationMs = Date.now() - probeAttemptStartedAt;
+    return {
+      ...baseResult,
+      fetch_allowed: true,
+      fetch_blocked_reason: "probe_fetch_error",
+      body_read_outcome: "fetch_error",
+      body_bytes_read: 0,
+      body_preview_chars: 0,
+      response_size_guard_triggered: false,
+      content_type_guard_triggered: false,
+      stream_reader_available: false,
+      probe_duration_ms: probeDurationMs,
+      warnings: Array.from(new Set([...baseResult.warnings, `probe_fetch_error:${truncate(message, 160)}`])),
+      metadata: {
+        ...baseResult.metadata,
+        probe_timeout_ms: timeoutMs,
+        probe_domain_allowlisted: true,
+      },
+    };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+async function executeDealBrainSingleSourceFetchProbes(
+  eligibilities: ShelfProofDealBrainTestFetchEligibility[],
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<ShelfProofDealBrainSingleSourceFetchProbeResult[]> {
+  const safeEligibilities = Array.isArray(eligibilities) ? eligibilities : [];
+  if (safeEligibilities.length === 0) return [];
+
+  const scoredEligibilities = safeEligibilities
+    .map((eligibility, index) => {
+      const source = eligibility.intent.decision.plan.source;
+      const sourceUrl = normalizeText(eligibility.intent.source_url || source.source_url);
+      const hasAllowedDomain = isAllowedDealBrainFetchProbeDomain(sourceUrl);
+      const isAllowedMode = ["html_test_only", "ocr_test_only"].includes(eligibility.test_fetch_mode);
+      const isJsBlocked = eligibility.test_fetch_mode === "js_blocked";
+      const isManualReview = eligibility.test_fetch_mode === "manual_review_only";
+      const requiresAccountContext = eligibility.requires_account_or_eligibility_context;
+      const isOfficial = source.is_official_source === true;
+
+      const probeScore =
+        (eligibility.eligible_for_test_fetch ? 1000 : 0) +
+        (isOfficial ? 120 : 0) +
+        (isAllowedMode ? 100 : 0) +
+        (hasAllowedDomain ? 80 : 0) +
+        (eligibility.is_commissary_test_candidate ? 20 : 0) +
+        (!isJsBlocked ? 15 : -60) +
+        (!isManualReview ? 10 : -60) +
+        (!requiresAccountContext ? 10 : -80) +
+        Number(eligibility.intent.priority || 0);
+
+      return {
+        eligibility,
+        index,
+        probeScore,
+      };
+    })
+    .sort((a, b) => {
+      if (b.probeScore !== a.probeScore) return b.probeScore - a.probeScore;
+      const aName = normalizeText(a.eligibility.intent.source_name).toLowerCase();
+      const bName = normalizeText(b.eligibility.intent.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+      return a.index - b.index;
+    });
+
+  const bestEligibleForFetch = scoredEligibilities.find((entry) => entry.eligibility.eligible_for_test_fetch);
+  const selected = bestEligibleForFetch ?? scoredEligibilities[0];
+  if (!selected) return [];
+
+  const result = await executeDealBrainSingleSourceFetchProbe(selected.eligibility, params);
+  return [result];
+}
+
+function createDealBrainProbeSummaryId(input: string): string {
+  try {
+    const normalizedInput = normalizeText(input);
+    if (!normalizedInput) return "probe_summary_00000000";
+    return `probe_summary_${hashString(normalizedInput).slice(0, 8)}`;
+  } catch {
+    return "probe_summary_00000000";
+  }
+}
+
+function analyzeDealBrainReadabilityPreview(
+  probeResult: ShelfProofDealBrainSingleSourceFetchProbeResult,
+): ShelfProofDealBrainReadabilityPreview {
+  const sourceName = normalizeText(probeResult.source_name);
+  const sourceUrl = normalizeText(probeResult.source_url);
+  const previewText = normalizeText(probeResult.text_preview);
+  const previewLower = previewText.toLowerCase();
+  const sourceHint = `${sourceName} ${sourceUrl}`.toLowerCase();
+  const signals: string[] = [];
+  const warnings = Array.isArray(probeResult.warnings) ? [...probeResult.warnings] : [];
+  const previewChars = previewText.length;
+  const hasTextPreview = previewChars > 0;
+
+  let readabilityScore = 0;
+  let likelyHtmlShell = false;
+  let likelyJsShell = false;
+  let likelyWeeklyAdSource = false;
+  let likelyCouponSource = false;
+  let likelyStoreSelectorRequired = false;
+  let likelyAccountRequired = false;
+
+  if (!hasTextPreview) {
+    warnings.push("missing_text_preview");
+    return {
+      source_name: sourceName,
+      source_url: sourceUrl,
+      readability_checked: false,
+      has_text_preview: false,
+      preview_chars: 0,
+      readability_score: 0,
+      readability_level: "none",
+      likely_html_shell: false,
+      likely_js_shell: false,
+      likely_weekly_ad_source: false,
+      likely_coupon_source: false,
+      likely_store_selector_required: false,
+      likely_account_required: false,
+      signals: [],
+      warnings: Array.from(new Set(warnings)),
+      candidate_count: 0,
+      extracted_deal_count: 0,
+      would_call_ai: false,
+      would_write_cache: false,
+      would_return_to_app: false,
+      safe_for_user_facing_results: false,
+    };
+  }
+
+  readabilityScore += 5;
+  signals.push("text_preview_present");
+
+  if (previewChars >= 120) {
+    readabilityScore += 10;
+    signals.push("preview_length_substantial");
+  } else if (previewChars >= 40) {
+    readabilityScore += 4;
+    signals.push("preview_length_minimal");
+  } else {
+    warnings.push("preview_too_short_for_confident_readability");
+  }
+
+  const dealTermMatches = ["weekly ad", "savings", "coupon", "sale", "special", "promotion", "flyer", "offer"]
+    .filter((term) => previewLower.includes(term));
+  if (dealTermMatches.length > 0) {
+    readabilityScore += Math.min(18, dealTermMatches.length * 4);
+    signals.push(`deal_terms:${Array.from(new Set(dealTermMatches)).join("|")}`);
+  }
+
+  const normalPageWordMatches = [
+    "shop",
+    "store",
+    "browse",
+    "departments",
+    "featured",
+    "local",
+    "ad",
+  ].filter((term) => previewLower.includes(term));
+  if (normalPageWordMatches.length > 0) {
+    readabilityScore += Math.min(15, normalPageWordMatches.length * 3);
+    signals.push(`page_words:${Array.from(new Set(normalPageWordMatches)).join("|")}`);
+  }
+
+  const htmlShellTerms = ["<html", "<body", "doctype html", "meta charset", "href="];
+  const jsShellTerms = [
+    "enable javascript",
+    "javascript required",
+    "loading",
+    "app shell",
+    "webpack",
+    "hydration",
+    "__next",
+    "chunk",
+    "script",
+  ];
+  const storeSelectorTerms = ["select store", "choose store", "store locator", "pickup", "delivery", "location"];
+  const accountTerms = ["sign in", "login", "log in", "rewards", "card", "account", "member", "eligible"];
+
+  const matchedHtmlShellTerms = htmlShellTerms.filter((term) => previewLower.includes(term));
+  const matchedJsShellTerms = jsShellTerms.filter((term) => previewLower.includes(term));
+  const matchedStoreSelectorTerms = storeSelectorTerms.filter((term) => previewLower.includes(term));
+  const matchedAccountTerms = accountTerms.filter((term) => previewLower.includes(term));
+
+  if (matchedHtmlShellTerms.length >= 2 && previewChars < 120) {
+    likelyHtmlShell = true;
+    readabilityScore = Math.max(0, readabilityScore - 10);
+    warnings.push("html_shell_like_preview");
+    signals.push(`html_shell_terms:${matchedHtmlShellTerms.join("|")}`);
+  }
+
+  if (matchedJsShellTerms.length > 0) {
+    likelyJsShell = true;
+    readabilityScore = Math.max(0, readabilityScore - 14);
+    warnings.push("js_shell_like_preview");
+    signals.push(`js_shell_terms:${matchedJsShellTerms.join("|")}`);
+  }
+
+  if (matchedStoreSelectorTerms.length > 0) {
+    likelyStoreSelectorRequired = true;
+    signals.push(`store_selector_terms:${matchedStoreSelectorTerms.join("|")}`);
+  }
+
+  if (matchedAccountTerms.length > 0) {
+    likelyAccountRequired = true;
+    signals.push(`account_terms:${matchedAccountTerms.join("|")}`);
+  }
+
+  if (sourceHint.includes("weekly ad") || sourceHint.includes("circular") || sourceHint.includes("flyer")) {
+    likelyWeeklyAdSource = true;
+    readabilityScore += 10;
+    signals.push("source_looks_like_weekly_ad");
+  }
+
+  if (sourceHint.includes("coupon") || previewLower.includes("coupon") || previewLower.includes("digital coupon")) {
+    likelyCouponSource = true;
+    readabilityScore += 5;
+    signals.push("coupon_language_present");
+  }
+
+  const readabilityLevel: ShelfProofDealBrainReadabilityPreview["readability_level"] = readabilityScore >= 35
+    ? "high"
+    : readabilityScore >= 20
+    ? "medium"
+    : readabilityScore > 0
+    ? "low"
+    : "none";
+
+  if (readabilityLevel === "low" && !likelyJsShell && dealTermMatches.length === 0) {
+    warnings.push("limited_deal_language_detected");
+  }
+
+  return {
+    source_name: sourceName,
+    source_url: sourceUrl,
+    readability_checked: true,
+    has_text_preview: true,
+    preview_chars: previewChars,
+    readability_score: Math.max(0, Math.min(100, readabilityScore)),
+    readability_level: readabilityLevel,
+    likely_html_shell: likelyHtmlShell,
+    likely_js_shell: likelyJsShell,
+    likely_weekly_ad_source: likelyWeeklyAdSource,
+    likely_coupon_source: likelyCouponSource,
+    likely_store_selector_required: likelyStoreSelectorRequired,
+    likely_account_required: likelyAccountRequired,
+    signals: Array.from(new Set(signals)),
+    warnings: Array.from(new Set(warnings)),
+    candidate_count: 0,
+    extracted_deal_count: 0,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function analyzeDealBrainReadabilityPreviews(
+  probeResults: ShelfProofDealBrainSingleSourceFetchProbeResult[],
+): ShelfProofDealBrainReadabilityPreview[] {
+  const safeProbeResults = Array.isArray(probeResults) ? probeResults : [];
+  return safeProbeResults.map((probeResult) => analyzeDealBrainReadabilityPreview(probeResult));
+}
+
+function summarizeDealBrainReadabilityPreviews(
+  previews: ShelfProofDealBrainReadabilityPreview[],
+): Record<string, unknown> {
+  const safePreviews = Array.isArray(previews) ? previews : [];
+  const readabilityCheckedCount = safePreviews.filter((item) => item.readability_checked).length;
+  const highCount = safePreviews.filter((item) => item.readability_level === "high").length;
+  const mediumCount = safePreviews.filter((item) => item.readability_level === "medium").length;
+  const lowCount = safePreviews.filter((item) => item.readability_level === "low").length;
+  const noneCount = safePreviews.filter((item) => item.readability_level === "none").length;
+  const likelyHtmlShellCount = safePreviews.filter((item) => item.likely_html_shell).length;
+  const likelyJsShellCount = safePreviews.filter((item) => item.likely_js_shell).length;
+  const likelyWeeklyAdSourceCount = safePreviews.filter((item) => item.likely_weekly_ad_source).length;
+  const likelyCouponSourceCount = safePreviews.filter((item) => item.likely_coupon_source).length;
+  const likelyStoreSelectorRequiredCount = safePreviews.filter((item) => item.likely_store_selector_required).length;
+  const likelyAccountRequiredCount = safePreviews.filter((item) => item.likely_account_required).length;
+  const candidateCountTotal = safePreviews.reduce((sum, item) => sum + Number(item.candidate_count || 0), 0);
+  const extractedDealCountTotal = safePreviews.reduce((sum, item) => sum + Number(item.extracted_deal_count || 0), 0);
+  const wouldCallAiCount = safePreviews.filter((item) => item.would_call_ai).length;
+  const wouldWriteCacheCount = safePreviews.filter((item) => item.would_write_cache).length;
+  const wouldReturnToAppCount = safePreviews.filter((item) => item.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safePreviews.filter((item) => item.safe_for_user_facing_results).length;
+  const topPreviews = safePreviews.slice(0, 5).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    readability_score: item.readability_score,
+    readability_level: item.readability_level,
+    preview_chars: item.preview_chars,
+    likely_weekly_ad_source: item.likely_weekly_ad_source,
+    likely_store_selector_required: item.likely_store_selector_required,
+    likely_account_required: item.likely_account_required,
+    likely_js_shell: item.likely_js_shell,
+    signals: item.signals,
+    warnings: item.warnings,
+    candidate_count: item.candidate_count,
+    extracted_deal_count: item.extracted_deal_count,
+    safe_for_user_facing_results: item.safe_for_user_facing_results,
+  }));
+
+  return {
+    total_previews: safePreviews.length,
+    readability_checked_count: readabilityCheckedCount,
+    high_count: highCount,
+    medium_count: mediumCount,
+    low_count: lowCount,
+    none_count: noneCount,
+    likely_html_shell_count: likelyHtmlShellCount,
+    likely_js_shell_count: likelyJsShellCount,
+    likely_weekly_ad_source_count: likelyWeeklyAdSourceCount,
+    likely_coupon_source_count: likelyCouponSourceCount,
+    likely_store_selector_required_count: likelyStoreSelectorRequiredCount,
+    likely_account_required_count: likelyAccountRequiredCount,
+    candidate_count_total: candidateCountTotal,
+    extracted_deal_count_total: extractedDealCountTotal,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    top_previews: topPreviews,
+  };
+}
+
+function createDealBrainParserStrategyHint(
+  readability: ShelfProofDealBrainReadabilityPreview,
+): ShelfProofDealBrainParserStrategyHint {
+  const sourceName = normalizeText(readability.source_name);
+  const sourceUrl = normalizeText(readability.source_url);
+  const why: string[] = [];
+  const blockers: string[] = [];
+  const warnings = Array.isArray(readability.warnings) ? [...readability.warnings] : [];
+  const secondaryStrategies = new Set<string>();
+  const hasPreview = readability.readability_checked && readability.has_text_preview && readability.preview_chars > 0;
+  const hasMediumOrHighReadability = readability.readability_level === "high" || readability.readability_level === "medium";
+  const likelyWeeklyAdButWeakText =
+    readability.likely_weekly_ad_source &&
+    (readability.readability_level === "low" || readability.readability_level === "medium") &&
+    !readability.likely_js_shell &&
+    !readability.likely_store_selector_required &&
+    !readability.likely_account_required;
+
+  let recommendedStrategy: ShelfProofDealBrainParserStrategyHint["recommended_strategy"] = "none";
+  let parserReadiness: ShelfProofDealBrainParserStrategyHint["parser_readiness"] = "not_ready";
+  let requiresStoreContext = false;
+  let requiresAccountContext = false;
+  let requiresOcr = false;
+  let requiresJsRendering = false;
+  let safeToAttemptPreviewParserLater = false;
+
+  if (!hasPreview || readability.readability_level === "none") {
+    blockers.push("missing_or_non_parseable_text_preview");
+    why.push("readability_preview_not_sufficient_for_parser_planning");
+  } else {
+    why.push(`readability_level:${readability.readability_level}`);
+    why.push(`readability_score:${readability.readability_score}`);
+  }
+
+  if (readability.likely_js_shell) {
+    recommendedStrategy = "js_render_required";
+    parserReadiness = "needs_review";
+    requiresJsRendering = true;
+    blockers.push("js_rendering_required_before_preview_parser");
+    why.push("readability_preview_indicates_js_shell");
+    secondaryStrategies.add("manual_review");
+  }
+
+  if (readability.likely_account_required) {
+    recommendedStrategy = "account_context_required";
+    parserReadiness = "needs_review";
+    requiresAccountContext = true;
+    blockers.push("account_or_eligibility_context_required_before_parser");
+    why.push("readability_preview_indicates_account_requirement");
+    secondaryStrategies.add("manual_review");
+  }
+
+  if (readability.likely_store_selector_required) {
+    recommendedStrategy = "store_context_required";
+    parserReadiness = "needs_review";
+    requiresStoreContext = true;
+    blockers.push("store_context_required_before_parser");
+    why.push("readability_preview_indicates_store_selection_requirement");
+    secondaryStrategies.add("manual_review");
+  }
+
+  if (
+    recommendedStrategy === "none" &&
+    likelyWeeklyAdButWeakText
+  ) {
+    recommendedStrategy = "ocr_parser";
+    parserReadiness = "needs_review";
+    requiresOcr = true;
+    why.push("weekly_ad_source_with_partial_text_suggests_ocr_followup");
+    secondaryStrategies.add("manual_review");
+    secondaryStrategies.add("html_text_parser");
+  }
+
+  if (
+    recommendedStrategy === "none" &&
+    hasMediumOrHighReadability &&
+    readability.likely_weekly_ad_source &&
+    !readability.likely_js_shell &&
+    !readability.likely_store_selector_required &&
+    !readability.likely_account_required
+  ) {
+    recommendedStrategy = "html_text_parser";
+    parserReadiness = "ready_for_preview_parser";
+    safeToAttemptPreviewParserLater = true;
+    why.push("weekly_ad_source_has_readable_preview_text");
+  }
+
+  if (
+    recommendedStrategy === "none" &&
+    hasMediumOrHighReadability &&
+    !readability.likely_js_shell &&
+    !readability.likely_store_selector_required &&
+    !readability.likely_account_required
+  ) {
+    recommendedStrategy = "html_text_parser";
+    parserReadiness = "ready_for_preview_parser";
+    safeToAttemptPreviewParserLater = true;
+    why.push("readable_preview_supports_non_user_facing_parser_trial_later");
+  }
+
+  if (recommendedStrategy === "none" && hasPreview) {
+    recommendedStrategy = "manual_review";
+    parserReadiness = "needs_review";
+    why.push("preview_present_but_strategy_not_confident_enough_for_parser_hint");
+  }
+
+  if (parserReadiness === "ready_for_preview_parser") {
+    secondaryStrategies.add("manual_review");
+  }
+
+  return {
+    source_name: sourceName,
+    source_url: sourceUrl,
+    strategy_checked: hasPreview,
+    recommended_strategy: recommendedStrategy,
+    secondary_strategies: Array.from(secondaryStrategies),
+    parser_readiness: parserReadiness,
+    why: Array.from(new Set(why)),
+    blockers: Array.from(new Set(blockers)),
+    warnings: Array.from(new Set(warnings)),
+    requires_store_context: requiresStoreContext,
+    requires_account_context: requiresAccountContext,
+    requires_ocr: requiresOcr,
+    requires_js_rendering: requiresJsRendering,
+    safe_to_attempt_preview_parser_later: safeToAttemptPreviewParserLater,
+    safe_to_extract_user_facing_deals: false,
+    candidate_count: 0,
+    extracted_deal_count: 0,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function createDealBrainParserStrategyHints(
+  previews: ShelfProofDealBrainReadabilityPreview[],
+): ShelfProofDealBrainParserStrategyHint[] {
+  const safePreviews = Array.isArray(previews) ? previews : [];
+  return safePreviews.map((preview) => createDealBrainParserStrategyHint(preview));
+}
+
+function summarizeDealBrainParserStrategyHints(
+  hints: ShelfProofDealBrainParserStrategyHint[],
+): Record<string, unknown> {
+  const safeHints = Array.isArray(hints) ? hints : [];
+  const readyForPreviewParserCount = safeHints.filter((item) => item.parser_readiness === "ready_for_preview_parser").length;
+  const readyForControlledExtractionLaterCount = safeHints.filter((item) => item.parser_readiness === "ready_for_controlled_extraction_later").length;
+  const needsReviewCount = safeHints.filter((item) => item.parser_readiness === "needs_review").length;
+  const notReadyCount = safeHints.filter((item) => item.parser_readiness === "not_ready").length;
+  const htmlTextParserCount = safeHints.filter((item) => item.recommended_strategy === "html_text_parser").length;
+  const ocrParserCount = safeHints.filter((item) => item.recommended_strategy === "ocr_parser").length;
+  const jsRenderRequiredCount = safeHints.filter((item) => item.recommended_strategy === "js_render_required").length;
+  const manualReviewCount = safeHints.filter((item) => item.recommended_strategy === "manual_review").length;
+  const storeContextRequiredCount = safeHints.filter((item) => item.recommended_strategy === "store_context_required").length;
+  const accountContextRequiredCount = safeHints.filter((item) => item.recommended_strategy === "account_context_required").length;
+  const safeToAttemptPreviewParserLaterCount = safeHints.filter((item) => item.safe_to_attempt_preview_parser_later).length;
+  const safeToExtractUserFacingDealsCount = safeHints.filter((item) => item.safe_to_extract_user_facing_deals).length;
+  const candidateCountTotal = safeHints.reduce((sum, item) => sum + Number(item.candidate_count || 0), 0);
+  const extractedDealCountTotal = safeHints.reduce((sum, item) => sum + Number(item.extracted_deal_count || 0), 0);
+  const wouldCallAiCount = safeHints.filter((item) => item.would_call_ai).length;
+  const wouldWriteCacheCount = safeHints.filter((item) => item.would_write_cache).length;
+  const wouldReturnToAppCount = safeHints.filter((item) => item.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safeHints.filter((item) => item.safe_for_user_facing_results).length;
+  const topHints = safeHints.slice(0, 5).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    recommended_strategy: item.recommended_strategy,
+    parser_readiness: item.parser_readiness,
+    safe_to_attempt_preview_parser_later: item.safe_to_attempt_preview_parser_later,
+    safe_to_extract_user_facing_deals: item.safe_to_extract_user_facing_deals,
+    requires_store_context: item.requires_store_context,
+    requires_account_context: item.requires_account_context,
+    requires_ocr: item.requires_ocr,
+    requires_js_rendering: item.requires_js_rendering,
+    why: item.why,
+    blockers: item.blockers,
+    warnings: item.warnings,
+    candidate_count: item.candidate_count,
+    extracted_deal_count: item.extracted_deal_count,
+    safe_for_user_facing_results: item.safe_for_user_facing_results,
+  }));
+
+  return {
+    total_hints: safeHints.length,
+    ready_for_preview_parser_count: readyForPreviewParserCount,
+    ready_for_controlled_extraction_later_count: readyForControlledExtractionLaterCount,
+    needs_review_count: needsReviewCount,
+    not_ready_count: notReadyCount,
+    html_text_parser_count: htmlTextParserCount,
+    ocr_parser_count: ocrParserCount,
+    js_render_required_count: jsRenderRequiredCount,
+    manual_review_count: manualReviewCount,
+    store_context_required_count: storeContextRequiredCount,
+    account_context_required_count: accountContextRequiredCount,
+    safe_to_attempt_preview_parser_later_count: safeToAttemptPreviewParserLaterCount,
+    safe_to_extract_user_facing_deals_count: safeToExtractUserFacingDealsCount,
+    candidate_count_total: candidateCountTotal,
+    extracted_deal_count_total: extractedDealCountTotal,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    top_hints: topHints,
+  };
+}
+
+function createDealBrainParserCapability(
+  hint: ShelfProofDealBrainParserStrategyHint,
+  readability: ShelfProofDealBrainReadabilityPreview,
+  probeResult: ShelfProofDealBrainSingleSourceFetchProbeResult,
+  decision?: ShelfProofDealBrainExecutionDecision | null,
+  localityEligibility?: ShelfProofDealBrainSourceLocalityEligibility | null,
+): ShelfProofDealBrainParserCapability {
+  const sourceName = normalizeText(hint.source_name || readability.source_name || probeResult.source_name);
+  const sourceUrl = normalizeText(hint.source_url || readability.source_url || probeResult.source_url);
+  const previewSuccess = probeResult.body_read_outcome === "preview_success" && Number(probeResult.body_preview_chars || 0) > 0;
+  const hasPreview = readability.has_text_preview && readability.readability_checked && readability.preview_chars > 0;
+  const hasReadablePreview = hasPreview && readability.readability_level !== "none";
+  const requiresStoreContext =
+    hint.requires_store_context ||
+    readability.likely_store_selector_required ||
+    Boolean(decision?.store_context_required);
+  const requiresAccountContext =
+    hint.requires_account_context ||
+    readability.likely_account_required ||
+    Boolean(decision?.account_or_eligibility_context_required);
+  const requiresJsRendering = hint.requires_js_rendering || readability.likely_js_shell;
+  const decisionLocalityRequired = Boolean(decision?.locality_required);
+
+  const blockers = new Set<string>(Array.isArray(hint.blockers) ? hint.blockers : []);
+  const warnings = new Set<string>([
+    ...(Array.isArray(hint.warnings) ? hint.warnings : []),
+    ...(Array.isArray(readability.warnings) ? readability.warnings : []),
+    ...(Array.isArray(probeResult.warnings) ? probeResult.warnings : []),
+    ...(Array.isArray(decision?.warnings) ? decision?.warnings || [] : []),
+  ]);
+
+  const requiredBeforePreviewParser = new Set<string>();
+  const requiredBeforeControlledExtraction = new Set<string>();
+  const requiredBeforeUserFacing = new Set<string>([
+    "human_review_required_before_user_facing",
+    "locality_and_store_verification_required",
+    "quality_and_safety_validation_required",
+  ]);
+
+  if (!previewSuccess) {
+    requiredBeforePreviewParser.add("preview_success_required");
+  }
+  if (!hasReadablePreview) {
+    requiredBeforePreviewParser.add("readable_preview_required");
+    blockers.add("readability_not_sufficient_for_preview_parser");
+  }
+  if (requiresJsRendering) {
+    requiredBeforePreviewParser.add("js_rendering_path_required");
+    requiredBeforeControlledExtraction.add("js_rendering_path_required");
+    blockers.add("js_rendering_required_before_parser");
+  }
+  if (requiresStoreContext) {
+    requiredBeforePreviewParser.add("store_context_required");
+    requiredBeforeControlledExtraction.add("store_context_required");
+  }
+  if (requiresAccountContext) {
+    requiredBeforePreviewParser.add("account_or_eligibility_context_required");
+    requiredBeforeControlledExtraction.add("account_or_eligibility_context_required");
+    blockers.add("account_context_required_before_parser");
+  }
+
+  if (!hint.safe_to_attempt_preview_parser_later) {
+    requiredBeforeControlledExtraction.add("preview_parser_safety_gate_required");
+  }
+  if (!previewSuccess) {
+    requiredBeforeControlledExtraction.add("stable_probe_preview_required");
+  }
+  if (!Boolean(decision?.safe_for_future_fetch)) {
+    requiredBeforeControlledExtraction.add("future_fetch_safety_gate_required");
+  }
+  if (decisionLocalityRequired) {
+    requiredBeforeControlledExtraction.add("locality_verification_required");
+  }
+
+  const sourceScope = normalizeText(decision?.plan.source.source_scope).toLowerCase();
+  const explicitlyOnlineNationallyUsable = sourceScope === "online";
+  const insideRequestedRadius = Boolean(localityEligibility?.inside_requested_radius);
+  const canBeConsideredNearby = Boolean(localityEligibility?.can_be_considered_nearby);
+  const requiresRedeemableLocationVerification = Boolean(localityEligibility?.requires_redeemable_location_verification);
+  const localityBlockReasons = Array.isArray(localityEligibility?.locality_block_reasons)
+    ? localityEligibility?.locality_block_reasons || []
+    : [];
+
+  if (!insideRequestedRadius && !explicitlyOnlineNationallyUsable) {
+    requiredBeforeControlledExtraction.add("source_location_must_be_inside_selected_radius");
+    requiredBeforeControlledExtraction.add("redeemable_location_verification_required");
+    warnings.add("source_not_verified_inside_requested_radius");
+  }
+
+  if (requiresRedeemableLocationVerification) {
+    requiredBeforeControlledExtraction.add("redeemable_location_verification_required");
+    requiredBeforeControlledExtraction.add("source_location_must_be_inside_selected_radius");
+    warnings.add("source_not_verified_inside_requested_radius");
+  }
+
+  const safeToAttemptPreviewParserLater =
+    hint.safe_to_attempt_preview_parser_later &&
+    previewSuccess &&
+    hasReadablePreview;
+
+  const safeToAttemptControlledExtractionLater =
+    safeToAttemptPreviewParserLater &&
+    blockers.size === 0 &&
+    !requiresAccountContext &&
+    !requiresJsRendering &&
+    !decisionLocalityRequired &&
+    (
+      (insideRequestedRadius && !requiresRedeemableLocationVerification) ||
+      explicitlyOnlineNationallyUsable
+    );
+
+  let capabilityLevel: ShelfProofDealBrainParserCapability["capability_level"] = "not_capable";
+  if (!hasReadablePreview || readability.readability_level === "none") {
+    capabilityLevel = "not_capable";
+  } else if (safeToAttemptControlledExtractionLater) {
+    capabilityLevel = "controlled_extraction_candidate";
+  } else if (safeToAttemptPreviewParserLater) {
+    capabilityLevel = "preview_parse_capable";
+  } else {
+    capabilityLevel = "review_required";
+  }
+
+  if (capabilityLevel !== "controlled_extraction_candidate") {
+    warnings.add("controlled_extraction_requires_additional_validation");
+  }
+
+  return {
+    source_name: sourceName,
+    source_url: sourceUrl,
+    capability_checked: hasPreview,
+    recommended_strategy: hint.recommended_strategy,
+    parser_readiness: hint.parser_readiness,
+    capability_level: capabilityLevel,
+    safe_to_attempt_preview_parser_later: safeToAttemptPreviewParserLater,
+    safe_to_attempt_controlled_extraction_later: safeToAttemptControlledExtractionLater,
+    safe_to_extract_user_facing_deals: false,
+    inside_requested_radius: insideRequestedRadius,
+    can_be_considered_nearby: canBeConsideredNearby,
+    requires_redeemable_location_verification: requiresRedeemableLocationVerification,
+    locality_block_reasons: localityBlockReasons,
+    required_before_preview_parser: Array.from(requiredBeforePreviewParser),
+    required_before_controlled_extraction: Array.from(requiredBeforeControlledExtraction),
+    required_before_user_facing: Array.from(requiredBeforeUserFacing),
+    blockers: Array.from(blockers),
+    warnings: Array.from(warnings),
+    source_verification_summary: {
+      locality_required: decisionLocalityRequired,
+      store_context_required: Boolean(decision?.store_context_required),
+      account_or_eligibility_context_required: Boolean(decision?.account_or_eligibility_context_required),
+      safe_for_future_fetch: Boolean(decision?.safe_for_future_fetch),
+      safe_for_user_facing_results: Boolean(decision?.safe_for_user_facing_results),
+    },
+    probe_summary: {
+      attempted_fetch: Boolean(probeResult.attempted_fetch),
+      body_read_outcome: probeResult.body_read_outcome || null,
+      preview_success: previewSuccess,
+      preview_chars: Number(probeResult.body_preview_chars || readability.preview_chars || 0),
+    },
+    readability_summary: {
+      readability_level: readability.readability_level,
+      readability_score: Number(readability.readability_score || 0),
+      likely_weekly_ad_source: Boolean(readability.likely_weekly_ad_source),
+      likely_js_shell: Boolean(readability.likely_js_shell),
+      likely_store_selector_required: Boolean(readability.likely_store_selector_required),
+      likely_account_required: Boolean(readability.likely_account_required),
+    },
+    candidate_count: 0,
+    extracted_deal_count: 0,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+  };
+}
+
+function createDealBrainParserCapabilities(
+  hints: ShelfProofDealBrainParserStrategyHint[],
+  readabilities: ShelfProofDealBrainReadabilityPreview[],
+  probeResults: ShelfProofDealBrainSingleSourceFetchProbeResult[],
+  decisions: ShelfProofDealBrainExecutionDecision[],
+  localityEligibilities: ShelfProofDealBrainSourceLocalityEligibility[],
+): ShelfProofDealBrainParserCapability[] {
+  const safeHints = Array.isArray(hints) ? hints : [];
+  const safeReadabilities = Array.isArray(readabilities) ? readabilities : [];
+  const safeProbeResults = Array.isArray(probeResults) ? probeResults : [];
+  const safeDecisions = Array.isArray(decisions) ? decisions : [];
+  const safeLocalityEligibilities = Array.isArray(localityEligibilities) ? localityEligibilities : [];
+
+  const keyBySource = (sourceName: string, sourceUrl: string) => {
+    const normalizedName = normalizeText(sourceName).toLowerCase();
+    const normalizedUrl = normalizeText(sourceUrl).toLowerCase();
+    return normalizedUrl || normalizedName;
+  };
+
+  const readabilityByKey = new Map<string, ShelfProofDealBrainReadabilityPreview>();
+  for (const item of safeReadabilities) {
+    readabilityByKey.set(keyBySource(item.source_name, item.source_url), item);
+  }
+
+  const probeByKey = new Map<string, ShelfProofDealBrainSingleSourceFetchProbeResult>();
+  for (const item of safeProbeResults) {
+    probeByKey.set(keyBySource(item.source_name, item.source_url), item);
+  }
+
+  const decisionByKey = new Map<string, ShelfProofDealBrainExecutionDecision>();
+  for (const item of safeDecisions) {
+    decisionByKey.set(
+      keyBySource(item.plan.source.source_name || "", item.plan.source.source_url || ""),
+      item,
+    );
+  }
+
+  const localityByKey = new Map<string, ShelfProofDealBrainSourceLocalityEligibility>();
+  for (const item of safeLocalityEligibilities) {
+    localityByKey.set(
+      keyBySource(item.source_name || "", item.source_url || ""),
+      item,
+    );
+    localityByKey.set(item.source_identity_key, item);
+  }
+
+  return safeHints.map((hint) => {
+    const key = keyBySource(hint.source_name, hint.source_url);
+    const readability = readabilityByKey.get(key) || {
+      source_name: hint.source_name,
+      source_url: hint.source_url,
+      readability_checked: false,
+      has_text_preview: false,
+      preview_chars: 0,
+      readability_score: 0,
+      readability_level: "none" as const,
+      likely_html_shell: false,
+      likely_js_shell: false,
+      likely_weekly_ad_source: false,
+      likely_coupon_source: false,
+      likely_store_selector_required: false,
+      likely_account_required: false,
+      signals: [],
+      warnings: [],
+      candidate_count: 0,
+      extracted_deal_count: 0,
+      would_call_ai: false,
+      would_write_cache: false,
+      would_return_to_app: false,
+      safe_for_user_facing_results: false,
+    };
+    const probeResult = probeByKey.get(key) || {
+      source_name: hint.source_name,
+      source_url: hint.source_url,
+      source_domain: null,
+      probe_enabled: false,
+      attempted_fetch: false,
+      fetch_allowed: false,
+      fetch_blocked_reason: "missing_probe_result",
+      http_status: null,
+      ok: null,
+      content_type: null,
+      content_length: null,
+      text_preview: null,
+      preview_truncated: false,
+      candidate_count: 0,
+      extracted_deal_count: 0,
+      would_call_ai: false,
+      would_write_cache: false,
+      would_return_to_app: false,
+      safe_for_user_facing_results: false,
+      warnings: ["probe_result_missing_for_capability_matrix"],
+      required_verifications: [],
+      metadata: {},
+      body_read_outcome: "not_attempted" as const,
+      body_bytes_read: 0,
+      body_preview_chars: 0,
+      response_size_guard_triggered: false,
+      content_type_guard_triggered: false,
+      stream_reader_available: false,
+      probe_duration_ms: null,
+    };
+    const decision = decisionByKey.get(key) || null;
+    const localityEligibility =
+      localityByKey.get(key) ||
+      localityByKey.get(createDealBrainSourceIdentityKey(decision?.plan.source || {
+        id: "",
+        source_name: hint.source_name,
+        source_url: hint.source_url,
+        source_type: "other",
+        source_scope: "unknown",
+      } as DealSourceRegistryRow)) ||
+      null;
+    return createDealBrainParserCapability(hint, readability, probeResult, decision, localityEligibility);
+  });
+}
+
+function summarizeDealBrainParserCapabilities(
+  capabilities: ShelfProofDealBrainParserCapability[],
+): Record<string, unknown> {
+  const safeCapabilities = Array.isArray(capabilities) ? capabilities : [];
+  const previewParseCapableCount = safeCapabilities.filter((item) => item.capability_level === "preview_parse_capable").length;
+  const controlledExtractionCandidateCount = safeCapabilities.filter((item) =>
+    item.capability_level === "controlled_extraction_candidate"
+  ).length;
+  const reviewRequiredCount = safeCapabilities.filter((item) => item.capability_level === "review_required").length;
+  const notCapableCount = safeCapabilities.filter((item) => item.capability_level === "not_capable").length;
+  const safeToAttemptPreviewParserLaterCount = safeCapabilities.filter((item) => item.safe_to_attempt_preview_parser_later).length;
+  const safeToAttemptControlledExtractionLaterCount = safeCapabilities.filter((item) =>
+    item.safe_to_attempt_controlled_extraction_later
+  ).length;
+  const safeToExtractUserFacingDealsCount = safeCapabilities.filter((item) => item.safe_to_extract_user_facing_deals).length;
+  const localityRequiredCount = safeCapabilities.filter((item) => item.source_verification_summary.locality_required).length;
+  const storeContextRequiredCount = safeCapabilities.filter((item) => item.source_verification_summary.store_context_required)
+    .length;
+  const accountOrEligibilityContextRequiredCount = safeCapabilities.filter((item) =>
+    item.source_verification_summary.account_or_eligibility_context_required
+  ).length;
+  const previewSuccessCount = safeCapabilities.filter((item) => item.probe_summary.preview_success).length;
+  const candidateCountTotal = safeCapabilities.reduce((sum, item) => sum + Number(item.candidate_count || 0), 0);
+  const extractedDealCountTotal = safeCapabilities.reduce((sum, item) => sum + Number(item.extracted_deal_count || 0), 0);
+  const wouldCallAiCount = safeCapabilities.filter((item) => item.would_call_ai).length;
+  const wouldWriteCacheCount = safeCapabilities.filter((item) => item.would_write_cache).length;
+  const wouldReturnToAppCount = safeCapabilities.filter((item) => item.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safeCapabilities.filter((item) => item.safe_for_user_facing_results).length;
+  const topCapabilities = safeCapabilities.slice(0, 5).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    recommended_strategy: item.recommended_strategy,
+    parser_readiness: item.parser_readiness,
+    capability_level: item.capability_level,
+    safe_to_attempt_preview_parser_later: item.safe_to_attempt_preview_parser_later,
+    safe_to_attempt_controlled_extraction_later: item.safe_to_attempt_controlled_extraction_later,
+    safe_to_extract_user_facing_deals: item.safe_to_extract_user_facing_deals,
+    inside_requested_radius: item.inside_requested_radius,
+    can_be_considered_nearby: item.can_be_considered_nearby,
+    requires_redeemable_location_verification: item.requires_redeemable_location_verification,
+    locality_block_reasons: item.locality_block_reasons,
+    required_before_preview_parser: item.required_before_preview_parser,
+    required_before_controlled_extraction: item.required_before_controlled_extraction,
+    required_before_user_facing: item.required_before_user_facing,
+    blockers: item.blockers,
+    warnings: item.warnings,
+    candidate_count: item.candidate_count,
+    extracted_deal_count: item.extracted_deal_count,
+    safe_for_user_facing_results: item.safe_for_user_facing_results,
+  }));
+
+  return {
+    total_capabilities: safeCapabilities.length,
+    preview_parse_capable_count: previewParseCapableCount,
+    controlled_extraction_candidate_count: controlledExtractionCandidateCount,
+    review_required_count: reviewRequiredCount,
+    not_capable_count: notCapableCount,
+    safe_to_attempt_preview_parser_later_count: safeToAttemptPreviewParserLaterCount,
+    safe_to_attempt_controlled_extraction_later_count: safeToAttemptControlledExtractionLaterCount,
+    safe_to_extract_user_facing_deals_count: safeToExtractUserFacingDealsCount,
+    locality_required_count: localityRequiredCount,
+    store_context_required_count: storeContextRequiredCount,
+    account_or_eligibility_context_required_count: accountOrEligibilityContextRequiredCount,
+    preview_success_count: previewSuccessCount,
+    candidate_count_total: candidateCountTotal,
+    extracted_deal_count_total: extractedDealCountTotal,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    top_capabilities: topCapabilities,
+  };
+}
+
+function summarizeDealBrainSingleSourceFetchProbeResults(
+  results: ShelfProofDealBrainSingleSourceFetchProbeResult[],
+): Record<string, unknown> {
+  const safeResults = Array.isArray(results) ? results : [];
+  const attemptedFetchCount = safeResults.filter((item) => item.attempted_fetch).length;
+  const fetchAllowedCount = safeResults.filter((item) => item.fetch_allowed).length;
+  const successfulFetchCount = safeResults.filter((item) => item.attempted_fetch && item.ok === true).length;
+  const blockedCount = safeResults.filter((item) => Boolean(item.fetch_blocked_reason)).length;
+  const candidateCountTotal = safeResults.reduce((sum, item) => sum + Number(item.candidate_count || 0), 0);
+  const extractedDealCountTotal = safeResults.reduce((sum, item) => sum + Number(item.extracted_deal_count || 0), 0);
+  const wouldCallAiCount = safeResults.filter((item) => item.would_call_ai).length;
+  const wouldWriteCacheCount = safeResults.filter((item) => item.would_write_cache).length;
+  const wouldReturnToAppCount = safeResults.filter((item) => item.would_return_to_app).length;
+  const safeForUserFacingResultsCount = safeResults.filter((item) => item.safe_for_user_facing_results).length;
+  const commissaryProbeCount = safeResults.filter((item) =>
+    item.required_verifications.includes("local_commissary_store_required_before_user_facing")
+  ).length;
+  const bodyReadOutcomeCounts = safeResults.reduce<Record<string, number>>((acc, item) => {
+    const key = normalizeText(item.body_read_outcome) || "unknown";
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const blockedBySizeCount = safeResults.filter((item) => item.body_read_outcome === "blocked_by_size").length;
+  const blockedByTypeCount = safeResults.filter((item) => item.body_read_outcome === "blocked_by_type").length;
+  const streamUnavailableCount = safeResults.filter((item) => item.body_read_outcome === "stream_unavailable").length;
+  const previewSuccessCount = safeResults.filter((item) => item.body_read_outcome === "preview_success").length;
+  const fetchErrorCount = safeResults.filter((item) => item.body_read_outcome === "fetch_error").length;
+  const totalBodyBytesRead = safeResults.reduce((sum, item) => sum + Number(item.body_bytes_read || 0), 0);
+  const maxBodyBytesRead = safeResults.reduce((max, item) => Math.max(max, Number(item.body_bytes_read || 0)), 0);
+  const totalBodyPreviewChars = safeResults.reduce((sum, item) => sum + Number(item.body_preview_chars || 0), 0);
+  const maxBodyPreviewChars = safeResults.reduce((max, item) => Math.max(max, Number(item.body_preview_chars || 0)), 0);
+  const probeDurations = safeResults
+    .map((item) => item.probe_duration_ms)
+    .filter((value): value is number => Number.isFinite(Number(value)) && Number(value) >= 0)
+    .map((value) => Number(value));
+  const averageProbeDurationMs = probeDurations.length > 0
+    ? Number((probeDurations.reduce((sum, value) => sum + value, 0) / probeDurations.length).toFixed(2))
+    : null;
+
+  const skipReasonCounts = safeResults.reduce<Record<string, number>>((acc, item) => {
+    const key = normalizeText(item.fetch_blocked_reason) || "none";
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const topResults = safeResults.slice(0, 5).map((item) => ({
+    source_name: item.source_name,
+    source_url: item.source_url,
+    attempted_fetch: item.attempted_fetch,
+    fetch_allowed: item.fetch_allowed,
+    fetch_blocked_reason: item.fetch_blocked_reason,
+    body_read_outcome: item.body_read_outcome,
+    body_bytes_read: item.body_bytes_read,
+    body_preview_chars: item.body_preview_chars,
+    response_size_guard_triggered: item.response_size_guard_triggered,
+    content_type_guard_triggered: item.content_type_guard_triggered,
+    stream_reader_available: item.stream_reader_available,
+    probe_duration_ms: item.probe_duration_ms,
+    candidate_count: item.candidate_count,
+    extracted_deal_count: item.extracted_deal_count,
+    safe_for_user_facing_results: item.safe_for_user_facing_results,
+  }));
+
+  const probeSummaryGeneratedAt = new Date().toISOString();
+  const stableSummaryInput = JSON.stringify({
+    probe_observability_schema_version: SHELFPROOF_DEAL_BRAIN_PROBE_OBSERVABILITY_SCHEMA_VERSION,
+    total_results: safeResults.length,
+    attempted_fetch_count: attemptedFetchCount,
+    blocked_count: blockedCount,
+    preview_success_count: previewSuccessCount,
+    fetch_error_count: fetchErrorCount,
+    top_result_source_names: topResults.map((item) => item.source_name),
+    top_result_source_urls: topResults.map((item) => item.source_url),
+    deal_brain_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN,
+    test_fetch_eligibility_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY,
+    single_source_fetch_probe_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE,
+  });
+  const probeSummaryId = createDealBrainProbeSummaryId(stableSummaryInput);
+
+  return {
+    total_results: safeResults.length,
+    attempted_fetch_count: attemptedFetchCount,
+    fetch_allowed_count: fetchAllowedCount,
+    successful_fetch_count: successfulFetchCount,
+    blocked_count: blockedCount,
+    candidate_count_total: candidateCountTotal,
+    extracted_deal_count_total: extractedDealCountTotal,
+    would_call_ai_count: wouldCallAiCount,
+    would_write_cache_count: wouldWriteCacheCount,
+    would_return_to_app_count: wouldReturnToAppCount,
+    safe_for_user_facing_results_count: safeForUserFacingResultsCount,
+    commissary_probe_count: commissaryProbeCount,
+    body_read_outcome_counts: bodyReadOutcomeCounts,
+    blocked_by_size_count: blockedBySizeCount,
+    blocked_by_type_count: blockedByTypeCount,
+    stream_unavailable_count: streamUnavailableCount,
+    preview_success_count: previewSuccessCount,
+    fetch_error_count: fetchErrorCount,
+    total_body_bytes_read: totalBodyBytesRead,
+    max_body_bytes_read: maxBodyBytesRead,
+    total_body_preview_chars: totalBodyPreviewChars,
+    max_body_preview_chars: maxBodyPreviewChars,
+    average_probe_duration_ms: averageProbeDurationMs,
+    skip_reason_counts: skipReasonCounts,
+    top_results: topResults,
+    metadata: {
+      probe_observability_schema_version: SHELFPROOF_DEAL_BRAIN_PROBE_OBSERVABILITY_SCHEMA_VERSION,
+      probe_summary_generated_at: probeSummaryGeneratedAt,
+      probe_summary_id: probeSummaryId,
+      probe_summary_label: "single_source_fetch_probe",
+      probe_summary_fingerprint_version: SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_VERSION,
+      probe_summary_input_fingerprint_components: SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_COMPONENTS,
+      probe_summary_contract: {
+        required_metadata_keys: SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_REQUIRED_METADATA_KEYS,
+        required_flags_keys: [
+          "deal_brain_enabled",
+          "test_fetch_eligibility_enabled",
+          "single_source_fetch_probe_enabled",
+        ],
+        required_top_result_keys: [
+          "source_name",
+          "attempted_fetch",
+          "fetch_allowed",
+          "fetch_blocked_reason",
+          "body_read_outcome",
+          "candidate_count",
+          "extracted_deal_count",
+          "safe_for_user_facing_results",
+        ],
+      },
+      dry_run_safe: true,
+      user_facing_results_enabled: false,
+      candidate_generation_enabled: false,
+      ai_extraction_enabled: false,
+      cache_write_enabled: false,
+      database_write_enabled: false,
+      max_probe_count: 1,
+    },
+    flags: {
+      deal_brain_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN,
+      test_fetch_eligibility_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY,
+      single_source_fetch_probe_enabled: ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE,
+    },
+  };
+}
+
+async function loadTrustedDealSourcesForDealBrain(
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<DealSourceRegistryRow[]> {
+  if (!supabase) {
+    console.warn("SHELFPROOF_DEAL_BRAIN_SOURCE_REGISTRY_UNAVAILABLE", {
+      reason: "missing_supabase_service_role_client",
+      has_supabase_url: Boolean(supabaseUrl),
+      has_service_role_key: Boolean(supabaseServiceRoleKey),
+    });
+    return [];
+  }
+
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: params.locationName,
+    latitude: params.latitude,
+    longitude: params.longitude,
+    radiusMiles: params.radiusMiles,
+  });
+
+  const preferredCountry = requestedLocality.requested_country ? "US" : "US";
+  const preferredState = normalizeStateNameOrAbbreviation(requestedLocality.requested_state_abbr || "") || "";
+  const preferredCity = normalizeText(requestedLocality.requested_city || "").toLowerCase();
+  const allowedScopes = ["national", "state", "city", "brand_or_chain", "specific_store", "online"];
+  const maxRows = 50;
+  const selectColumns = [
+    "id",
+    "source_name",
+    "source_url",
+    "source_domain",
+    "brand_name",
+    "store_name",
+    "store_chain",
+    "source_type",
+    "source_scope",
+    "country",
+    "state",
+    "city",
+    "postal_code",
+    "place_id",
+    "store_id",
+    "is_official_source",
+    "is_active",
+    "crawl_allowed",
+    "extraction_mode",
+    "requires_ocr",
+    "requires_js",
+    "trust_score",
+    "success_count",
+    "failure_count",
+    "last_checked_at",
+    "last_success_at",
+    "last_failure_at",
+    "last_failure_reason",
+    "notes",
+    "metadata",
+  ].join(",");
+
+  try {
+    const { data, error } = await supabase
+      .from("deal_source_registry")
+      .select(selectColumns)
+      .eq("is_active", true)
+      .eq("crawl_allowed", true)
+      .in("source_scope", allowedScopes)
+      .order("is_official_source", { ascending: false, nullsFirst: false })
+      .order("trust_score", { ascending: false, nullsFirst: false })
+      .order("success_count", { ascending: false, nullsFirst: false })
+      .order("source_name", { ascending: true })
+      .limit(maxRows);
+
+    if (error) {
+      console.error("SHELFPROOF_DEAL_BRAIN_SOURCE_REGISTRY_LOAD_ERROR", {
+        message: error.message,
+      });
+      return [];
+    }
+
+    const rows = Array.isArray(data) ? data as DealSourceRegistryRow[] : [];
+    const scoredRows = rows
+      .map((row, index) => {
+        const rowCountry = normalizeText(String(row.country || "")).toUpperCase();
+        const rowState = normalizeStateNameOrAbbreviation(String(row.state || "")) || "";
+        const rowCity = normalizeText(String(row.city || "")).toLowerCase();
+        const localityScore =
+          (rowCountry && rowCountry === preferredCountry ? 2 : 0) +
+          (preferredState && rowState === preferredState ? 2 : 0) +
+          (preferredCity && rowCity === preferredCity ? 1 : 0);
+
+        return {
+          row,
+          index,
+          localityScore,
+          officialScore: row.is_official_source ? 1 : 0,
+          trustScore: Number.isFinite(Number(row.trust_score)) ? Number(row.trust_score) : 0,
+          successScore: Number.isFinite(Number(row.success_count)) ? Number(row.success_count) : 0,
+          sourceName: normalizeText(row.source_name || "").toLowerCase(),
+        };
+      })
+      .sort((a, b) => {
+        if (b.localityScore !== a.localityScore) return b.localityScore - a.localityScore;
+        if (b.officialScore !== a.officialScore) return b.officialScore - a.officialScore;
+        if (b.trustScore !== a.trustScore) return b.trustScore - a.trustScore;
+        if (b.successScore !== a.successScore) return b.successScore - a.successScore;
+        if (a.sourceName !== b.sourceName) return a.sourceName.localeCompare(b.sourceName);
+        return a.index - b.index;
+      })
+      .map((entry) => entry.row)
+      .slice(0, maxRows);
+
+    return scoredRows;
+  } catch (error) {
+    console.error("SHELFPROOF_DEAL_BRAIN_SOURCE_REGISTRY_LOAD_ERROR", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
+}
+
+function normalizeShelfProofDealBrainCandidateToDealRecord(
+  candidate: ShelfProofDealBrainCandidate,
+  context: ShelfProofDealBrainCollectorParams,
+): DealRecord | null {
+  // Foundation-only normalizer stub.
+  // TODO: map candidate fields into DealRecord once Deal Brain routing is enabled.
+  // Intended future mapping coverage:
+  // - title -> display_title
+  // - store_name -> store_name/business_name
+  // - source_url -> source_url/deal_url
+  // - source_domain -> source_name fallback
+  // - deal_summary -> display_subtitle/sale_terms
+  // - sale_price -> sale_price
+  // - regular_price -> regular_price
+  // - savings_text -> discount_amount/discount_percent derivation
+  // - expiration_date -> expires_at
+  // - city/state -> locality context hints
+  // - lat/lng -> verified_latitude/verified_longitude
+  // - local_relevance_type -> local_relevance_type
+  // - radius_verified -> radius_verified
+  // - distance_miles -> distance_miles/proximity_label
+  // - confidence -> price_confidence/quality signals
+  // - score -> ranking metadata
+  // - reject_reason -> radius_reject_reason/local rejection telemetry
+  // - metadata -> structured debug/supporting context
+  void candidate;
+  void context;
+  return null;
 }
 
 serve(async (req: Request) => {
@@ -2038,30 +5612,6 @@ serve(async (req: Request) => {
       force_refresh: forceRefresh,
     });
 
-    if (DEAL_SEARCH_PROVIDER !== "serpapi") {
-      return jsonResponse(
-        {
-          success: false,
-          source: "discover-local-deals",
-          message: "Unsupported provider. Set DEAL_SEARCH_PROVIDER=serpapi.",
-          deals: [],
-        },
-        500,
-      );
-    }
-
-    if (!SERPAPI_API_KEY) {
-      return jsonResponse(
-        {
-          success: false,
-          source: "discover-local-deals",
-          message: "Server missing SERPAPI_API_KEY.",
-          deals: [],
-        },
-        500,
-      );
-    }
-
     console.info("DISCOVER_LOCAL_DEALS_PROVIDER_SELECTED", {
       provider: DEAL_SEARCH_PROVIDER,
       cache_enabled: Boolean(supabase),
@@ -2074,14 +5624,6 @@ serve(async (req: Request) => {
     if (RUN_LOCALITY_GUARD_SELF_TESTS) {
       runLocalityGuardSelfTests();
     }
-
-    const query = buildBroadLocalDealQuery({
-      locationName,
-      searchTerm,
-      dealCategories,
-      latitude,
-      longitude,
-    });
 
     const cacheKey = buildCacheKey({
       latitude,
@@ -2097,191 +5639,220 @@ serve(async (req: Request) => {
       force_refresh: forceRefresh,
     });
 
-    if (!forceRefresh) {
-      const cachedDeals = await readDealsCache(cacheKey);
-      if (cachedDeals && cachedDeals.length > 0) {
-        const finalCachedResult = await finalizeDealRecords(
-          cachedDeals,
-          {
-            locationName,
-            latitude,
-            longitude,
-            radiusMiles,
-          },
-          limit,
-        );
-        console.info("DISCOVER_LOCAL_DEALS_CACHE_HIT", {
-          cache_key: cacheKey,
-          deal_count: finalCachedResult.deals.length,
-        });
-        return jsonResponse(
-          {
-            success: true,
-            source: "discover-local-deals",
-            latitude,
-            longitude,
-            radiusMiles,
-            deals: finalCachedResult.deals.slice(0, limit),
-            quality_summary: finalCachedResult.summary,
-            provider: "serpapi",
-            cached: true,
-          },
-          200,
-        );
-      }
-    }
-
     console.info("DISCOVER_LOCAL_DEALS_CACHE_MISS", {
       cache_key: cacheKey,
       reason: forceRefresh ? "force_refresh" : "no_cached_results",
     });
 
-    console.info("DISCOVER_LOCAL_DEALS_SERPAPI_GOOGLE_START", {
-      query,
-      limit,
-      has_location_name: Boolean(locationName),
-    });
-
-    let googleDeals: DealRecord[] = [];
-    let weakGoogleResult = true;
-    let googleProviderError: string | null = null;
-    let shoppingProviderError: string | null = null;
-
-    try {
-      const googlePayload = await fetchSerpApi("google", {
-        query,
+    if (ENABLE_SHELFPROOF_DEAL_BRAIN) {
+      // Deal Brain planning/probe branch remains non-user-facing until candidate
+      // normalization and safety gating are explicitly enabled.
+      const dealBrainContext: ShelfProofDealBrainCollectorParams = {
+        latitude,
+        longitude,
+        radiusMiles,
         limit,
-        locationName,
-        latitude,
-        longitude,
-      });
-
-      googleDeals = parseGoogleSearchDeals(googlePayload, limit);
-      console.info("DISCOVER_LOCAL_DEALS_SERPAPI_SUCCESS", {
-        engine: "google",
-        raw_result_count: Array.isArray(googlePayload?.organic_results)
-          ? googlePayload.organic_results.length
-          : 0,
-        parsed_deal_count: googleDeals.length,
-      });
-
-      weakGoogleResult = googleDeals.length < Math.max(2, Math.ceil(limit / 4));
-    } catch (error) {
-      googleProviderError = error instanceof Error ? error.message : String(error);
-      console.warn("DISCOVER_LOCAL_DEALS_SERPAPI_NON_BLOCKING_ERROR", {
-        engine: "google",
-        message: googleProviderError,
-      });
-    }
-
-    if (weakGoogleResult) {
-      console.info("DISCOVER_LOCAL_DEALS_SERPAPI_GOOGLE_SHOPPING_START", {
-        query,
-        limit,
-      });
-
-      try {
-        const shoppingPayload = await fetchSerpApi("google_shopping", {
-          query,
-          limit,
-          locationName,
-          latitude,
-          longitude,
-        });
-
-        const shoppingDeals = parseGoogleShoppingDeals(shoppingPayload, limit);
-
-        console.info("DISCOVER_LOCAL_DEALS_SERPAPI_SUCCESS", {
-          engine: "google_shopping",
-          raw_result_count: Array.isArray(shoppingPayload?.shopping_results)
-            ? shoppingPayload.shopping_results.length
-            : 0,
-          parsed_deal_count: shoppingDeals.length,
-        });
-
-        googleDeals = dedupeDeals([...googleDeals, ...shoppingDeals], limit);
-      } catch (error) {
-        shoppingProviderError = error instanceof Error ? error.message : String(error);
-        console.warn("DISCOVER_LOCAL_DEALS_SERPAPI_NON_BLOCKING_ERROR", {
-          engine: "google_shopping",
-          message: shoppingProviderError,
-        });
-      }
-    }
-
-    const finalDealResult = await finalizeDealRecords(
-      googleDeals,
-      {
-        locationName,
-        latitude,
-        longitude,
-        radiusMiles,
-      },
-      limit,
-    );
-    console.info("DISCOVER_LOCAL_DEALS_PARSED", {
-      deal_count: finalDealResult.deals.length,
-      query,
-      used_shopping_fallback: weakGoogleResult,
-    });
-
-    if (finalDealResult.deals.length === 0 && googleProviderError && shoppingProviderError) {
-      console.warn("DISCOVER_LOCAL_DEALS_PROVIDER_DEGRADED_EMPTY", {
-        google_error: googleProviderError,
-        shopping_error: shoppingProviderError,
-      });
-
-      return successResponse({
-        source: "discover-local-deals",
-        latitude,
-        longitude,
-        radiusMiles,
-        deals: [],
-        provider: "serpapi",
-        cached: false,
-        degraded: true,
-        message: "Deal provider temporarily unavailable.",
-      });
-    }
-
-    if (finalDealResult.deals.length === 0) {
-      console.info("DISCOVER_LOCAL_DEALS_EMPTY", {
-        query,
-        radiusMiles,
-        latitude,
-        longitude,
-      });
-    }
-
-    await writeDealsCache(
-      cacheKey,
-      {
-        latitude,
-        longitude,
-        radiusMiles,
         locationName,
         searchTerm,
         dealCategories,
-        requestQuery: query,
-        limit,
-      },
-      finalDealResult.deals,
-    );
+      };
 
-    return jsonResponse(
+      const trustedSources = await loadTrustedDealSourcesForDealBrain(dealBrainContext);
+
+      console.info("SHELFPROOF_DEAL_BRAIN_SOURCE_REGISTRY_COUNT", {
+        source_registry_count: trustedSources.length,
+      });
+
+      const sourceLocalityEligibilities = evaluateDealBrainSourceLocalityEligibilities(
+        trustedSources,
+        dealBrainContext,
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_SOURCE_LOCALITY_ELIGIBILITY_SUMMARY",
+        summarizeDealBrainSourceLocalityEligibilities(sourceLocalityEligibilities),
+      );
+
+      const trustedSourcePlans = planTrustedDealSourcesForDealBrain(trustedSources, {
+        ...dealBrainContext,
+        trustedSources,
+        trustedSourceLocalityEligibilities: sourceLocalityEligibilities,
+      });
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_SOURCE_PLAN_SUMMARY",
+        summarizeDealBrainSourcePlans(trustedSourcePlans, sourceLocalityEligibilities),
+      );
+
+      const sourceExecutionDecisions = evaluateDealBrainSourceExecutionGuards(
+        trustedSourcePlans,
+        {
+          ...dealBrainContext,
+          trustedSources,
+          trustedSourcePlans,
+          trustedSourceLocalityEligibilities: sourceLocalityEligibilities,
+        },
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_EXECUTION_GUARD_SUMMARY",
+        summarizeDealBrainExecutionDecisions(sourceExecutionDecisions, sourceLocalityEligibilities),
+      );
+
+      const dryRunFetchIntents = createDealBrainDryRunFetchIntents(
+        sourceExecutionDecisions,
+        {
+          ...dealBrainContext,
+          trustedSources,
+          trustedSourcePlans,
+        },
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_DRY_RUN_FETCH_INTENT_SUMMARY",
+        summarizeDealBrainDryRunFetchIntents(dryRunFetchIntents),
+      );
+
+      const testFetchEligibilities = evaluateDealBrainTestFetchEligibilities(
+        dryRunFetchIntents,
+        {
+          ...dealBrainContext,
+          trustedSources,
+          trustedSourcePlans,
+        },
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY_SUMMARY",
+        summarizeDealBrainTestFetchEligibilities(testFetchEligibilities),
+      );
+
+      const testFetchSkeletonResults = await executeDealBrainTestFetchSkeletons(
+        testFetchEligibilities,
+        {
+          ...dealBrainContext,
+          trustedSources,
+          trustedSourcePlans,
+        },
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_TEST_FETCH_SKELETON_SUMMARY",
+        summarizeDealBrainTestFetchSkeletonResults(testFetchSkeletonResults),
+      );
+
+      const singleSourceFetchProbeResults = await executeDealBrainSingleSourceFetchProbes(
+        testFetchEligibilities,
+        {
+          ...dealBrainContext,
+          trustedSources,
+          trustedSourcePlans,
+        },
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE_SUMMARY",
+        summarizeDealBrainSingleSourceFetchProbeResults(singleSourceFetchProbeResults),
+      );
+
+      const readabilityPreviews = analyzeDealBrainReadabilityPreviews(singleSourceFetchProbeResults);
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_READABILITY_PREVIEW_SUMMARY",
+        summarizeDealBrainReadabilityPreviews(readabilityPreviews),
+      );
+
+      const parserStrategyHints = createDealBrainParserStrategyHints(readabilityPreviews);
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_PARSER_STRATEGY_HINT_SUMMARY",
+        summarizeDealBrainParserStrategyHints(parserStrategyHints),
+      );
+
+      const parserCapabilities = createDealBrainParserCapabilities(
+        parserStrategyHints,
+        readabilityPreviews,
+        singleSourceFetchProbeResults,
+        sourceExecutionDecisions,
+        sourceLocalityEligibilities,
+      );
+
+      console.info(
+        "SHELFPROOF_DEAL_BRAIN_PARSER_CAPABILITY_MATRIX_SUMMARY",
+        summarizeDealBrainParserCapabilities(parserCapabilities),
+      );
+
+      const dealBrainCandidates = await collectShelfProofDealBrainCandidates({
+        ...dealBrainContext,
+        trustedSources,
+        trustedSourcePlans,
+      });
+
+      const normalizedDealBrainRecords = dealBrainCandidates
+        .map((candidate) =>
+          normalizeShelfProofDealBrainCandidateToDealRecord(candidate, {
+            latitude,
+            longitude,
+            radiusMiles,
+            limit,
+            locationName,
+            searchTerm,
+            dealCategories,
+          })
+        )
+        .filter((deal): deal is DealRecord => Boolean(deal));
+
+      const rejectedByStubCount = Math.max(
+        0,
+        dealBrainCandidates.length - normalizedDealBrainRecords.length,
+      );
+
+      console.info("SHELFPROOF_DEAL_BRAIN_STUB_COUNTS", {
+        deal_brain_candidates_collected: dealBrainCandidates.length,
+        deal_brain_candidates_normalized: normalizedDealBrainRecords.length,
+        deal_brain_candidates_rejected_by_stub: rejectedByStubCount,
+      });
+
+      // TODO: Normalize Deal Brain candidates into DealRecord and return conditionally
+      // once output parity and safety checks are complete.
+    }
+
+    const emptyDealResult = await finalizeDealRecords(
+      [],
       {
-        success: true,
-        source: "discover-local-deals",
+        locationName,
         latitude,
         longitude,
         radiusMiles,
-        deals: finalDealResult.deals,
-        quality_summary: finalDealResult.summary,
-        provider: "serpapi",
-        cached: false,
       },
-      200,
+      limit,
     );
+
+    console.info("SHELFPROOF_SERPAPI_DISABLED_USING_DEAL_BRAIN_ONLY", {
+      source: "shelfproof_deal_brain",
+      legacy_provider_disabled: true,
+      candidate_count: 0,
+      extracted_deal_count: 0,
+      safe_for_user_facing_results: false,
+      cache_write_enabled: false,
+      database_write_enabled: false,
+    });
+
+    return successResponse({
+      source: "shelfproof_deal_brain",
+      latitude,
+      longitude,
+      radiusMiles,
+      deals: emptyDealResult.deals,
+      results: emptyDealResult.deals,
+      quality_summary: emptyDealResult.summary,
+      provider: "deal_brain_only",
+      cached: false,
+      legacy_provider_disabled: true,
+      candidate_count: 0,
+      extracted_deal_count: 0,
+      safe_for_user_facing_results: false,
+    });
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     console.error("DISCOVER_LOCAL_DEALS_ERROR", {

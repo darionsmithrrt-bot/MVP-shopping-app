@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:deal-brain-locality": "node scripts/test-deal-brain-locality.mjs",
+    "test:deal-source-locality": "node scripts/audit-deal-source-locality.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.4",

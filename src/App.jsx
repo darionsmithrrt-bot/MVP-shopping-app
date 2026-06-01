@@ -1838,6 +1838,13 @@ export default function App() {
   const secondGateLockRef = useRef(false);
   const followedStoreNameUnresolvedRef = useRef(new Set());
   const photoAnalysisBarcodePromptVisibleRef = useRef(false);
+  const authUserIdRef = useRef("");
+  const authProfileLoadInFlightRef = useRef({ userId: "", promise: null });
+  const lastHandledAuthSignatureRef = useRef({ signature: "", timestamp: 0 });
+  const authStateInitializedRef = useRef(false);
+  const dealAnalysisRunIdRef = useRef(0);
+  const loadDealPostsInFlightRef = useRef({ key: "", promise: null });
+  const lastLoadDealPostsKeyRef = useRef("");
 
   // ============================================================================
   // STATE - Scanner & Camera
@@ -2055,6 +2062,7 @@ export default function App() {
   const [dealPostDraft, setDealPostDraft] = useState(createInitialDealPostDraft);
   const [dealAnalysisResult, setDealAnalysisResult] = useState(null);
   const [isAnalyzingDeal, setIsAnalyzingDeal] = useState(false);
+  const [dealAnalysisPhase, setDealAnalysisPhase] = useState("");
   const [isPostingDeal, setIsPostingDeal] = useState(false);
   const [, setIsSubmittingDealConfirmation] = useState(false);
   const [, setDealConfirmationMessage] = useState("");
@@ -3867,6 +3875,7 @@ export default function App() {
     localStorage.removeItem("currentUserProfile");
     clearSelectedStoreForCurrentProfile();
 
+    authUserIdRef.current = "";
     setAuthUser(null);
     setCurrentUserProfile(null);
     setDealPosts([]);
@@ -4324,6 +4333,40 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
 
+    const getStoredProfile = () => {
+      try {
+        const savedProfileRaw = localStorage.getItem("currentUserProfile");
+        if (!savedProfileRaw) return null;
+        const parsed = JSON.parse(savedProfileRaw);
+        return parsed && typeof parsed === "object" ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const getStoredVerifiedProfileForUser = (userId) => {
+      const normalizedUserId = String(userId || "").trim();
+      if (!normalizedUserId) return null;
+      const storedProfile = getStoredProfile();
+      if (!storedProfile?.id || storedProfile?.is_guest) return null;
+      if (String(storedProfile.id) !== normalizedUserId) return null;
+      return storedProfile;
+    };
+
+    const clearVerifiedUserState = () => {
+      clearSelectedStoreForCurrentProfile();
+      setDealPosts([]);
+      setFollowedStoreIds([]);
+      setFollowedStoreDetailsById({});
+      setUnresolvedFollowedStoreIds([]);
+      setDealPostDraft(createInitialDealPostDraft());
+      setDealAnalysisResult(null);
+      setDealAnalysisPhase("");
+      setDealFeedMessage("");
+      localStorage.removeItem("currentUserProfile");
+      setCurrentUserProfile(null);
+    };
+
     const loadAuthProfileWithRecovery = async (user) => {
       if (!user?.id) return null;
 
@@ -4353,6 +4396,42 @@ export default function App() {
       }
     };
 
+    const loadAuthProfileDeduped = async (user, { force = false } = {}) => {
+      const userId = String(user?.id || "").trim();
+      if (!userId) return null;
+
+      if (!force) {
+        const cachedProfile = getStoredVerifiedProfileForUser(userId);
+        if (cachedProfile) {
+          setCurrentUserProfile(cachedProfile);
+          return cachedProfile;
+        }
+      }
+
+      const inFlight = authProfileLoadInFlightRef.current;
+      if (inFlight?.promise && inFlight?.userId === userId) {
+        console.info("AUTH_PROFILE_LOAD_DEDUPED", {
+          userId,
+          mode: "reuse_inflight",
+        });
+        return await inFlight.promise;
+      }
+
+      const profilePromise = loadAuthProfileWithRecovery(user);
+      authProfileLoadInFlightRef.current = {
+        userId,
+        promise: profilePromise,
+      };
+
+      try {
+        return await profilePromise;
+      } finally {
+        if (authProfileLoadInFlightRef.current?.promise === profilePromise) {
+          authProfileLoadInFlightRef.current = { userId: "", promise: null };
+        }
+      }
+    };
+
     const bootstrapAuth = async () => {
       console.info("AUTH BOOTSTRAP START");
       setIsAuthLoading(true);
@@ -4372,16 +4451,21 @@ export default function App() {
           console.info("AUTH BOOTSTRAP SESSION FOUND", {
             authUserId: user?.id || null,
           });
+          authUserIdRef.current = String(user?.id || "");
           setAuthUser(user);
-          localStorage.removeItem("currentUserProfile");
-          setCurrentUserProfile(null);
-          await loadAuthProfileWithRecovery(user);
+          const cachedProfile = getStoredVerifiedProfileForUser(user?.id);
+          if (cachedProfile) {
+            setCurrentUserProfile(cachedProfile);
+          } else {
+            await loadAuthProfileDeduped(user, { force: true });
+          }
           // Load the verified user's selected store after profile is loaded
           if (isMounted) {
             loadSelectedStoreForCurrentProfile();
           }
         } else {
           console.info("AUTH BOOTSTRAP NO SESSION");
+          authUserIdRef.current = "";
           setAuthUser(null);
           loadProfileFromLocalStorage({ guestOnly: true });
           // Load guest profile's selected store
@@ -4398,15 +4482,29 @@ export default function App() {
           .includes("session load timed out");
 
         if (didSessionTimeout) {
-          loadProfileFromLocalStorage({ guestOnly: true });
-          // Load guest profile's selected store
-          if (isMounted) {
-            loadSelectedStoreForCurrentProfile();
+          const storedProfile = getStoredProfile();
+          const hasStoredVerifiedProfile = Boolean(storedProfile?.id && !storedProfile?.is_guest);
+
+          if (hasStoredVerifiedProfile) {
+            const storedUserId = String(storedProfile?.id || "").trim();
+            authUserIdRef.current = storedUserId;
+            setCurrentUserProfile(storedProfile);
+            setAuthUser((prev) => prev || { id: storedUserId });
+            setToast({
+              message: "Reconnecting your session...",
+              type: "info",
+            });
+            console.info("AUTH_SESSION_TIMEOUT_PRESERVED", {
+              preservedUserId: storedUserId,
+              preservedFrom: "local_storage",
+            });
+          } else {
+            loadProfileFromLocalStorage({ guestOnly: true });
+            // Load guest profile's selected store
+            if (isMounted) {
+              loadSelectedStoreForCurrentProfile();
+            }
           }
-          setToast({
-            message: "Session took too long to load. Try signing in again.",
-            type: "error",
-          });
         } else {
           setError(err?.message || "Unable to initialize authentication.");
           loadProfileFromLocalStorage({ guestOnly: true });
@@ -4420,6 +4518,7 @@ export default function App() {
           setIsAuthLoading(false);
           setIsCheckingProfile(false);
           setHasCompletedInitialBootstrap(true);
+          authStateInitializedRef.current = true;
           console.info("AUTH BOOTSTRAP COMPLETE");
         }
       }
@@ -4430,54 +4529,104 @@ export default function App() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      const user = session?.user || null;
-      console.info("AUTH STATE CHANGE", {
-        event: _event || null,
-        authUserId: user?.id || null,
+      const authEvent = String(_event || "UNKNOWN");
+      const nextUser = session?.user || null;
+      const nextUserId = String(nextUser?.id || "").trim();
+      const previousUserId = String(authUserIdRef.current || "").trim();
+
+      console.info("AUTH_EVENT_RECEIVED", {
+        authEvent,
+        previousUserId: previousUserId || null,
+        nextUserId: nextUserId || null,
         hasSession: Boolean(session),
       });
-      setAuthUser(user);
 
-      if (user) {
-        // Clear profile-specific state immediately when switching verified users
-        const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
-        if (isDebugMode) {
-          console.info("AUTH_PROFILE_SWITCH_CLEANUP");
+      const signature = `${authEvent}:${nextUserId}`;
+      const now = Date.now();
+      const lastSignature = lastHandledAuthSignatureRef.current;
+      if (
+        authStateInitializedRef.current &&
+        lastSignature?.signature === signature &&
+        now - Number(lastSignature?.timestamp || 0) < 1200
+      ) {
+        console.info("AUTH_EVENT_IGNORED_SAME_USER", {
+          authEvent,
+          nextUserId: nextUserId || null,
+          reason: "duplicate_signature",
+        });
+        if (nextUser) {
+          setAuthUser(nextUser);
         }
-        clearSelectedStoreForCurrentProfile();
-        setDealPosts([]);
-        setFollowedStoreIds([]);
-        setFollowedStoreDetailsById({});
-        setUnresolvedFollowedStoreIds([]);
-        setDealPostDraft(createInitialDealPostDraft());
-        setDealAnalysisResult(null);
-        setDealFeedMessage("");
-        localStorage.removeItem("currentUserProfile");
-        setCurrentUserProfile(null);
-        await loadAuthProfileWithRecovery(user);
-        // Load the new verified user's selected store after profile is loaded
-        if (isMounted) {
-          loadSelectedStoreForCurrentProfile();
-        }
-      } else {
-        // Switching to guest - clear verified user's state, then load guest's
-        const isDebugMode = window.localStorage.getItem("mvpDebug") === "true";
-        if (isDebugMode) {
-          console.info("AUTH_PROFILE_SWITCH_CLEANUP");
-        }
-        clearSelectedStoreForCurrentProfile();
-        setDealPosts([]);
-        setFollowedStoreIds([]);
-        setFollowedStoreDetailsById({});
-        setUnresolvedFollowedStoreIds([]);
-        setDealPostDraft(createInitialDealPostDraft());
-        setDealAnalysisResult(null);
-        setDealFeedMessage("");
+        return;
+      }
+
+      lastHandledAuthSignatureRef.current = {
+        signature,
+        timestamp: now,
+      };
+      authStateInitializedRef.current = true;
+
+      if (authEvent === "SIGNED_OUT") {
+        console.info("AUTH_TRUE_SIGNED_OUT", {
+          previousUserId: previousUserId || null,
+        });
+        authUserIdRef.current = "";
+        setAuthUser(null);
+        clearVerifiedUserState();
         loadProfileFromLocalStorage({ guestOnly: true });
-        // Load guest profile's selected store
         if (isMounted) {
           loadSelectedStoreForCurrentProfile();
         }
+        return;
+      }
+
+      if (!nextUserId) {
+        console.info("AUTH_EVENT_IGNORED_SAME_USER", {
+          authEvent,
+          nextUserId: null,
+          reason: "missing_user_for_non_signout_event",
+        });
+        return;
+      }
+
+      setAuthUser(nextUser);
+
+      const sameUser = previousUserId && previousUserId === nextUserId;
+      if (sameUser) {
+        console.info("AUTH_EVENT_IGNORED_SAME_USER", {
+          authEvent,
+          nextUserId,
+          reason: "same_user_refresh",
+        });
+
+        const cachedProfile = getStoredProfile();
+        const profileUserId = String(cachedProfile?.id || "").trim();
+        const shouldRefreshProfile =
+          !profileUserId ||
+          profileUserId !== nextUserId ||
+          Boolean(cachedProfile?.is_guest);
+
+        if (shouldRefreshProfile) {
+          await loadAuthProfileDeduped(nextUser, { force: true });
+          if (isMounted) {
+            loadSelectedStoreForCurrentProfile();
+          }
+        }
+        return;
+      }
+
+      if (previousUserId && previousUserId !== nextUserId) {
+        console.info("AUTH_TRUE_USER_SWITCH", {
+          previousUserId,
+          nextUserId,
+        });
+        clearVerifiedUserState();
+      }
+
+      authUserIdRef.current = nextUserId;
+      await loadAuthProfileDeduped(nextUser, { force: true });
+      if (isMounted) {
+        loadSelectedStoreForCurrentProfile();
       }
     });
 
@@ -6906,6 +7055,7 @@ body {
     setDealPostDraft(createInitialDealPostDraft());
     setDealAnalysisResult(null);
     setIsAnalyzingDeal(false);
+    setDealAnalysisPhase("");
     setIsPostingDeal(false);
     setDealPostPhotoFile(null);
     setDealPostPhotoPreview("");
@@ -13396,6 +13546,7 @@ body {
       console.error("AUTH SIGN OUT ERROR:", err);
     } finally {
       localStorage.removeItem("currentUserProfile");
+      authUserIdRef.current = "";
       setCurrentUserProfile(null);
       setAuthUser(null);
       setShowLoginModal(false);
@@ -15811,73 +15962,107 @@ body {
     return { publicUrl, filePath };
   };
 
-  const loadDealPosts = async () => {
-    if (!isVerifiedUser) {
-      setDealPosts([]);
-      setDealFeedMessage("Sign in to follow stores, post deals, and receive deal updates.");
-      setIsLoadingDealPosts(false);
-      return;
-    }
-
+  const loadDealPosts = async ({ force = false, reason = "manual" } = {}) => {
     const followedIds = (followedStoreIds || [])
       .map((id) => String(id || "").trim())
       .filter(Boolean);
     const selectedStoreId = String(selectedStore?.id || "").trim();
+    const loadKey = [
+      String(activeScreen || ""),
+      String(activeProfilePanel || ""),
+      isVerifiedUser ? "1" : "0",
+      selectedStoreId,
+      followedIds.join("|"),
+    ].join("::");
 
-    if (!followedIds.length && !selectedStoreId) {
-      setDealPosts([]);
-      setDealFeedMessage("Choose a store or follow stores to see local deals.");
-      setIsLoadingDealPosts(false);
+    const inFlight = loadDealPostsInFlightRef.current;
+    if (!force && inFlight?.promise && inFlight?.key === loadKey) {
+      return await inFlight.promise;
+    }
+
+    if (!force && reason === "effect" && lastLoadDealPostsKeyRef.current === loadKey) {
       return;
     }
 
-    setIsLoadingDealPosts(true);
+    lastLoadDealPostsKeyRef.current = loadKey;
+
+    const loadPromise = (async () => {
+      if (!isVerifiedUser) {
+        setDealFeedMessage("Sign in to follow stores, post deals, and receive deal updates.");
+        setIsLoadingDealPosts(false);
+        return;
+      }
+
+      if (!followedIds.length && !selectedStoreId) {
+        setDealPosts([]);
+        setDealFeedMessage("Choose a store or follow stores to see local deals.");
+        setIsLoadingDealPosts(false);
+        return;
+      }
+
+      setIsLoadingDealPosts(true);
+      if ((dealPosts || []).length > 0) {
+        setDealFeedMessage("Refreshing deals...");
+      }
+
+      try {
+        let query = supabase
+          .from(DEAL_TABLE_SOURCE_PHOTO)
+          .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, business_name, sale_price, regular_price, discount_percent, discount_amount, sale_terms, source_url, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, deal_feed_source, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
+          .in("status", ["active", "needs_confirmation", "ended", "expired", "flagged"])
+          .order("created_at", { ascending: false })
+          .limit(50);
+
+        if (followedIds.length > 0) {
+          query = query.in("store_id", followedIds);
+        } else if (selectedStoreId) {
+          query = query.eq("store_id", selectedStoreId);
+        }
+
+        const { data, error: dealPostsError } = await query;
+
+        if (dealPostsError) {
+          throw dealPostsError;
+        }
+
+        const rows = Array.isArray(data) ? data : [];
+        setDealPosts(rows.map((row) => ({
+          ...row,
+          deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
+          deal_feed_source: String(row?.deal_feed_source || "user_posted"),
+        })));
+
+        if (!rows.length) {
+          if (!followedIds.length && selectedStoreId) {
+            setDealFeedMessage("Follow this store to see deal updates from it.");
+          } else {
+            setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
+          }
+        } else if (!followedIds.length && selectedStoreId) {
+          setDealFeedMessage("Previewing selected store. Follow this store to receive deal updates.");
+        } else {
+          setDealFeedMessage("");
+        }
+      } catch (err) {
+        console.warn("LOAD_DEAL_POSTS_ERROR", err?.message || err);
+        setDealFeedMessage("Could not load deal posts right now.");
+      } finally {
+        setIsLoadingDealPosts(false);
+        setLastDealFeedRefreshAt(new Date());
+      }
+    })();
+
+    loadDealPostsInFlightRef.current = {
+      key: loadKey,
+      promise: loadPromise,
+    };
 
     try {
-      let query = supabase
-        .from(DEAL_TABLE_SOURCE_PHOTO)
-        .select("id, store_id, posted_by, deal_kind, deal_scope, promotion_type, product_name, display_title, display_subtitle, business_name, sale_price, regular_price, discount_percent, discount_amount, sale_terms, source_url, local_relevance_type, deal_visibility_type, detected_city, detected_state_abbr, detected_state_name, verified_latitude, verified_longitude, verified_place_name, verified_address, distance_miles, radius_verified, source_thumbnail_url, source_image_url, deal_feed_source, barcode, aisle, section, shelf, proof_photo_url, created_at, status, needs_review, still_active_count, ended_count, flag_count, confirmation_count, stores(name)")
-        .in("status", ["active", "needs_confirmation", "ended", "expired", "flagged"])
-        .order("created_at", { ascending: false })
-        .limit(50);
-
-      if (followedIds.length > 0) {
-        query = query.in("store_id", followedIds);
-      } else if (selectedStoreId) {
-        query = query.eq("store_id", selectedStoreId);
-      }
-
-      const { data, error: dealPostsError } = await query;
-
-      if (dealPostsError) {
-        throw dealPostsError;
-      }
-
-      const rows = Array.isArray(data) ? data : [];
-      setDealPosts(rows.map((row) => ({
-        ...row,
-        deal_table_source: DEAL_TABLE_SOURCE_PHOTO,
-        deal_feed_source: String(row?.deal_feed_source || "user_posted"),
-      })));
-
-      if (!rows.length) {
-        if (!followedIds.length && selectedStoreId) {
-          setDealFeedMessage("Follow this store to see deal updates from it.");
-        } else {
-          setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
-        }
-      } else if (!followedIds.length && selectedStoreId) {
-        setDealFeedMessage("Previewing selected store. Follow this store to receive deal updates.");
-      } else {
-        setDealFeedMessage("");
-      }
-    } catch (err) {
-      console.warn("LOAD_DEAL_POSTS_ERROR", err?.message || err);
-      setDealPosts([]);
-      setDealFeedMessage("Could not load deal posts right now.");
+      await loadPromise;
     } finally {
-      setIsLoadingDealPosts(false);
-      setLastDealFeedRefreshAt(new Date());
+      if (loadDealPostsInFlightRef.current?.promise === loadPromise) {
+        loadDealPostsInFlightRef.current = { key: "", promise: null };
+      }
     }
   };
 
@@ -16364,6 +16549,7 @@ body {
     setDealPostPhotoFile(file);
     setDealPostPhotoPreview(previewUrl);
     setDealAnalysisResult(null);
+    setDealAnalysisPhase("");
     setDealPostError("");
     setActiveDealPostView("review");
     setDealPostDraft((prev) => ({
@@ -16414,7 +16600,15 @@ body {
   };
 
   const handleAnalyzeDealPost = async () => {
-    if (!canPostDeals || !isVerifiedUser) {
+    if (isAnalyzingDeal) {
+      return;
+    }
+
+    const stableAuthUserId = String(authUserIdRef.current || authUser?.id || "").trim();
+    const stableVerifiedProfileId =
+      currentUserProfile?.is_guest ? "" : String(currentUserProfile?.id || "").trim();
+
+    if (!stableAuthUserId && !stableVerifiedProfileId) {
       const message = "Sign in to post verified deals for other shoppers.";
       setDealPostError(message);
       setError(message);
@@ -16434,13 +16628,37 @@ body {
       return;
     }
 
+    const currentRunId = dealAnalysisRunIdRef.current + 1;
+    dealAnalysisRunIdRef.current = currentRunId;
+
     setIsAnalyzingDeal(true);
+    setDealAnalysisPhase(
+      normalizeDraftText(dealPostDraft.proof_photo_url) ? "analyzing" : "uploading"
+    );
     setDealPostError("");
 
     try {
-      const proofPhotoUrl =
-        normalizeDraftText(dealPostDraft.proof_photo_url) ||
-        (dealPostPhotoFile ? await uploadDealProofPhoto(dealPostPhotoFile) : "");
+      let proofPhotoUrl = normalizeDraftText(dealPostDraft.proof_photo_url);
+
+      if (!proofPhotoUrl && dealPostPhotoFile) {
+        console.info("DEAL_ANALYSIS_UPLOAD_START", {
+          runId: currentRunId,
+          fileName: String(dealPostPhotoFile?.name || "").trim() || null,
+        });
+        proofPhotoUrl = await uploadDealProofPhoto(dealPostPhotoFile);
+        console.info("DEAL_ANALYSIS_UPLOAD_DONE", {
+          runId: currentRunId,
+          hasProofPhotoUrl: Boolean(proofPhotoUrl),
+        });
+        if (proofPhotoUrl) {
+          setDealPostDraft((prev) => ({
+            ...prev,
+            proof_photo_url: proofPhotoUrl,
+          }));
+        }
+      }
+
+      setDealAnalysisPhase("analyzing");
 
       if (!proofPhotoUrl) {
         throw new Error("Could not prepare proof photo for analysis.");
@@ -16454,11 +16672,26 @@ body {
           name: selectedStore.name,
           address: selectedStore.address,
         },
-        debug: true,
+        debug: window.localStorage.getItem("mvpDebug") === "true",
       };
 
-      const { data, error: analyzeError } = await supabase.functions.invoke("analyze-deal-post", {
-        body: payload,
+      console.info("DEAL_ANALYSIS_INVOKE_START", {
+        runId: currentRunId,
+        hasBarcode: Boolean(payload.optionalBarcode),
+        selectedStoreId: String(selectedStore?.id || "").trim() || null,
+      });
+
+      const { data, error: analyzeError } = await withTimeout(
+        supabase.functions.invoke("analyze-deal-post", {
+          body: payload,
+        }),
+        45000,
+        "Deal analysis"
+      );
+
+      console.info("DEAL_ANALYSIS_INVOKE_DONE", {
+        runId: currentRunId,
+        hasError: Boolean(analyzeError),
       });
 
       if (analyzeError) {
@@ -16466,7 +16699,16 @@ body {
       }
 
       const result = data && typeof data === "object" ? data : {};
+      if (dealAnalysisRunIdRef.current !== currentRunId) {
+        console.info("DEAL_ANALYSIS_STALE_RESULT_IGNORED", {
+          runId: currentRunId,
+          latestRunId: dealAnalysisRunIdRef.current,
+        });
+        return;
+      }
+
       setDealAnalysisResult(result);
+      setDealAnalysisPhase("review_ready");
       setActiveDealPostView("review");
 
       setDealPostDraft((prev) => ({
@@ -16513,9 +16755,20 @@ body {
       }
     } catch (err) {
       console.error("ANALYZE_DEAL_POST_ERROR", err);
-      setDealPostError(err?.message || "Could not analyze deal photo right now.");
+      const isTimeout = String(err?.message || "").toLowerCase().includes("deal analysis timed out");
+      if (isTimeout) {
+        console.info("DEAL_ANALYSIS_TIMEOUT", {
+          runId: currentRunId,
+        });
+        setDealPostError("Deal analysis took too long. Your photo is saved; try Analyze again.");
+      } else {
+        setDealPostError(err?.message || "Could not analyze deal photo right now.");
+      }
+      setDealAnalysisPhase("");
     } finally {
-      setIsAnalyzingDeal(false);
+      if (dealAnalysisRunIdRef.current === currentRunId) {
+        setIsAnalyzingDeal(false);
+      }
     }
   };
 
@@ -18056,14 +18309,12 @@ body {
   }, [isVerifiedUser, authUser?.id, currentUserProfile?.id]);
 
   useEffect(() => {
-    if (activeScreen !== "deals") return;
-    loadDealPosts();
-  }, [activeScreen, isVerifiedUser, followedStoreIds, selectedStore?.id]);
+    const shouldLoadDealFeed =
+      activeScreen === "deals" ||
+      (activeScreen === "profile" && (activeProfilePanel === "stores" || activeProfilePanel === "deals"));
 
-  useEffect(() => {
-    if (activeScreen !== "profile") return;
-    if (activeProfilePanel !== "stores" && activeProfilePanel !== "deals") return;
-    loadDealPosts();
+    if (!shouldLoadDealFeed) return;
+    loadDealPosts({ reason: "effect" });
   }, [activeScreen, activeProfilePanel, isVerifiedUser, followedStoreIds, selectedStore?.id]);
 
   useEffect(() => {
@@ -24915,6 +25166,7 @@ body {
                       created_at: new Date().toISOString(),
                     };
                     localStorage.setItem("currentUserProfile", JSON.stringify(guestProfile));
+                    authUserIdRef.current = "";
                     setAuthUser(null);
                     setCurrentUserProfile(guestProfile);
                     setAuthError("");
@@ -26134,10 +26386,26 @@ body {
                   type="button"
                   style={{ ...styles.primaryButton, width: "100%", minHeight: 42 }}
                   onClick={handleAnalyzeDealPost}
-                  disabled={isAnalyzingDeal || !dealPostPhotoFile}
+                  disabled={isAnalyzingDeal || (!dealPostPhotoFile && !dealPostDraft.proof_photo_url)}
                 >
-                  {isAnalyzingDeal ? "Analyzing..." : "Analyze Deal"}
+                  {isAnalyzingDeal
+                    ? (dealAnalysisPhase === "uploading"
+                      ? "Uploading proof photo..."
+                      : "Analyzing sale sign...")
+                    : (dealAnalysisPhase === "review_ready" ? "Review deal details" : "Analyze Deal")}
                 </button>
+
+                {dealAnalysisPhase ? (
+                  <div style={{ fontSize: 12, color: "#475569", marginTop: 8, marginBottom: 10 }}>
+                    {dealAnalysisPhase === "uploading"
+                      ? "Uploading proof photo..."
+                      : dealAnalysisPhase === "analyzing"
+                        ? "Analyzing sale sign..."
+                        : dealAnalysisPhase === "review_ready"
+                          ? "Review deal details"
+                          : ""}
+                  </div>
+                ) : null}
 
                 {dealPostError ? (
                   <div style={{ ...styles.errorBox, marginBottom: 10 }}>{dealPostError}</div>

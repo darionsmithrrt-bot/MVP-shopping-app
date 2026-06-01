@@ -162,7 +162,8 @@ where pl.linked_catalog_product_id is null
 
 -- Priority B: link by exact non-empty barcode when barcode maps to exactly one catalog row.
 with barcode_catalog_unique as (
-  select btrim(cp.barcode) as barcode_key, min(cp.id) as catalog_id
+  -- PostgreSQL does not support min(uuid) by default; cast to text for deterministic replay-safe selection.
+  select btrim(cp.barcode) as barcode_key, min(cp.id::text)::uuid as catalog_id
   from public.catalog_products cp
   where cp.barcode is not null and btrim(cp.barcode) <> ''
   group by btrim(cp.barcode)
@@ -212,7 +213,7 @@ with catalog_identity as (
     ) as size_n
   from public.catalog_products cp
 ), unique_identity as (
-  select brand_n, name_n, size_n, min(id) as catalog_id
+  select brand_n, name_n, size_n, min(id::text)::uuid as catalog_id
   from catalog_identity
   where brand_n is not null
     and name_n is not null

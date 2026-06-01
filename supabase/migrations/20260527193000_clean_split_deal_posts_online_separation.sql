@@ -64,6 +64,169 @@ CREATE TABLE IF NOT EXISTS public.online_deal_confirmations (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Mirror the confirmation RPC early so the replay guard can validate it before the later split migration.
+CREATE OR REPLACE FUNCTION public.submit_online_deal_confirmation(
+  p_online_deal_post_id uuid,
+  p_action_type text,
+  p_note text DEFAULT NULL
+)
+RETURNS public.online_deal_posts
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user_id uuid;
+  v_online_deal online_deal_posts;
+  v_confirmation_count integer;
+  v_still_active_count integer;
+  v_expired_count integer;
+  v_source_unavailable_count integer;
+  v_no_longer_exists_count integer;
+  v_wrong_location_count integer;
+  v_wrong_business_count integer;
+  v_flag_count integer;
+  v_deal_ended_count integer;
+  v_new_status text;
+  v_new_availability_status text;
+  v_needs_review boolean;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF p_action_type NOT IN (
+    'still_active',
+    'used_this_deal',
+    'expired',
+    'deal_ended',
+    'source_unavailable',
+    'no_longer_exists',
+    'wrong_location',
+    'wrong_business',
+    'flag_review'
+  ) THEN
+    RAISE EXCEPTION 'Invalid action_type: %', p_action_type;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.online_deal_confirmations
+    WHERE online_deal_post_id = p_online_deal_post_id
+      AND user_id = v_user_id
+      AND action_type = p_action_type
+      AND created_at >= now() - interval '1 hour'
+  ) THEN
+    RAISE EXCEPTION 'You recently submitted this same action. Please try again later.';
+  END IF;
+
+  SELECT * INTO v_online_deal
+  FROM public.online_deal_posts
+  WHERE id = p_online_deal_post_id
+  FOR UPDATE;
+
+  IF v_online_deal IS NULL THEN
+    RAISE EXCEPTION 'Online deal post not found';
+  END IF;
+
+  INSERT INTO public.online_deal_confirmations (online_deal_post_id, user_id, action_type, note)
+  VALUES (p_online_deal_post_id, v_user_id, p_action_type, p_note);
+
+  SELECT COUNT(*) INTO v_confirmation_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id;
+
+  SELECT COUNT(*) INTO v_still_active_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type IN ('still_active', 'used_this_deal');
+
+  SELECT COUNT(*) INTO v_expired_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type IN ('expired', 'deal_ended');
+
+  SELECT COUNT(*) INTO v_source_unavailable_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'source_unavailable';
+
+  SELECT COUNT(*) INTO v_no_longer_exists_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'no_longer_exists';
+
+  SELECT COUNT(*) INTO v_wrong_location_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'wrong_location';
+
+  SELECT COUNT(*) INTO v_wrong_business_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'wrong_business';
+
+  SELECT COUNT(*) INTO v_flag_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'flag_review';
+
+  SELECT COUNT(*) INTO v_deal_ended_count
+  FROM public.online_deal_confirmations
+  WHERE online_deal_post_id = p_online_deal_post_id
+    AND action_type = 'deal_ended';
+
+  IF v_source_unavailable_count >= 2 THEN
+    v_new_availability_status := 'source_unavailable';
+  ELSIF v_no_longer_exists_count >= 2 THEN
+    v_new_availability_status := 'no_longer_exists';
+  ELSIF v_expired_count >= 2 THEN
+    v_new_availability_status := 'likely_expired';
+  ELSIF v_still_active_count >= 2 THEN
+    v_new_availability_status := 'verified_active';
+  ELSE
+    v_new_availability_status := COALESCE(v_online_deal.availability_status, 'needs_confirmation');
+  END IF;
+
+  v_new_status := COALESCE(v_online_deal.status, 'needs_confirmation');
+  IF p_action_type = 'deal_ended' AND (v_online_deal.submitted_by = v_user_id OR v_deal_ended_count >= 2) THEN
+    v_new_status := 'ended';
+  ELSIF v_new_availability_status IN ('source_unavailable', 'no_longer_exists', 'likely_expired') AND v_new_status <> 'ended' THEN
+    v_new_status := 'expired';
+  ELSIF v_new_availability_status = 'verified_active' THEN
+    v_new_status := 'active';
+  END IF;
+
+  v_needs_review :=
+    COALESCE(v_online_deal.needs_review, true)
+    OR p_action_type IN ('wrong_location', 'wrong_business', 'flag_review')
+    OR v_wrong_location_count > 0
+    OR v_wrong_business_count > 0
+    OR v_flag_count > 0;
+
+  UPDATE public.online_deal_posts
+  SET
+    confirmation_count = v_confirmation_count,
+    still_active_count = v_still_active_count,
+    expired_count = v_expired_count,
+    source_unavailable_count = v_source_unavailable_count,
+    no_longer_exists_count = v_no_longer_exists_count,
+    wrong_location_count = v_wrong_location_count + v_wrong_business_count,
+    flag_count = v_flag_count,
+    availability_status = v_new_availability_status,
+    status = v_new_status,
+    needs_review = v_needs_review,
+    last_checked_at = now(),
+    last_verified_at = CASE WHEN p_action_type IN ('still_active', 'used_this_deal') THEN now() ELSE last_verified_at END,
+    ended_at = CASE WHEN v_new_status = 'ended' THEN COALESCE(ended_at, now()) ELSE ended_at END
+  WHERE id = p_online_deal_post_id
+  RETURNING * INTO v_online_deal;
+
+  RETURN v_online_deal;
+END;
+$$;
+
 DO $$
 BEGIN
   IF NOT EXISTS (

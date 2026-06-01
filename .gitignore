@@ -26,3 +26,6 @@ dist-ssr
 .vercel
 .env
 .env*.local
+
+# Local Deal Brain audit dumps (local-only, not for commit)
+scripts/registry-dump.json
