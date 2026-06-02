@@ -13,6 +13,7 @@
     "test:deal-intent-adapter-contract": "node scripts/test-deal-intent-adapter-contract.mjs",
     "test:deal-intent-schema-conformance": "node scripts/test-deal-intent-schema-conformance.mjs",
     "test:deal-intent-runtime-isolation": "node scripts/test-deal-intent-runtime-isolation-contract.mjs",
+    "test:deal-intent-fixture-comparison": "node scripts/test-deal-intent-fixture-comparison.mjs",
     "test:deal-brain-locality": "node scripts/test-deal-brain-locality.mjs",
     "test:deal-source-locality": "node scripts/audit-deal-source-locality.mjs",
     "preview": "vite preview"
