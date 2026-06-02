@@ -159,9 +159,12 @@ function runStaticIndexChecks() {
 
   const previewTokenMatches = indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || [];
   const definitionMatches = indexText.match(/function\s+buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || [];
-  assert(previewTokenMatches.length === 1, `preview token appears once (found ${previewTokenMatches.length})`);
+  assert(previewTokenMatches.length === 2, `preview token appears twice (found ${previewTokenMatches.length})`);
   assert(definitionMatches.length === 1, `preview definition appears once (found ${definitionMatches.length})`);
-  assert(previewTokenMatches.length === definitionMatches.length, "preview function is definition-only with no live call site");
+  assert(
+    previewTokenMatches.length === definitionMatches.length + 1,
+    "preview function has one additional disabled shadow call-site",
+  );
 
   const forbiddenRuntimeTokens = [
     '.from("deal_intent_catalog")',

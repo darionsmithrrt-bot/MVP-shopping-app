@@ -96,7 +96,7 @@ assert(
   "index.ts contains buildDisabledDealIntentHelperIntegrationPreview"
 );
 
-// 5. Preview function appears only as definition (not called from live path)
+// 5. Preview function has one approved shadow call-site behind the hardcoded false guard
 //    The definition line: "function buildDisabledDealIntentHelperIntegrationPreview"
 //    A call-site would look like: "buildDisabledDealIntentHelperIntegrationPreview("
 //    We count call-site occurrences that are NOT the definition or guard check.
@@ -104,7 +104,7 @@ const callSiteMatches = (
   indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []
 );
 // The definition itself has the ( as part of the function signature.
-// Count lines containing the name to find runtime calls.
+// Count lines containing the name to find the shadow call-site.
 const allLines = indexText.split("\n");
 const previewLines = allLines.filter((l) =>
   l.includes("buildDisabledDealIntentHelperIntegrationPreview")
@@ -119,15 +119,10 @@ const liveCallSiteLines = previewLines.filter((l) => {
     !/^\s*\/\//.test(trimmed) // comment
   );
 });
-// The only non-definition, non-comment reference allowed is the interior guard:
-//   if (SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED !== true) {
-// and the closing structure of the function. Count only actual outer invocations:
+// The only non-definition, non-comment reference allowed is the approved shadow
+// call-site inside the hardcoded false branch.
 const outerCallSiteLines = liveCallSiteLines.filter((l) => {
   const trimmed = l.trim();
-  // The body of the disabled preview function itself is allowed to reference the name 0 times
-  // Interior references (helperPreview, etc.) don't include the function name.
-  // Only outer call-sites look like: `= buildDisabled...` or `return buildDisabled...`
-  // or `buildDisabled...(` used as a statement.
   return (
     /=\s*buildDisabledDealIntentHelperIntegrationPreview\s*\(/.test(trimmed) ||
     /return\s+buildDisabledDealIntentHelperIntegrationPreview\s*\(/.test(trimmed) ||
@@ -135,8 +130,23 @@ const outerCallSiteLines = liveCallSiteLines.filter((l) => {
   );
 });
 assert(
-  outerCallSiteLines.length === 0,
-  `buildDisabledDealIntentHelperIntegrationPreview has no outer runtime call-sites (found ${outerCallSiteLines.length})`
+  outerCallSiteLines.length === 1,
+  `buildDisabledDealIntentHelperIntegrationPreview has one approved shadow call-site (found ${outerCallSiteLines.length})`
+);
+const shadowGuardStart = indexText.indexOf(
+  "if (SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED === true) {",
+);
+const trustedSourcesStart = shadowGuardStart >= 0 ? indexText.indexOf("const trustedSources =", shadowGuardStart) : -1;
+const shadowGuardBlock = shadowGuardStart >= 0 && trustedSourcesStart > shadowGuardStart
+  ? indexText.slice(shadowGuardStart, trustedSourcesStart)
+  : "";
+assert(
+  shadowGuardBlock.includes("const disabledDealIntentHelperPreview = buildDisabledDealIntentHelperIntegrationPreview("),
+  "shadow call-site remains inside the hardcoded false guard",
+);
+assert(
+  shadowGuardBlock.includes("void disabledDealIntentHelperPreview;"),
+  "shadow call-site result is discarded",
 );
 
 // 6–8. Existing safe planner tokens still exist

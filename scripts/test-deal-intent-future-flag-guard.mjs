@@ -264,7 +264,7 @@ suite("Static index.ts Guard", () => {
   );
   assert(
     "disabled preview function is not called by runtime path",
-    (indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []).length === 1,
+    (indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []).length === 2,
   );
   assert(
     "helper references remain scoped to import or disabled preview function",

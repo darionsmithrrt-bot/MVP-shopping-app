@@ -6450,6 +6450,18 @@ serve(async (req: Request) => {
         summarizeDealBrainItemIntentPlan(itemIntentPlan),
       );
 
+      if (SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED === true) {
+        const disabledDealIntentHelperPreview = buildDisabledDealIntentHelperIntegrationPreview({
+          search_term: searchTerm || null,
+          deal_categories: dealCategories,
+          location_name: locationName || null,
+          latitude,
+          longitude,
+          radius_miles: radiusMiles,
+        });
+        void disabledDealIntentHelperPreview;
+      }
+
       const trustedSources = await loadTrustedDealSourcesForDealBrain(dealBrainContext);
 
       console.info("SHELFPROOF_DEAL_BRAIN_SOURCE_REGISTRY_COUNT", {
