@@ -1,5 +1,11 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  assertSafeDealIntentContractShape,
+  buildCatalogBackedPlannerContractSummary,
+  buildSafeEmptyDealIntentSafetyContract,
+  normalizeDealIntentCatalogRowForPlannerContract,
+} from "./_contracts/dealIntentCatalogPlannerContract.mjs";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -23,6 +29,7 @@ const GOOGLE_PLACES_API_KEY = (Deno.env.get("GOOGLE_PLACES_API_KEY") || "").trim
 const ENABLE_SHELFPROOF_DEAL_BRAIN = false;
 const ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY = false;
 const ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE = false;
+const SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED = false;
 const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_ALLOWED_DOMAINS = new Set([
   "ktasuperstores.com",
   "www.costco.com",
@@ -2291,6 +2298,65 @@ function summarizeDealBrainItemIntentPlan(
     would_return_to_app: safePlan.would_return_to_app,
     safe_for_user_facing_results: safePlan.safe_for_user_facing_results,
   };
+}
+
+function buildDisabledDealIntentHelperIntegrationPreview(
+  input: ShelfProofDealIntentPlanningInput,
+): Record<string, unknown> | null {
+  if (SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED !== true) {
+    return null;
+  }
+
+  const normalizedRow = normalizeDealIntentCatalogRowForPlannerContract({
+    intent_key: normalizeText(input.search_term || "") || "disabled_helper_preview",
+    display_name: normalizeText(input.search_term || "") || "Disabled Helper Preview",
+    category: "runtime_guarded_dry_run",
+    subcategory: "contract_preview",
+    search_terms: [normalizeText(input.search_term || "") || "disabled helper preview"],
+    metadata: {
+      source: "disabled_runtime_preview_only",
+      runtime_enabled: false,
+      dry_run_only: true,
+      no_app_payload_change: true,
+      no_db_write: true,
+      no_cache_write: true,
+      no_ai_call: true,
+      no_external_search_call: true,
+      no_user_facing_deals: true,
+      no_purchase_or_redemption_behavior: true,
+    },
+  });
+
+  const helperSummary = buildCatalogBackedPlannerContractSummary(normalizedRow);
+  const safeEmptySafety = buildSafeEmptyDealIntentSafetyContract();
+  const helperPreview = {
+    ...helperSummary,
+    runtime_enabled: false,
+    dry_run_only: true,
+    would_call_ai: false,
+    would_call_external_search: false,
+    would_connect_supabase: false,
+    would_write_database: false,
+    would_write_cache: false,
+    would_return_to_app: false,
+    safe_for_user_facing_results: false,
+    would_change_app_payload: false,
+    would_execute_purchase_or_redemption: false,
+    safety: {
+      ...safeEmptySafety,
+      runtime_enabled: false,
+      dry_run_only: true,
+      would_call_ai: false,
+      would_call_external_search: false,
+      would_write_cache: false,
+      would_write_database: false,
+      would_return_user_facing_deals: false,
+      would_execute_purchase_or_redemption: false,
+    },
+  };
+
+  assertSafeDealIntentContractShape(helperPreview);
+  return helperPreview;
 }
 
 function hashString(input: string): string {

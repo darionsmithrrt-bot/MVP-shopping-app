@@ -260,11 +260,67 @@ suite("Static File Checks", () => {
     );
   }
 
-  assert("index.ts does not import helper module", !/dealIntentCatalogPlannerContract/i.test(indexText));
-  assert("index.ts does not reference normalize helper", !/normalizeDealIntentCatalogRowForPlannerContract/.test(indexText));
-  assert("index.ts does not reference build summary helper", !/buildCatalogBackedPlannerContractSummary/.test(indexText));
-  assert("index.ts does not reference assert helper", !/assertSafeDealIntentContractShape/.test(indexText));
-  assert("index.ts does not contain proposed flag name", !indexText.includes(PROPOSED_FLAG_NAME));
+  const helperImportBlockMatch = indexText.match(
+    /import\s*{[\s\S]*?}\s*from\s*["']\.\/_contracts\/dealIntentCatalogPlannerContract\.mjs["'];?/m,
+  );
+  const previewStart = indexText.indexOf("function buildDisabledDealIntentHelperIntegrationPreview(");
+  const previewEnd = previewStart >= 0
+    ? indexText.indexOf("\nfunction hashString(", previewStart)
+    : -1;
+  const previewFunctionText = previewStart >= 0 && previewEnd > previewStart
+    ? indexText.slice(previewStart, previewEnd)
+    : "";
+  const outsidePreviewAndImport = indexText
+    .replace(helperImportBlockMatch ? helperImportBlockMatch[0] : "", "")
+    .replace(previewFunctionText, "");
+
+  assert("index.ts imports helper module for disabled integration", Boolean(helperImportBlockMatch));
+  assert(
+    "index.ts import includes normalize helper",
+    /normalizeDealIntentCatalogRowForPlannerContract/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts import includes build summary helper",
+    /buildCatalogBackedPlannerContractSummary/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts import includes safe-empty helper",
+    /buildSafeEmptyDealIntentSafetyContract/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts import includes shape assertion helper",
+    /assertSafeDealIntentContractShape/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert("index.ts includes disabled preview function", previewFunctionText.length > 0);
+  assert("index.ts contains proposed flag name", indexText.includes(PROPOSED_FLAG_NAME));
+  assert(
+    "index.ts proposed flag is hardcoded false",
+    new RegExp(`const\\s+${PROPOSED_FLAG_NAME}\\s*=\\s*false\\s*;`).test(indexText),
+  );
+  assert(
+    "disabled preview function references normalize helper",
+    /normalizeDealIntentCatalogRowForPlannerContract/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references build summary helper",
+    /buildCatalogBackedPlannerContractSummary/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references safe-empty helper",
+    /buildSafeEmptyDealIntentSafetyContract/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references shape assertion helper",
+    /assertSafeDealIntentContractShape/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function is not called by runtime path",
+    (indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []).length === 1,
+  );
+  assert(
+    "helper references remain scoped to import or disabled preview function",
+    !/normalizeDealIntentCatalogRowForPlannerContract|buildCatalogBackedPlannerContractSummary|buildSafeEmptyDealIntentSafetyContract|assertSafeDealIntentContractShape/.test(outsidePreviewAndImport),
+  );
   assert("index.ts does not read proposed flag from Deno.env", !new RegExp(`Deno\\.env\\.get\\(\\s*["']${PROPOSED_FLAG_NAME}["']\\s*\\)`).test(indexText));
   assert("index.ts does not read proposed flag from process.env", !new RegExp(`process\\.env\\.${PROPOSED_FLAG_NAME}`).test(indexText));
 

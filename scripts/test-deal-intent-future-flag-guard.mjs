@@ -233,8 +233,51 @@ suite("Guard Decision Matrix", () => {
 });
 
 suite("Static index.ts Guard", () => {
-  assert("index.ts does not import helper module", !/dealIntentCatalogPlannerContract\.mjs/.test(indexText));
-  assert("index.ts does not reference future flag", !indexText.includes(FUTURE_FLAG_CONTRACT.flag_name));
+  const helperImportBlockMatch = indexText.match(
+    /import\s*{[\s\S]*?}\s*from\s*["']\.\/_contracts\/dealIntentCatalogPlannerContract\.mjs["'];?/m,
+  );
+  const previewStart = indexText.indexOf("function buildDisabledDealIntentHelperIntegrationPreview(");
+  const previewEnd = previewStart >= 0
+    ? indexText.indexOf("\nfunction hashString(", previewStart)
+    : -1;
+  const previewFunctionText = previewStart >= 0 && previewEnd > previewStart
+    ? indexText.slice(previewStart, previewEnd)
+    : "";
+  const outsidePreviewAndImport = indexText
+    .replace(helperImportBlockMatch ? helperImportBlockMatch[0] : "", "")
+    .replace(previewFunctionText, "");
+
+  assert("index.ts imports helper module", Boolean(helperImportBlockMatch));
+  assert("index.ts references future flag", indexText.includes(FUTURE_FLAG_CONTRACT.flag_name));
+  assert(
+    "future flag is hardcoded false in index.ts",
+    new RegExp(`const\\s+${FUTURE_FLAG_CONTRACT.flag_name}\\s*=\\s*false\\s*;`).test(indexText),
+  );
+  assert("index.ts includes disabled preview function", previewFunctionText.length > 0);
+  assert(
+    "disabled preview function references helper summary builder",
+    /buildCatalogBackedPlannerContractSummary/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references helper shape assertion",
+    /assertSafeDealIntentContractShape/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function is not called by runtime path",
+    (indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []).length === 1,
+  );
+  assert(
+    "helper references remain scoped to import or disabled preview function",
+    !/normalizeDealIntentCatalogRowForPlannerContract|buildCatalogBackedPlannerContractSummary|buildSafeEmptyDealIntentSafetyContract|assertSafeDealIntentContractShape/.test(outsidePreviewAndImport),
+  );
+  assert(
+    "index.ts does not read future flag from Deno.env",
+    !new RegExp(`Deno\\.env\\.get\\(\\s*["']${FUTURE_FLAG_CONTRACT.flag_name}["']\\s*\\)`).test(indexText),
+  );
+  assert(
+    "index.ts does not read future flag from process.env",
+    !new RegExp(`process\\.env\\.${FUTURE_FLAG_CONTRACT.flag_name}`).test(indexText),
+  );
   assert("index.ts does not reference deal_intent_catalog", !/deal_intent_catalog/.test(indexText));
   assert("index.ts does not select catalog_backed_planner", !/catalog_backed_planner/.test(indexText));
   assert("index.ts does not contain runtime_enabled: true", !/runtime_enabled\s*:\s*true/.test(indexText));

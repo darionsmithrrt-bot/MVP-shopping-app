@@ -346,10 +346,79 @@ suite("Contract Summary Generation", () => {
   assert("summary count matches required keys", summaries.length === REQUIRED_INTENT_KEYS.length, `count: ${summaries.length}`);
 });
 
-suite("Runtime Non-Import Guard", () => {
-  assert("index.ts does not import helper module", !/dealIntentCatalogPlannerContract\.mjs/.test(indexText));
-  assert("index.ts does not reference buildCatalogBackedPlannerContractSummary", !/buildCatalogBackedPlannerContractSummary/.test(indexText));
-  assert("index.ts does not reference normalizeDealIntentCatalogRowForPlannerContract", !/normalizeDealIntentCatalogRowForPlannerContract/.test(indexText));
+suite("Runtime Disabled-Import Guard", () => {
+  const helperImportBlockMatch = indexText.match(
+    /import\s*{[\s\S]*?}\s*from\s*["']\.\/_contracts\/dealIntentCatalogPlannerContract\.mjs["'];?/m,
+  );
+  const previewStart = indexText.indexOf("function buildDisabledDealIntentHelperIntegrationPreview(");
+  const previewEnd = previewStart >= 0
+    ? indexText.indexOf("\nfunction hashString(", previewStart)
+    : -1;
+  const previewFunctionText = previewStart >= 0 && previewEnd > previewStart
+    ? indexText.slice(previewStart, previewEnd)
+    : "";
+  const outsidePreviewAndImport = indexText
+    .replace(helperImportBlockMatch ? helperImportBlockMatch[0] : "", "")
+    .replace(previewFunctionText, "");
+
+  assert("index.ts imports helper module from contracts path", Boolean(helperImportBlockMatch));
+  assert(
+    "index.ts helper import includes normalizeDealIntentCatalogRowForPlannerContract",
+    /normalizeDealIntentCatalogRowForPlannerContract/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts helper import includes buildCatalogBackedPlannerContractSummary",
+    /buildCatalogBackedPlannerContractSummary/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts helper import includes buildSafeEmptyDealIntentSafetyContract",
+    /buildSafeEmptyDealIntentSafetyContract/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts helper import includes assertSafeDealIntentContractShape",
+    /assertSafeDealIntentContractShape/.test(helperImportBlockMatch ? helperImportBlockMatch[0] : ""),
+  );
+  assert(
+    "index.ts contains fixed false helper integration flag",
+    /const\s+SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED\s*=\s*false\s*;/.test(indexText),
+  );
+  assert(
+    "index.ts does not read helper integration flag from Deno.env",
+    !/Deno\.env\.get\(\s*["']SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED["']\s*\)/.test(indexText),
+  );
+  assert(
+    "index.ts does not read helper integration flag from process.env",
+    !/process\.env\.SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED/.test(indexText),
+  );
+  assert("index.ts contains disabled preview function", previewFunctionText.length > 0);
+  assert(
+    "disabled preview function checks flag equals true",
+    /SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED\s*!==\s*true/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references normalize helper",
+    /normalizeDealIntentCatalogRowForPlannerContract/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references build summary helper",
+    /buildCatalogBackedPlannerContractSummary/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references safe-empty helper",
+    /buildSafeEmptyDealIntentSafetyContract/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function references shape assertion helper",
+    /assertSafeDealIntentContractShape/.test(previewFunctionText),
+  );
+  assert(
+    "disabled preview function is not called by runtime path",
+    (indexText.match(/buildDisabledDealIntentHelperIntegrationPreview\s*\(/g) || []).length === 1,
+  );
+  assert(
+    "helper references remain scoped to import or disabled preview function",
+    !/normalizeDealIntentCatalogRowForPlannerContract|buildCatalogBackedPlannerContractSummary|buildSafeEmptyDealIntentSafetyContract|assertSafeDealIntentContractShape/.test(outsidePreviewAndImport),
+  );
   assert("index.ts does not reference helper harness", !/test-deal-intent-helper-contract/i.test(indexText));
   assert("index.ts still references SHELFPROOF_DEAL_BRAIN_ITEM_INTENT_PLAN_SUMMARY", /SHELFPROOF_DEAL_BRAIN_ITEM_INTENT_PLAN_SUMMARY/.test(indexText));
   assert("index.ts still references summarizeDealBrainItemIntentPlan", /summarizeDealBrainItemIntentPlan/.test(indexText));
