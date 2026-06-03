@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 
 const INDEX_PATH = "supabase/functions/discover-local-deals/index.ts";
+const APP_PATH = "src/App.jsx";
 const PACKAGE_PATH = "package.json";
 const PROTOCOL_PATH = "docs/deal-intent-locked-enablement-protocol.md";
 const FLAG_NAME = "SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED";
@@ -79,8 +80,53 @@ function containsNearFlag(indexText, token) {
   });
 }
 
+function getTightenedTrueFlagPatterns() {
+  return [
+    {
+      name: "const/let/var ...deal...intent... = true",
+      regex:
+        /\b(?:const|let|var)\s+[A-Za-z_$][\w$]*deal[\w$]*intent[\w$]*\s*=\s*true\b/i,
+    },
+    {
+      name: "dealIntent... = true",
+      regex:
+        /\b[A-Za-z_$][\w$]*dealIntent[\w$]*\s*(?<![=!<>])=(?!=)\s*true\b/i,
+    },
+    {
+      name: "dealIntent...: true",
+      regex: /\b[A-Za-z_$][\w$]*dealIntent[\w$]*\s*:\s*true\b/i,
+    },
+    {
+      name: "shadow... = true",
+      regex: /\b[A-Za-z_$][\w$]*shadow[\w$]*\s*(?<![=!<>])=(?!=)\s*true\b/i,
+    },
+    {
+      name: "shadow...: true",
+      regex: /\b[A-Za-z_$][\w$]*shadow[\w$]*\s*:\s*true\b/i,
+    },
+  ];
+}
+
+function collectPatternMatches(filePath, text, pattern) {
+  const matches = [];
+  const lines = text.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    if (pattern.regex.test(lines[i])) {
+      matches.push({
+        filePath,
+        lineNumber: i + 1,
+        patternName: pattern.name,
+      });
+    }
+  }
+
+  return matches;
+}
+
 async function main() {
-  const [indexText, packageText, protocolText] = await Promise.all([
+  const [appText, indexText, packageText, protocolText] = await Promise.all([
+    readFile(APP_PATH, "utf8"),
     readFile(INDEX_PATH, "utf8"),
     readFile(PACKAGE_PATH, "utf8"),
     readFile(PROTOCOL_PATH, "utf8"),
@@ -234,6 +280,39 @@ async function main() {
   assert(
     !existsSync("test-deal-intent-locked-enablement-guard.mjs"),
     "test-deal-intent-locked-enablement-guard.mjs does not exist at repo root"
+  );
+
+  console.log("\n--- G. Tightened true-flag scan ---");
+  const tightenedTrueFlagPatterns = getTightenedTrueFlagPatterns();
+  const activationMatches = tightenedTrueFlagPatterns.flatMap((pattern) => [
+    ...collectPatternMatches(APP_PATH, appText, pattern),
+    ...collectPatternMatches(INDEX_PATH, indexText, pattern),
+  ]);
+
+  assert(
+    activationMatches.length === 0,
+    `tightened true-flag scan finds zero enabled-flag matches (found ${activationMatches.length})`
+  );
+
+  const knownGuardComparisonLines = indexText
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        line.includes(FLAG_NAME) && /(?:===|!==)\s*true\b/.test(line)
+    );
+
+  assert(
+    knownGuardComparisonLines.length >= 2,
+    "known guard comparison expressions are present in index.ts"
+  );
+
+  const comparisonFalsePositives = knownGuardComparisonLines.filter((line) =>
+    tightenedTrueFlagPatterns.some((pattern) => pattern.regex.test(line))
+  );
+
+  assert(
+    comparisonFalsePositives.length === 0,
+    "known guard comparisons are treated as allowed comparisons, not activation assignments"
   );
 
   finish();
