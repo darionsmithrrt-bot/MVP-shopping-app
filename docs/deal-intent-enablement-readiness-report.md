@@ -7,6 +7,8 @@ Deal Intent runtime remains disabled.
 
 This report does not authorize Deal Intent enablement.
 
+This report does not authorize enablement. Deal Intent remains disabled. This report does not change runtime behavior, does not deploy, does not modify database schema, does not call external APIs or AI, does not change cache behavior, and does not change app payload behavior.
+
 ## 2. Current locked baseline
 Current safety posture:
 - Deal Intent runtime remains disabled.
