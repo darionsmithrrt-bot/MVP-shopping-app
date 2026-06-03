@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 
 const INDEX_PATH = "supabase/functions/discover-local-deals/index.ts";
 const PACKAGE_PATH = "package.json";
@@ -211,6 +212,28 @@ async function main() {
   assert(
     scriptValue === "node scripts/test-deal-intent-locked-enablement-guard.mjs",
     "package script points to node scripts/test-deal-intent-locked-enablement-guard.mjs"
+  );
+  assert(
+    scriptValue !== "node test-deal-intent-locked-enablement-guard.mjs",
+    "package script does not use root-path form (missing scripts/ prefix)"
+  );
+
+  console.log("\n--- F. File path reality checks ---");
+  assert(
+    existsSync("docs/deal-intent-locked-enablement-protocol.md"),
+    "docs/deal-intent-locked-enablement-protocol.md exists at expected path"
+  );
+  assert(
+    existsSync("scripts/test-deal-intent-locked-enablement-guard.mjs"),
+    "scripts/test-deal-intent-locked-enablement-guard.mjs exists at expected path"
+  );
+  assert(
+    !existsSync("deal-intent-locked-enablement-protocol.md"),
+    "deal-intent-locked-enablement-protocol.md does not exist at repo root"
+  );
+  assert(
+    !existsSync("test-deal-intent-locked-enablement-guard.mjs"),
+    "test-deal-intent-locked-enablement-guard.mjs does not exist at repo root"
   );
 
   finish();
