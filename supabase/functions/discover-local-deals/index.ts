@@ -2701,6 +2701,118 @@ function planShelfProofFirstRunBasketQueries(input) {
     plans,
   };
 }
+
+function buildShelfProofFirstRunBasketDiscoveryPlan(input) {
+  const maxIntentCount = clampInteger(input.maxIntentCount, 15, 1, SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG.length);
+  const maxQueriesPerIntent = clampInteger(input.maxQueriesPerIntent, 3, 1, 20);
+  const maxTotalQueries = clampInteger(input.maxTotalQueries, 90, 1, 400);
+
+  const selectedIntents = SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG
+    .slice()
+    .sort((a, b) => b.priority - a.priority)
+    .slice(0, maxIntentCount);
+
+  const selectedIntentKeys = selectedIntents.map((entry) => entry.intent_key);
+
+  const plannerOutput = planShelfProofFirstRunBasketQueries({
+    latitude: input.latitude,
+    longitude: input.longitude,
+    radiusMiles: input.radiusMiles,
+    locationName: input.locationName,
+    city: input.city,
+    state: input.state,
+    nearbyStores: input.nearbyStores,
+    intentKeys: selectedIntentKeys,
+    maxQueriesPerIntent,
+    maxTotalQueries,
+  });
+
+  const intentMap = new Map(
+    selectedIntents.map((entry) => [entry.intent_key, entry]),
+  );
+
+  const plans = (Array.isArray(plannerOutput.plans) ? plannerOutput.plans : []).map((plan) => {
+    const catalogEntry = intentMap.get(plan.intent_key);
+    return {
+      ...plan,
+      included_reason: catalogEntry
+        ? `first_run_core_need_priority_${catalogEntry.priority}`
+        : "first_run_core_need_priority_unknown",
+      local_source_hints: Array.isArray(catalogEntry?.local_source_hints)
+        ? catalogEntry.local_source_hints.slice()
+        : [],
+    };
+  });
+
+  const nearbyStoreNames = (Array.isArray(input.nearbyStores) ? input.nearbyStores : [])
+    .map((store) => normalizePlannerLabel(store))
+    .filter(Boolean)
+    .slice(0, 5);
+
+  const safetyGates = [
+    {
+      gate_key: "source_url_http_https_required",
+      rule: "valid http/https source URL required",
+      required: true,
+    },
+    {
+      gate_key: "merchant_store_business_anchor_required",
+      rule: "merchant/store/business anchor required",
+      required: true,
+    },
+    {
+      gate_key: "item_intent_match_required",
+      rule: "item intent match required",
+      required: true,
+    },
+    {
+      gate_key: "verified_redeemable_location_required",
+      rule: "verified redeemable location required",
+      required: true,
+    },
+    {
+      gate_key: "radius_verified_required",
+      rule: "radius_verified must be true",
+      required: true,
+    },
+    {
+      gate_key: "distance_miles_within_radius_required",
+      rule: "distance_miles must be less than or equal to selected radius_miles",
+      required: true,
+    },
+  ];
+
+  const queryList = plans.flatMap((plan) => (Array.isArray(plan.queries) ? plan.queries : []));
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    mode: "diagnostics_only",
+    user_facing_results_enabled: false,
+    fetch_enabled: false,
+    ai_enabled: false,
+    cache_write_enabled: false,
+    location_context: plannerOutput.location_context,
+    radius_miles: plannerOutput.radius_miles,
+    selected_intent_count: plans.length,
+    query_count: plannerOutput.query_count,
+    store_anchor_count: nearbyStoreNames.length,
+    plans,
+    safety_gates: safetyGates,
+    diagnostics: {
+      no_fetch_attempted: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+      selected_intent_keys: plans.map((plan) => plan.intent_key),
+      nearby_stores_considered: nearbyStoreNames,
+      would_search_queries_preview: queryList.slice(0, 30),
+      max_intent_count: maxIntentCount,
+      max_queries_per_intent: maxQueriesPerIntent,
+      max_total_queries: maxTotalQueries,
+    },
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
