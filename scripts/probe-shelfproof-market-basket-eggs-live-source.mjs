@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const indexPath = path.join(repoRoot, "supabase", "functions", "discover-local-deals", "index.ts");
 
-const PROBE_URL = "https://www.marketbasket.com/weekly-ad/brockton-eggs";
+const PROBE_URL = "https://www.marketbasket.com/weekly-ad";
 const OFFICIAL_HOSTNAMES = new Set(["www.marketbasket.com", "marketbasket.com"]);
 const LOCATION_CONTEXT = {
   locationName: "Brockton",
