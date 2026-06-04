@@ -15604,6 +15604,231 @@ body {
     return candidate;
   };
 
+  const getPublicHomeDealSourceUrl = (deal) => {
+    const candidate = String(deal?.source_url || deal?.deal_url || "").trim();
+    if (!candidate) return "";
+
+    const lowerCandidate = candidate.toLowerCase();
+    if (
+      lowerCandidate.startsWith("mailto:") ||
+      lowerCandidate.startsWith("javascript:") ||
+      lowerCandidate.startsWith("blob:") ||
+      lowerCandidate.startsWith("file:") ||
+      lowerCandidate.startsWith("data:")
+    ) {
+      return "";
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      return "";
+    }
+
+    if (!/^https?:$/i.test(parsed.protocol)) return "";
+
+    const hostname = String(parsed.hostname || "").trim();
+    if (!hostname) return "";
+
+    const normalized = parsed.toString();
+    const normalizedLower = normalized.toLowerCase();
+
+    if (/\b(inbox|message|messages|account|accounts|profile|private|login|signin|sign-in)\b/.test(normalizedLower)) {
+      return "";
+    }
+
+    if (/\bemail\b/.test(normalizedLower) && !/\bdeals?\b|\boffers?\b|\bweekly-ad\b/.test(normalizedLower)) {
+      return "";
+    }
+
+    return normalized;
+  };
+
+  const getPublicHomeDealMerchantAnchor = (deal) => {
+    const sourceUrl = getPublicHomeDealSourceUrl(deal);
+    const domain = getReadableDomainFromSourceUrl(sourceUrl);
+    const candidates = [
+      deal?.store_name,
+      deal?.business_name,
+      deal?.source_name,
+      deal?.verified_place_name,
+      deal?.submitted_store_name_raw,
+      deal?.nearest_place_name,
+      deal?.stores?.name,
+      deal?.display_subtitle,
+      domain,
+    ]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+
+    const blockedGenericAnchors = new Set([
+      "store",
+      "online deal source",
+      "deal source",
+      "source",
+      "deal",
+      "view offer",
+      "deal details available",
+      "savings varies",
+    ]);
+
+    const firstMeaningful = candidates.find((value) => !blockedGenericAnchors.has(value.toLowerCase()));
+    return firstMeaningful || "";
+  };
+
+  const isLocalSignalDealForPublicHome = (deal) => {
+    const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
+    const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
+    const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
+
+    const localRelevanceTypes = new Set([
+      "local_radius_only",
+      "local_store_deal",
+      "local_physical_deal",
+      "local_restaurant_deal",
+      "local_service_deal",
+      "local_event_deal",
+      "online_but_locally_usable",
+    ]);
+
+    if (localRelevanceTypes.has(relevanceType)) return true;
+    if (visibilityType === "local_radius_only" || visibilityType === "online_but_locally_usable") return true;
+
+    const hasLocationOrStoreSignal = Boolean(
+      String(deal?.store_id || "").trim() ||
+      String(deal?.store_name || "").trim() ||
+      String(deal?.business_name || "").trim() ||
+      String(deal?.verified_place_name || "").trim() ||
+      String(deal?.nearest_place_name || "").trim() ||
+      String(deal?.verified_address || "").trim() ||
+      String(deal?.nearest_address || "").trim() ||
+      String(deal?.detected_city || "").trim() ||
+      String(deal?.detected_state_abbr || "").trim() ||
+      (Number.isFinite(toOptionalFiniteNumber(deal?.verified_latitude)) && Number.isFinite(toOptionalFiniteNumber(deal?.verified_longitude))) ||
+      Number.isFinite(toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles))
+    );
+
+    if ((feedSource === "user_submitted_online" || feedSource === "app_identified") && hasLocationOrStoreSignal) {
+      return true;
+    }
+
+    return false;
+  };
+
+  const isDealAllowedForLocalPublicHomeFeed = (
+    deal,
+    {
+      viewerLatitude,
+      viewerLongitude,
+      radiusMiles,
+      homeAreaLabel: areaLabel,
+      feedContext = "public_home",
+    } = {}
+  ) => {
+    if (feedContext !== "public_home") return true;
+
+    const sourceUrl = getPublicHomeDealSourceUrl(deal);
+    if (!sourceUrl) {
+      return false;
+    }
+
+    const merchantAnchor = getPublicHomeDealMerchantAnchor(deal);
+    if (!merchantAnchor) {
+      return false;
+    }
+
+    const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
+
+    if (visibilityType === "needs_location_review") {
+      return false;
+    }
+
+    if (visibilityType === "national_online") {
+      return false;
+    }
+
+    const radiusMilesNum = Number(radiusMiles);
+    const safeRadiusMiles = Number.isFinite(radiusMilesNum) && radiusMilesNum > 0 ? radiusMilesNum : Number(homeRadiusMiles || 20);
+    const distanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
+    const radiusVerified = deal?.radius_verified === true;
+    const hasGpsContext = Number.isFinite(Number(viewerLatitude)) && Number.isFinite(Number(viewerLongitude));
+    const withinRadius =
+      radiusVerified &&
+      Number.isFinite(distanceMiles) &&
+      distanceMiles >= 0 &&
+      Number.isFinite(safeRadiusMiles) &&
+      distanceMiles <= safeRadiusMiles;
+
+    if (isLocalSignalDealForPublicHome(deal) && !withinRadius) {
+      return false;
+    }
+
+    const sourceName = String(deal?.source_name || deal?.business_name || deal?.store_name || "").trim().toLowerCase();
+    const sourceUrlLower = sourceUrl.toLowerCase();
+    const looksLikeKta = sourceName.includes("kta") || sourceUrlLower.includes("ktasuperstores.com");
+    if (looksLikeKta && !withinRadius) {
+      return false;
+    }
+
+    if (!hasGpsContext && isLocalSignalDealForPublicHome(deal)) {
+      return false;
+    }
+
+    return true;
+  };
+
+  const runPublicHomeGateSelfCheck = () => {
+    if (!isDevOrDebugMode()) return;
+
+    const common = {
+      source_url: "https://www.ktasuperstores.com/weekly-ad",
+      business_name: "KTA Super Stores",
+      source_name: "KTA Super Stores",
+      local_relevance_type: "online_but_locally_usable",
+      deal_visibility_type: "online_but_locally_usable",
+    };
+
+    const outsideRadius = isDealAllowedForLocalPublicHomeFeed(
+      { ...common, radius_verified: true, distance_miles: 42.3 },
+      {
+        viewerLatitude: userLocation?.latitude,
+        viewerLongitude: userLocation?.longitude,
+        radiusMiles: 25,
+        homeAreaLabel,
+        feedContext: "public_home",
+      }
+    );
+
+    const missingDistance = isDealAllowedForLocalPublicHomeFeed(
+      { ...common, radius_verified: true, distance_miles: null },
+      {
+        viewerLatitude: userLocation?.latitude,
+        viewerLongitude: userLocation?.longitude,
+        radiusMiles: 25,
+        homeAreaLabel,
+        feedContext: "public_home",
+      }
+    );
+
+    const insideRadius = isDealAllowedForLocalPublicHomeFeed(
+      { ...common, radius_verified: true, distance_miles: 7.2 },
+      {
+        viewerLatitude: userLocation?.latitude ?? 21.315603,
+        viewerLongitude: userLocation?.longitude ?? -157.858093,
+        radiusMiles: 25,
+        homeAreaLabel,
+        feedContext: "public_home",
+      }
+    );
+
+    console.info("PUBLIC_HOME_FEED_GATE_SELF_CHECK", {
+      kta_outside_radius_rejected: outsideRadius === false,
+      kta_missing_distance_rejected: missingDistance === false,
+      kta_inside_radius_allowed: insideRadius === true,
+    });
+  };
+
   const getLocalRelevanceLabel = (deal) => {
     const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
     const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
@@ -16408,24 +16633,35 @@ body {
       }
 
       const mergedRows = [...userPostedRows, ...onlineDealRows, ...discoveredRows];
+      const publicHomeRows = mergedRows.filter((deal) =>
+        isDealAllowedForLocalPublicHomeFeed(deal, {
+          viewerLatitude: latitude,
+          viewerLongitude: longitude,
+          radiusMiles: homeRadiusMiles,
+          homeAreaLabel,
+          feedContext: "public_home",
+        })
+      );
 
-      setHomeDeals(mergedRows);
+      setHomeDeals(publicHomeRows);
 
       console.info("HOME_FEED_MERGE_COUNTS", {
         user_posted_instore: userPostedRows.length,
         online_submitted: onlineDealRows.length,
         app_identified: discoveredRows.length,
         total_merged: mergedRows.length,
+        public_home_passed: publicHomeRows.length,
+        public_home_rejected: Math.max(0, mergedRows.length - publicHomeRows.length),
       });
 
       console.info("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
         user_posted_count: userPostedRows.length,
         online_submitted_count: onlineDealRows.length,
         app_identified_count: discoveredRows.length,
-        merged_count: mergedRows.length,
+        merged_count: publicHomeRows.length,
       });
 
-      if (mergedRows.length > 0) {
+      if (publicHomeRows.length > 0) {
         setHomeFeedMessage("");
         setError("");
       } else if (discoverErrorMessage) {
@@ -21182,58 +21418,18 @@ body {
   const allowHomePlaceholderDeals = isHomeDealsPreviewEnabled();
 
   const isHomeDealVisibleForCurrentViewer = (deal) => {
-    const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
-    const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
-    const relevanceType = String(deal?.local_relevance_type || "").trim().toLowerCase();
-    const distanceMiles = toOptionalFiniteNumber(deal?.distance_miles ?? deal?.distanceMiles);
-    const radiusVerified = deal?.radius_verified === true;
-    const viewerStateAbbr = extractRequestedStateAbbr(homeAreaLabel);
-    const detectedStateAbbr = String(deal?.detected_state_abbr || "").trim().toUpperCase();
-
-    if (visibilityType === "needs_location_review") {
-      if (feedSource === "user_submitted_online") {
-        console.info("USER_SUBMITTED_URL_DEAL_VISIBILITY_FILTERED", {
-          deal_id: String(deal?.id || "").trim() || null,
-          reason: "needs_location_review",
-        });
-      }
-      return false;
-    }
-
-    if (visibilityType === "national_online") {
-      return true;
-    }
-
-    if (visibilityType === "online_but_locally_usable" || relevanceType === "online_but_locally_usable") {
-      if (detectedStateAbbr && viewerStateAbbr && detectedStateAbbr !== viewerStateAbbr && visibilityType !== "national_online") {
-        if (feedSource === "user_submitted_online") {
-          console.info("USER_SUBMITTED_URL_DEAL_VISIBILITY_FILTERED", {
-            deal_id: String(deal?.id || "").trim() || null,
-            reason: "online_wrong_state",
-            detected_state_abbr: detectedStateAbbr,
-            viewer_state_abbr: viewerStateAbbr,
-          });
-        }
-        return false;
-      }
-      return true;
-    }
-
-    if (feedSource === "user_submitted_online" && (visibilityType === "local_radius_only" || !visibilityType)) {
-      const withinRadius = radiusVerified && Number.isFinite(distanceMiles) && distanceMiles <= Number(homeRadiusMiles || 20);
-      if (!withinRadius) {
-        console.info("USER_SUBMITTED_URL_DEAL_VISIBILITY_FILTERED", {
-          deal_id: String(deal?.id || "").trim() || null,
-          reason: radiusVerified ? "outside_radius" : "radius_not_verified",
-          distance_miles: distanceMiles,
-          viewer_radius_miles: homeRadiusMiles,
-        });
-      }
-      return withinRadius;
-    }
-
-    return true;
+    return isDealAllowedForLocalPublicHomeFeed(deal, {
+      viewerLatitude: userLocation?.latitude,
+      viewerLongitude: userLocation?.longitude,
+      radiusMiles: homeRadiusMiles,
+      homeAreaLabel,
+      feedContext: "public_home",
+    });
   };
+
+  useEffect(() => {
+    runPublicHomeGateSelfCheck();
+  }, [userLocation?.latitude, userLocation?.longitude, homeRadiusMiles, homeAreaLabel]);
 
   const rankedHomeDeals = useMemo(() => {
     const rawHomeDeals = Array.isArray(homeDeals) ? homeDeals : [];
