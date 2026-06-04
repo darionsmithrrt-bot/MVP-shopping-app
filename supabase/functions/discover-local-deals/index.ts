@@ -6243,6 +6243,283 @@ function buildShelfProofApiEndpointDiscoveryPlanForContract(sourceInput, readabi
     would_return_public_cards: false,
   };
 }
+
+function confirmShelfProofManualSourceUrlForContract(sourceInput, context) {
+  const input = (sourceInput && typeof sourceInput === "object") ? sourceInput : {};
+  const ctx = (context && typeof context === "object") ? context : {};
+
+  const supportedFamilies = ["kta", "market_basket", "heb", "safeway", "unknown"];
+  const officialDomains = {
+    kta: ["ktasuperstores.com"],
+    market_basket: ["marketbasket.com"],
+    heb: ["heb.com"],
+    safeway: ["safeway.com", "local.safeway.com"],
+  };
+  const officialDomainList = Array.from(new Set(Object.values(officialDomains).flat()));
+
+  const sourceUrlRaw = normalizePlannerLabel(input.source_url || "");
+  const sourceDomainInput = normalizePlannerLabel(input.source_domain || "").toLowerCase();
+  const sourceName = normalizePlannerLabel(input.source_name || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(input.source_type || "").toLowerCase();
+  const merchantName = normalizePlannerLabel(input.merchant_name || "").toLowerCase();
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_") || null;
+  const storeName = normalizePlannerLabel(input.store_name || "") || null;
+  const storeId = normalizePlannerLabel(input.store_id || "") || null;
+  const storeAddress = normalizePlannerLabel(input.store_address || "") || null;
+  const city = normalizePlannerLabel(input.city || "") || null;
+  const state = normalizePlannerLabel(input.state || "") || null;
+  const latitude = Number.isFinite(Number(input.latitude)) ? Number(input.latitude) : null;
+  const longitude = Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : null;
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+  const submittedByUserId = normalizePlannerLabel(input.submitted_by_user_id || "") || null;
+  const submittedAt = normalizePlannerLabel(input.submitted_at || "") || null;
+  const confirmationMethod = normalizePlannerLabel(input.confirmation_method || "").toLowerCase() || null;
+  const manualConfirmationStatusInput = normalizePlannerLabel(input.manual_confirmation_status || "").toLowerCase() || null;
+  const notes = normalizePlannerLabel(input.notes || "") || null;
+  const expectedSourcePurpose = normalizePlannerLabel(input.expected_source_purpose || "").toLowerCase() || null;
+
+  const contextWarnings = Array.isArray(ctx.warnings) ? ctx.warnings : [];
+  const priorLiveProbeFailed = ctx.prior_live_probe_failed === true
+    || contextWarnings.some((warning) => /prior_probe_failed|blocked_or_private|forbidden|404/.test(String(warning || "").toLowerCase()));
+
+  const resolvedSourceFamily = (() => {
+    const explicit = normalizePlannerLabel(input.source_family || "").toLowerCase();
+    if (supportedFamilies.includes(explicit)) return explicit;
+    const sourceText = `${sourceDomainInput} ${sourceName} ${merchantName}`;
+    if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
+    if (/market\s*basket|marketbasket/.test(sourceText)) return "market_basket";
+    if (/\bheb\b|h-e-b/.test(sourceText)) return "heb";
+    if (/safeway/.test(sourceText)) return "safeway";
+    return "unknown";
+  })();
+
+  const pathFromFallback = (() => {
+    const normalized = sourceUrlRaw.toLowerCase();
+    const withoutOrigin = normalized.replace(/^https?:\/\/[^/]+/i, "");
+    return withoutOrigin.startsWith("/") ? withoutOrigin : `/${withoutOrigin}`;
+  })();
+
+  let parsedHostname = "";
+  let parsedPathname = "";
+  let parsedProtocol = "";
+  let malformedUrl = false;
+  if (sourceUrlRaw) {
+    try {
+      const parsed = new URL(sourceUrlRaw);
+      parsedHostname = normalizePlannerLabel(parsed.hostname || "").toLowerCase();
+      parsedPathname = normalizePlannerLabel(parsed.pathname || "").toLowerCase() || "/";
+      parsedProtocol = normalizePlannerLabel(parsed.protocol || "").toLowerCase();
+      if (!["https:", "http:"].includes(parsedProtocol)) malformedUrl = true;
+    } catch {
+      malformedUrl = true;
+    }
+  }
+
+  const normalizedDomain = (sourceDomainInput || parsedHostname || "").replace(/^www\./, "");
+  const pathname = parsedPathname || pathFromFallback;
+  const pathSegments = pathname.split("/").filter(Boolean);
+  const lastPathSegment = pathSegments.length > 0 ? pathSegments[pathSegments.length - 1] : "";
+
+  const explicitFamilyUnsupported = (() => {
+    const explicit = normalizePlannerLabel(input.source_family || "").toLowerCase();
+    return Boolean(explicit) && !supportedFamilies.includes(explicit);
+  })();
+
+  const isSupportedFamily = supportedFamilies.includes(resolvedSourceFamily);
+  const officialDomainsForFamily = officialDomains[resolvedSourceFamily] || [];
+  const isOfficialDomain = officialDomainList.some((domain) => normalizedDomain === domain || normalizedDomain.endsWith(`.${domain}`));
+  const isFamilyDomainMatch = officialDomainsForFamily.length > 0
+    ? officialDomainsForFamily.some((domain) => normalizedDomain === domain || normalizedDomain.endsWith(`.${domain}`))
+    : isOfficialDomain;
+
+  const privateOrAccountPattern = /\b(login|sign-?in|account|profile|checkout|receipt|inbox|cart|order-history|orders|my-account|myaccount|auth)\b/i;
+  const isLikelyPrivateOrAccountUrl = privateOrAccountPattern.test(`${pathname} ${sourceUrlRaw}`);
+
+  const weeklyRootPattern = /\/(weekly-ad|weeklyad|weekly-savings)\/?$/i;
+  const isLikelyWeeklyAdUrl = /\/(weekly-ad|weeklyad|weekly-savings|circular)\b/i.test(pathname) || /weekly\s*ad|weekly\s*savings/i.test(sourceType);
+  const isLikelyStoreSelectorUrl = /\b(local\.|store|stores|location|locations|select-store|my-store)\b/i.test(`${normalizedDomain} ${pathname}`)
+    || ((resolvedSourceFamily === "heb" || resolvedSourceFamily === "safeway") && isLikelyWeeklyAdUrl && pathSegments.length >= 2);
+
+  const knownSyntheticPaths = [
+    "/weekly-ad/brockton-eggs",
+    "/weekly-savings/kailua-kona-eggs",
+    "/deals/katy-ground-beef",
+    "/deals/houston-eggs",
+    "/weekly-ad/alexandria-detergent",
+  ];
+  const lowerKnownSynthetic = new Set(knownSyntheticPaths);
+  const itemWordPattern = /\b(eggs?|ground-beef|beef|detergent|laundry-detergent|milk|chicken|pork|produce|fruit|vegetable)s?\b/i;
+  const localityWordPattern = /\b(katy|houston|brockton|kailua-kona|alexandria|va|tx|ma|hi)\b/i;
+  const isSlugStyleSegment = /^[a-z0-9]+(?:-[a-z0-9]+){1,}$/i.test(lastPathSegment);
+  const isLikelyLocalityItemSlug = isSlugStyleSegment && itemWordPattern.test(lastPathSegment) && localityWordPattern.test(lastPathSegment);
+  const hasWeeklyItemSuffix = /\/(weekly-ad|weeklyad|weekly-savings)\/[a-z0-9-]+$/i.test(pathname) && itemWordPattern.test(lastPathSegment);
+  const isLikelyItemSpecificFakeUrl = (/\/deals\//i.test(pathname) && itemWordPattern.test(pathname))
+    || isLikelyLocalityItemSlug
+    || hasWeeklyItemSuffix;
+  const isLikelySyntheticFixtureUrl = lowerKnownSynthetic.has(pathname)
+    || (/\/deals\/[a-z0-9-]+$/i.test(pathname) && isLikelyItemSpecificFakeUrl)
+    || (/\/(weekly-ad|weeklyad|weekly-savings)\/[a-z0-9-]+$/i.test(pathname) && isLikelyLocalityItemSlug);
+
+  const hasRequiredLocalityContext = Boolean(city && state && Number.isFinite(latitude) && Number.isFinite(longitude) && Number.isFinite(radiusMiles));
+  const hasRequiredStoreContext = Boolean(storeId && storeName && storeAddress);
+  const requiresStoreContext = isLikelyStoreSelectorUrl || resolvedSourceFamily === "heb" || resolvedSourceFamily === "safeway";
+  const requiresLocationContext = requiresStoreContext || /local\./.test(normalizedDomain);
+  const requiresSourceFamilyMapping = resolvedSourceFamily === "unknown";
+
+  let sourceUrlClassification = "unknown_url_shape";
+  if (!sourceUrlRaw) {
+    sourceUrlClassification = "missing_url";
+  } else if (malformedUrl) {
+    sourceUrlClassification = "malformed_url";
+  } else if (!isOfficialDomain || !isFamilyDomainMatch) {
+    sourceUrlClassification = "unsupported_domain";
+  } else if (isLikelyPrivateOrAccountUrl) {
+    sourceUrlClassification = "private_or_account_url";
+  } else if (isLikelySyntheticFixtureUrl) {
+    sourceUrlClassification = "synthetic_item_specific_fixture";
+  } else if (/\/api\//i.test(pathname) || /graphql/i.test(pathname)) {
+    sourceUrlClassification = "official_api_hint_page";
+  } else if (/^local\.safeway\.com$/.test(normalizedDomain)) {
+    sourceUrlClassification = "local_store_page";
+  } else if (weeklyRootPattern.test(pathname)) {
+    sourceUrlClassification = "official_weekly_ad_root";
+  } else if (isLikelyStoreSelectorUrl) {
+    sourceUrlClassification = "official_store_page";
+  }
+
+  const blockReasons = [];
+  const warnings = [];
+  const requiredBeforeUse = [];
+
+  if (explicitFamilyUnsupported) blockReasons.push("explicit_source_family_not_supported");
+  if (!sourceUrlRaw) blockReasons.push("missing_source_url");
+  if (sourceUrlRaw && malformedUrl) blockReasons.push("malformed_source_url");
+  if (sourceUrlRaw && (!isOfficialDomain || !isFamilyDomainMatch)) blockReasons.push("unsupported_domain_or_family_domain_mismatch");
+  if (isLikelyPrivateOrAccountUrl) blockReasons.push("private_or_account_url_not_allowed");
+  if (isLikelySyntheticFixtureUrl) blockReasons.push("synthetic_fixture_url_not_allowed");
+  if (requiresStoreContext && !hasRequiredStoreContext) blockReasons.push("missing_store_context");
+  if (requiresLocationContext && !hasRequiredLocalityContext) blockReasons.push("missing_locality_context");
+
+  if (requiresSourceFamilyMapping) warnings.push("source_family_mapping_required");
+  if (isLikelyItemSpecificFakeUrl && !isLikelySyntheticFixtureUrl) warnings.push("item_specific_url_requires_manual_review");
+  if (resolvedSourceFamily === "kta" && priorLiveProbeFailed) warnings.push("kta_prior_probe_failure_signal_present");
+  if (!submittedByUserId) warnings.push("submitted_by_user_id_missing");
+  if (!submittedAt) warnings.push("submitted_at_missing");
+
+  if (requiresStoreContext && !hasRequiredStoreContext) requiredBeforeUse.push("complete_store_context_contract");
+  if (requiresLocationContext && !hasRequiredLocalityContext) requiredBeforeUse.push("complete_location_context_contract");
+  if (requiresSourceFamilyMapping) requiredBeforeUse.push("map_source_family_to_supported_registry");
+  if (warnings.includes("item_specific_url_requires_manual_review")) requiredBeforeUse.push("manual_source_url_pattern_review");
+  if (warnings.includes("kta_prior_probe_failure_signal_present")) requiredBeforeUse.push("kta_source_requires_manual_confirmation_before_future_probe");
+  requiredBeforeUse.push("manual_source_url_contract_only_no_network_execution");
+
+  let confirmationStatus = "unknown_confirmation_state";
+  if (!sourceUrlRaw) {
+    confirmationStatus = "rejected_missing_source_url";
+  } else if (malformedUrl) {
+    confirmationStatus = "rejected_malformed_url";
+  } else if (explicitFamilyUnsupported) {
+    confirmationStatus = "rejected_blocked_source_family";
+  } else if (!isOfficialDomain || !isFamilyDomainMatch) {
+    confirmationStatus = "rejected_unsupported_domain";
+  } else if (isLikelyPrivateOrAccountUrl) {
+    confirmationStatus = "rejected_private_or_account_url";
+  } else if (isLikelySyntheticFixtureUrl) {
+    confirmationStatus = "rejected_synthetic_fixture_url";
+  } else if ((requiresStoreContext && !hasRequiredStoreContext) || (requiresLocationContext && !hasRequiredLocalityContext)) {
+    confirmationStatus = "rejected_missing_locality_context";
+  } else if (manualConfirmationStatusInput === "confirmed_for_future_diagnostics") {
+    confirmationStatus = "confirmed_for_future_diagnostics";
+  } else if (
+    requiresSourceFamilyMapping
+    || warnings.includes("item_specific_url_requires_manual_review")
+    || warnings.includes("kta_prior_probe_failure_signal_present")
+    || manualConfirmationStatusInput === "requires_manual_review"
+    || confirmationMethod === "manual_pending"
+  ) {
+    confirmationStatus = "requires_manual_review";
+  } else {
+    confirmationStatus = "confirmed_for_future_diagnostics";
+  }
+
+  const requiresManualReview = confirmationStatus === "requires_manual_review";
+  const isPolicyAllowedUrl = [
+    "confirmed_for_future_diagnostics",
+    "requires_manual_review",
+  ].includes(confirmationStatus);
+
+  const allowFuture = confirmationStatus === "confirmed_for_future_diagnostics";
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    source_url: sourceUrlRaw || null,
+    source_domain: normalizedDomain || null,
+    source_family: resolvedSourceFamily,
+    confirmation_status: confirmationStatus,
+    source_url_classification: sourceUrlClassification,
+    is_official_domain: isOfficialDomain,
+    is_supported_family: isSupportedFamily,
+    is_policy_allowed_url: isPolicyAllowedUrl,
+    is_likely_synthetic_fixture_url: isLikelySyntheticFixtureUrl,
+    is_likely_private_or_account_url: isLikelyPrivateOrAccountUrl,
+    is_likely_store_selector_url: isLikelyStoreSelectorUrl,
+    is_likely_weekly_ad_url: isLikelyWeeklyAdUrl,
+    is_likely_item_specific_fake_url: isLikelyItemSpecificFakeUrl,
+    has_required_locality_context: hasRequiredLocalityContext,
+    has_required_store_context: hasRequiredStoreContext,
+    allowed_for_future_readability_probe: allowFuture,
+    allowed_for_future_registry_classification: allowFuture,
+    allowed_for_future_parser_attempt: allowFuture && !requiresStoreContext,
+    allowed_for_future_api_discovery_planning: allowFuture,
+    requires_manual_review: requiresManualReview,
+    requires_store_context: requiresStoreContext,
+    requires_location_context: requiresLocationContext,
+    requires_source_family_mapping: requiresSourceFamilyMapping,
+    block_reasons: Array.from(new Set(blockReasons)),
+    warnings: Array.from(new Set(warnings)),
+    required_before_use: Array.from(new Set(requiredBeforeUse)),
+    diagnostics: {
+      source_name: sourceName || null,
+      source_type: sourceType || null,
+      merchant_name: merchantName || null,
+      store_name: storeName,
+      store_id: storeId,
+      store_address: storeAddress,
+      city,
+      state,
+      latitude,
+      longitude,
+      radius_miles: radiusMiles,
+      item_intent_key: itemIntentKey,
+      submitted_by_user_id: submittedByUserId,
+      submitted_at: submittedAt,
+      confirmation_method: confirmationMethod,
+      manual_confirmation_status_input: manualConfirmationStatusInput,
+      expected_source_purpose: expectedSourcePurpose,
+      notes,
+      prior_live_probe_failed_signal: priorLiveProbeFailed,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_api_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_api: false,
+    would_call_ai: false,
+    would_set_cookies: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
