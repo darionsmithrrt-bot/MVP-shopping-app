@@ -3241,6 +3241,233 @@ function evaluateShelfProofAppIdentifiedPublicOutputGate(normalizedCandidate, co
   };
 }
 
+function parseShelfProofSourceFixtureForFirstRunCandidates(sourceFixture, context) {
+  const fixture = (sourceFixture && typeof sourceFixture === "object") ? sourceFixture : {};
+  const inputContext = (context && typeof context === "object") ? context : {};
+
+  const parserRejectReasons = [];
+  const parserWarnings = [];
+  const parsedCandidates = [];
+
+  const parserName = "shelfproof_source_fixture_parser_v1";
+  const rawSourceType = normalizePlannerLabel(fixture.source_type || "").toLowerCase();
+  const sourceTypeMap = {
+    official_weekly_ad_text: "official_weekly_ad",
+    official_store_page_text: "official_store_page",
+    local_grocery_promo_text: "official_store_page",
+    retailer_search_result_text: "retailer_search_result_text",
+    weekly_ad_item_block: "official_weekly_ad",
+    blocked_coupon_roundup_text: "blocked_generic_coupon_page",
+    blocked_directory_listing_text: "blocked_directory_listing_text",
+    blocked_private_account_text: "blocked_private_or_account_page",
+    blocked_nonlocal_text: "blocked_nonlocal_result",
+  };
+  const normalizedSourceType = sourceTypeMap[rawSourceType] || rawSourceType || "retailer_search_result_text";
+
+  const sourceName = normalizePlannerLabel(fixture.source_name || "");
+  const sourceUrl = normalizePlannerLabel(fixture.source_url || "");
+  const sourceDomain = normalizePlannerLabel(fixture.source_domain || "").toLowerCase();
+  const title = normalizePlannerLabel(fixture.title || "");
+  const snippet = normalizePlannerLabel(fixture.snippet || "");
+  const pageText = normalizePlannerLabel(fixture.page_text || "");
+  const merchantName = normalizePlannerLabel(fixture.merchant_name || fixture.store_name || fixture.business_name || sourceName || "");
+  const storeName = normalizePlannerLabel(fixture.store_name || "");
+  const businessName = normalizePlannerLabel(fixture.business_name || "");
+
+  const sourceCity = normalizePlannerLabel(fixture.city || "");
+  const sourceState = normalizePlannerLabel(fixture.state || "");
+  const contextCity = normalizePlannerLabel(inputContext.city || inputContext.viewerCity || "");
+  const contextState = normalizePlannerLabel(inputContext.state || inputContext.viewerState || "");
+
+  const verifiedPlaceName = normalizePlannerLabel(fixture.verified_place_name || "");
+  const verifiedAddress = normalizePlannerLabel(fixture.verified_address || "");
+  const verifiedLatitude = Number.isFinite(Number(fixture.verified_latitude)) ? Number(fixture.verified_latitude) : null;
+  const verifiedLongitude = Number.isFinite(Number(fixture.verified_longitude)) ? Number(fixture.verified_longitude) : null;
+  const distanceMiles = Number.isFinite(Number(fixture.distance_miles)) ? Number(fixture.distance_miles) : null;
+  const radiusVerified = fixture.radius_verified === true;
+
+  const fixtureSalePrice = normalizePlannerLabel(fixture.sale_price || "") || null;
+  const fixtureRegularPrice = normalizePlannerLabel(fixture.regular_price || "") || null;
+  const fixtureSavingsText = normalizePlannerLabel(fixture.savings_text || "") || null;
+  const fixtureSaleTerms = normalizePlannerLabel(fixture.sale_terms || "") || null;
+  const fixtureExpirationAt = normalizePlannerLabel(fixture.expiration_at || "") || null;
+
+  const knownItemIntents = Array.isArray(fixture.known_item_intents)
+    ? fixture.known_item_intents
+      .map((key) => normalizePlannerLabel(key).toLowerCase().replace(/\s+/g, "_"))
+      .filter(Boolean)
+    : [];
+
+  const extractionConfidenceRaw = Number(fixture.extraction_confidence);
+  const extractionConfidence = Number.isFinite(extractionConfidenceRaw)
+    ? Math.max(0, Math.min(1, extractionConfidenceRaw))
+    : 0.7;
+
+  const combinedText = [
+    sourceName,
+    sourceDomain,
+    sourceUrl,
+    merchantName,
+    storeName,
+    businessName,
+    title,
+    snippet,
+    pageText,
+    sourceCity,
+    sourceState,
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  const privatePattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
+  const grouponPattern = /\bgroupon\b|groupon\.com/i;
+  const genericCouponPattern = /(retailmenot\.com|coupons\.com|slickdeals\.net|thekrazycouponlady\.com)/i;
+  const promoRoundupPattern = /\b(coupon\s*code|coupon\s*codes|promo\s*code|promo\s*codes|promo\s*codes? roundup|coupon\s*codes? roundup|discount\s*code|discount\s*codes)\b/i;
+  const directoryPattern = /\bdirectory\b|\blisting\b|\blocal listings\b|\bmap\b|\byellow pages\b|\bbusiness listing\b|\bhours\b|\breviews\b/i;
+
+  if (!sourceUrl) {
+    parserRejectReasons.push("parser_missing_source_url");
+  }
+
+  if (!title && !snippet && !pageText) {
+    parserRejectReasons.push("parser_missing_source_text");
+  }
+
+  if (rawSourceType === "blocked_coupon_roundup_text" || genericCouponPattern.test(combinedText) || promoRoundupPattern.test(combinedText)) {
+    parserRejectReasons.push("parser_generic_coupon_roundup");
+  }
+  if (grouponPattern.test(combinedText)) {
+    parserRejectReasons.push("parser_groupon_style_source");
+  }
+  if (rawSourceType === "blocked_directory_listing_text" || directoryPattern.test(combinedText)) {
+    parserRejectReasons.push("parser_directory_listing");
+  }
+  if (rawSourceType === "blocked_private_account_text" || privatePattern.test(combinedText)) {
+    parserRejectReasons.push("parser_private_or_account_source");
+  }
+
+  const cityMismatch = Boolean(contextCity && sourceCity && contextCity.toLowerCase() !== sourceCity.toLowerCase());
+  const stateMismatch = Boolean(contextState && sourceState && contextState.toLowerCase() !== sourceState.toLowerCase());
+  if (rawSourceType === "blocked_nonlocal_text" || cityMismatch || stateMismatch) {
+    parserRejectReasons.push("parser_nonlocal_source");
+  }
+
+  if (extractionConfidence < 0.45) {
+    parserRejectReasons.push("parser_low_confidence");
+  }
+
+  const hasLocationContext = Boolean(
+    sourceCity
+      || sourceState
+      || verifiedPlaceName
+      || verifiedAddress
+      || (Number.isFinite(verifiedLatitude) && Number.isFinite(verifiedLongitude)),
+  );
+  if (!hasLocationContext) {
+    parserRejectReasons.push("parser_missing_location_context");
+  }
+
+  const salePriceMatch = fixtureSalePrice || ((title + " " + snippet + " " + pageText).match(/\$\s?\d{1,4}(?:\.\d{2})?/) || [null])[0];
+  const savingsMatch = fixtureSavingsText || ((title + " " + snippet + " " + pageText).match(/\b(save\s*\$?\s?\d{1,4}(?:\.\d{2})?|\d{1,2}%\s*off)\b/i) || [null])[0];
+  const termsMatch = fixtureSaleTerms || ((title + " " + snippet + " " + pageText).match(/\b(valid\s+(?:through|until)[^.\n]*|while\s+supplies\s+last|limited\s+time)\b/i) || [null])[0];
+  const expirationMatch = fixtureExpirationAt || ((title + " " + snippet + " " + pageText).match(/\b(20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2})\b/) || [null])[0];
+
+  const detectedIntentKeys = [];
+  const knownIntentSet = new Set(knownItemIntents);
+  for (const item of SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG) {
+    const intentKey = normalizePlannerLabel(item.intent_key || "").toLowerCase().replace(/\s+/g, "_");
+    if (!intentKey) continue;
+    const aliases = Array.isArray(item.aliases)
+      ? item.aliases.map((alias) => normalizePlannerLabel(alias).toLowerCase()).filter(Boolean)
+      : [];
+    const intentPhrase = intentKey.replace(/_/g, " ");
+    const matched = knownIntentSet.has(intentKey)
+      || combinedText.includes(intentPhrase)
+      || combinedText.includes(intentKey)
+      || aliases.some((alias) => combinedText.includes(alias));
+    if (matched) detectedIntentKeys.push(intentKey);
+  }
+
+  if (detectedIntentKeys.length === 0) {
+    parserRejectReasons.push("parser_no_item_intent_match");
+  }
+
+  const uniqueRejectReasons = Array.from(new Set(parserRejectReasons));
+  const safeToEmitCandidates = uniqueRejectReasons.length === 0;
+  if (!safeToEmitCandidates) {
+    parserWarnings.push("parser_candidates_suppressed_due_to_rejections");
+  }
+
+  if (safeToEmitCandidates) {
+    const uniqueIntents = Array.from(new Set(detectedIntentKeys)).slice(0, 3);
+    for (const intentKey of uniqueIntents) {
+      const intentEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(intentKey) || null;
+      const defaultIntentLabel = normalizePlannerLabel(intentEntry?.label || intentKey.replace(/_/g, " "));
+      const itemText = normalizePlannerLabel(fixture.item_text || defaultIntentLabel || "") || null;
+      const productName = normalizePlannerLabel(fixture.product_name || title || itemText || snippet || pageText || defaultIntentLabel || "") || null;
+
+      parsedCandidates.push({
+        source_type: normalizedSourceType,
+        source_name: sourceName || null,
+        source_url: sourceUrl || null,
+        source_domain: sourceDomain || null,
+        title: title || productName || itemText || null,
+        snippet: snippet || null,
+        page_text: pageText || null,
+        item_intent_key: intentKey,
+        item_text: itemText,
+        product_name: productName,
+        merchant_name: merchantName || null,
+        store_name: storeName || null,
+        business_name: businessName || null,
+        city: sourceCity || contextCity || null,
+        state: sourceState || contextState || null,
+        verified_place_name: verifiedPlaceName || null,
+        verified_address: verifiedAddress || null,
+        verified_latitude: Number.isFinite(verifiedLatitude) ? verifiedLatitude : null,
+        verified_longitude: Number.isFinite(verifiedLongitude) ? verifiedLongitude : null,
+        distance_miles: Number.isFinite(distanceMiles) ? distanceMiles : null,
+        radius_verified: radiusVerified,
+        sale_price: normalizePlannerLabel(salePriceMatch || "") || null,
+        regular_price: fixtureRegularPrice,
+        savings_text: normalizePlannerLabel(savingsMatch || "") || null,
+        sale_terms: normalizePlannerLabel(termsMatch || "") || null,
+        expiration_at: normalizePlannerLabel(expirationMatch || "") || null,
+        extraction_confidence: extractionConfidence,
+        evidence_reason: normalizePlannerLabel(fixture.evidence_reason || `parser_fixture_${rawSourceType || "unknown"}`) || null,
+      });
+    }
+  }
+
+  if (parsedCandidates.length === 0) {
+    uniqueRejectReasons.push("parser_no_candidate_blocks_found");
+  }
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    parser_name: parserName,
+    source_type: normalizedSourceType,
+    source_name: sourceName || null,
+    source_url: sourceUrl || null,
+    parsed_candidate_count: parsedCandidates.length,
+    parsed_candidates: parsedCandidates,
+    parser_reject_reasons: Array.from(new Set(uniqueRejectReasons)),
+    parser_warnings: Array.from(new Set(parserWarnings)),
+    diagnostics: {
+      no_fetch_attempted: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+      extraction_confidence: extractionConfidence,
+      detected_item_intent_count: detectedIntentKeys.length,
+      has_location_context: hasLocationContext,
+      context_city: contextCity || null,
+      context_state: contextState || null,
+      source_city: sourceCity || null,
+      source_state: sourceState || null,
+      reject_reason_count: Array.from(new Set(uniqueRejectReasons)).length,
+    },
+  };
+}
+
 function adaptShelfProofSourceFixtureToFirstRunCandidate(sourceFixture, context) {
   const fixture = (sourceFixture && typeof sourceFixture === "object") ? sourceFixture : {};
   const inputContext = (context && typeof context === "object") ? context : {};
