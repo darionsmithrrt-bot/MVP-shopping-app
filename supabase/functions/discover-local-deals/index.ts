@@ -54,7 +54,7 @@ const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_COMPONENTS = [
   "deal_brain_enabled",
   "test_fetch_eligibility_enabled",
   "single_source_fetch_probe_enabled",
-] as const;
+];
 const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_VERSION = 1;
 const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_REQUIRED_METADATA_KEYS = [
   "probe_observability_schema_version",
@@ -114,40 +114,415 @@ const DEAL_KEYWORDS = [
   "event discount",
 ];
 
+const SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION = "2026-06-03.first-run-basket.v1";
+
+const SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG = [
+  {
+    intent_key: "eggs",
+    display_name: "Eggs",
+    aliases: ["eggs", "dozen eggs", "large eggs", "18 count eggs"],
+    category: "grocery",
+    priority: 100,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_dozen",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "milk",
+    display_name: "Milk",
+    aliases: ["milk", "whole milk", "2% milk", "skim milk"],
+    category: "grocery",
+    priority: 100,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_gallon",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "bread",
+    display_name: "Bread",
+    aliases: ["bread", "sandwich bread", "wheat bread", "white bread"],
+    category: "grocery",
+    priority: 95,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_loaf",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "chicken",
+    display_name: "Chicken",
+    aliases: ["chicken", "chicken breast", "chicken thighs", "whole chicken"],
+    category: "meat_protein",
+    priority: 95,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale near {location_name} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "store_meat_deals"],
+  },
+  {
+    intent_key: "ground_beef",
+    display_name: "Ground Beef",
+    aliases: ["ground beef", "beef", "hamburger meat", "80/20 beef"],
+    category: "meat_protein",
+    priority: 95,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad near {location_name} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "store_meat_deals"],
+  },
+  {
+    intent_key: "steak",
+    display_name: "Steak",
+    aliases: ["steak", "sirloin", "ribeye", "strip steak"],
+    category: "meat_protein",
+    priority: 88,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale near {location_name} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "store_meat_deals"],
+  },
+  {
+    intent_key: "rice",
+    display_name: "Rice",
+    aliases: ["rice", "white rice", "brown rice", "jasmine rice"],
+    category: "grocery",
+    priority: 82,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "warehouse"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "pasta",
+    display_name: "Pasta",
+    aliases: ["pasta", "spaghetti", "penne", "macaroni"],
+    category: "grocery",
+    priority: 82,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "warehouse"],
+    expected_price_unit: "per_box",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "cereal",
+    display_name: "Cereal",
+    aliases: ["cereal", "breakfast cereal", "family size cereal"],
+    category: "grocery",
+    priority: 80,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_box",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "oatmeal",
+    display_name: "Oatmeal",
+    aliases: ["oatmeal", "oats", "rolled oats", "instant oatmeal"],
+    category: "grocery",
+    priority: 80,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_container",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "fresh_vegetables",
+    display_name: "Fresh Vegetables",
+    aliases: ["vegetables", "fresh vegetables", "produce vegetables", "salad vegetables"],
+    category: "produce",
+    priority: 92,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale near {location_name} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "produce_market"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "produce_specials"],
+  },
+  {
+    intent_key: "fresh_fruit",
+    display_name: "Fresh Fruit",
+    aliases: ["fruit", "fresh fruit", "produce fruit", "seasonal fruit"],
+    category: "produce",
+    priority: 92,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale near {location_name} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "produce_market"],
+    expected_price_unit: "per_lb",
+    local_source_hints: ["weekly_ad", "produce_specials"],
+  },
+  {
+    intent_key: "coffee",
+    display_name: "Coffee",
+    aliases: ["coffee", "ground coffee", "whole bean coffee", "k-cups"],
+    category: "grocery",
+    priority: 84,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["grocery", "supermarket", "club_store"],
+    expected_price_unit: "per_bag",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "diapers",
+    display_name: "Diapers",
+    aliases: ["diapers", "baby diapers", "size 1 diapers", "size 2 diapers"],
+    category: "baby_family",
+    priority: 98,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pharmacy", "big_box", "grocery"],
+    expected_price_unit: "per_pack",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "baby_wipes",
+    display_name: "Baby Wipes",
+    aliases: ["baby wipes", "wipes", "unscented baby wipes"],
+    category: "baby_family",
+    priority: 96,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pharmacy", "big_box", "grocery"],
+    expected_price_unit: "per_pack",
+    local_source_hints: ["weekly_ad", "store_digital_coupon"],
+  },
+  {
+    intent_key: "laundry_detergent",
+    display_name: "Laundry Detergent",
+    aliases: ["laundry detergent", "detergent", "liquid detergent", "pods"],
+    category: "household",
+    priority: 94,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["big_box", "grocery", "warehouse"],
+    expected_price_unit: "per_bottle_or_pack",
+    local_source_hints: ["weekly_ad", "household_deals"],
+  },
+  {
+    intent_key: "toilet_paper",
+    display_name: "Toilet Paper",
+    aliases: ["toilet paper", "bath tissue", "tissue rolls"],
+    category: "household",
+    priority: 94,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["big_box", "grocery", "warehouse"],
+    expected_price_unit: "per_pack",
+    local_source_hints: ["weekly_ad", "household_deals"],
+  },
+  {
+    intent_key: "paper_towels",
+    display_name: "Paper Towels",
+    aliases: ["paper towels", "kitchen towels", "towel rolls"],
+    category: "household",
+    priority: 92,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["big_box", "grocery", "warehouse"],
+    expected_price_unit: "per_pack",
+    local_source_hints: ["weekly_ad", "household_deals"],
+  },
+  {
+    intent_key: "dish_cleaning",
+    display_name: "Dish Cleaning",
+    aliases: ["dish soap", "dishwasher detergent", "dish liquid", "dishwasher pods"],
+    category: "household",
+    priority: 88,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["big_box", "grocery", "warehouse"],
+    expected_price_unit: "per_bottle_or_pack",
+    local_source_hints: ["weekly_ad", "household_deals"],
+  },
+  {
+    intent_key: "toothpaste",
+    display_name: "Toothpaste",
+    aliases: ["toothpaste", "cavity toothpaste", "whitening toothpaste"],
+    category: "personal_care",
+    priority: 90,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pharmacy", "big_box", "grocery"],
+    expected_price_unit: "per_tube",
+    local_source_hints: ["weekly_ad", "personal_care_deals"],
+  },
+  {
+    intent_key: "body_wash",
+    display_name: "Body Wash",
+    aliases: ["body wash", "bar soap", "bath soap"],
+    category: "personal_care",
+    priority: 86,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pharmacy", "big_box", "grocery"],
+    expected_price_unit: "per_bottle_or_bar",
+    local_source_hints: ["weekly_ad", "personal_care_deals"],
+  },
+  {
+    intent_key: "shampoo_conditioner",
+    display_name: "Shampoo and Conditioner",
+    aliases: ["shampoo", "conditioner", "shampoo and conditioner"],
+    category: "personal_care",
+    priority: 86,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pharmacy", "big_box", "grocery"],
+    expected_price_unit: "per_bottle",
+    local_source_hints: ["weekly_ad", "personal_care_deals"],
+  },
+  {
+    intent_key: "pet_food",
+    display_name: "Pet Food",
+    aliases: ["pet food", "dog food", "cat food", "dry pet food", "wet pet food"],
+    category: "pet_supplies",
+    priority: 86,
+    query_templates: [
+      "discount {alias} in {city} {state_full}",
+      "{alias} weekly ad {city} {state_abbr}",
+      "{alias} sale {city} {state_abbr}",
+      "{alias} deals {location_name} {state_abbr}",
+    ],
+    negative_terms: ["promo codes", "coupon codes", "free shipping", "nationwide deals", "groupon deals", "retailmenot deals"],
+    preferred_store_categories: ["pet_store", "big_box", "grocery"],
+    expected_price_unit: "per_bag_or_case",
+    local_source_hints: ["weekly_ad", "pet_store_deals"],
+  },
+];
+
+const SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP = new Map(
+  SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG.map((entry) => [entry.intent_key, entry]),
+);
+
 const DEAL_BRAIN_ITEM_INTENT_STUB_KEYWORDS: Array<{
   intent_key: string;
   aliases: string[];
   category: string;
-}> = [
-  { intent_key: "eggs", aliases: ["egg", "eggs"], category: "grocery" },
-  { intent_key: "milk", aliases: ["milk"], category: "grocery" },
-  { intent_key: "bread", aliases: ["bread"], category: "grocery" },
-  { intent_key: "chicken", aliases: ["chicken"], category: "meat_protein" },
-  { intent_key: "ground_beef", aliases: ["ground beef", "beef"], category: "meat_protein" },
-  { intent_key: "diapers", aliases: ["diaper", "diapers"], category: "baby_family" },
-  { intent_key: "baby_wipes", aliases: ["baby wipe", "baby wipes", "wipes"], category: "baby_family" },
-  {
-    intent_key: "laundry_detergent",
-    aliases: ["laundry detergent", "detergent"],
-    category: "household",
-  },
-  { intent_key: "toilet_paper", aliases: ["toilet paper", "tp"], category: "household" },
-  { intent_key: "paper_towels", aliases: ["paper towel", "paper towels"], category: "household" },
-  { intent_key: "toothpaste", aliases: ["toothpaste"], category: "personal_care" },
-  { intent_key: "shampoo", aliases: ["shampoo"], category: "personal_care" },
-  { intent_key: "dog_food", aliases: ["dog food", "pet food"], category: "pet_supplies" },
-  { intent_key: "tv", aliases: ["tv", "television"], category: "electronics" },
-  { intent_key: "headphones", aliases: ["headphones", "earbuds"], category: "electronics" },
-  { intent_key: "running_shoes", aliases: ["running shoes", "sneakers"], category: "clothing_shoes" },
-  { intent_key: "air_fryer", aliases: ["air fryer"], category: "home_kitchen" },
-  { intent_key: "drill", aliases: ["drill", "power drill"], category: "tools_home_improvement" },
-  { intent_key: "motor_oil", aliases: ["motor oil", "engine oil"], category: "auto_travel" },
-  {
-    intent_key: "school_supplies",
-    aliases: ["school supplies", "school supply", "notebook", "pencils"],
-    category: "seasonal_event",
-  },
-];
+}> = SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG.map((entry) => ({
+  intent_key: entry.intent_key,
+  aliases: entry.aliases,
+  category: entry.category,
+}));
 
 const DEAL_BRAIN_ITEM_INTENT_STUB_BROAD_TERMS = [
   "deal",
@@ -2155,6 +2530,178 @@ function truncate(value: string, maxLen: number): string {
   if (value.length <= maxLen) return value;
   return `${value.slice(0, maxLen - 1)}…`;
 }
+
+// SHELFPROOF_FIRST_RUN_BASKET_PLANNER_START
+const SHELFPROOF_FIRST_RUN_BASKET_BANNED_PRIMARY_QUERY_FRAGMENTS = [
+  "deals near me",
+  "promo codes",
+  "coupon codes",
+  "free shipping",
+  "nationwide deals",
+  "groupon deals",
+  "retailmenot deals",
+];
+
+function clampInteger(value, fallback, min, max) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(parsed)));
+}
+
+function normalizePlannerLabel(value) {
+  return normalizeText(value).replace(/\s+/g, " ").trim();
+}
+
+function toStateTokens(value) {
+  const normalized = normalizePlannerLabel(value).toLowerCase();
+  if (!normalized) return { state_abbr: "", state_full: "" };
+
+  if (normalized.length === 2) {
+    const upper = normalized.toUpperCase();
+    return {
+      state_abbr: upper,
+      state_full: STATE_ABBREVIATION_TO_NAME[upper] || upper,
+    };
+  }
+
+  const stateAbbr = STATE_NAME_TO_ABBREVIATION[normalized] || "";
+  return {
+    state_abbr: stateAbbr,
+    state_full: stateAbbr ? normalized.replace(/\b\w/g, (c) => c.toUpperCase()) : "",
+  };
+}
+
+function fillPlannerTemplate(template, values) {
+  return template
+    .replaceAll("{alias}", values.alias)
+    .replaceAll("{city}", values.city)
+    .replaceAll("{state_abbr}", values.state_abbr)
+    .replaceAll("{state_full}", values.state_full)
+    .replaceAll("{location_name}", values.location_name)
+    .replaceAll("{radius_miles}", String(values.radius_miles))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function planShelfProofFirstRunBasketQueries(input) {
+  const latitude = Number.isFinite(Number(input.latitude)) ? Number(input.latitude) : null;
+  const longitude = Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : null;
+  const radiusMiles = clampInteger(input.radiusMiles, 10, 1, 100);
+  const locationName = normalizePlannerLabel(input.locationName || "") || "[location]";
+  const city = normalizePlannerLabel(input.city || "") || locationName;
+  const stateTokens = toStateTokens(input.state || "");
+  const stateAbbr = stateTokens.state_abbr || "";
+  const stateFull = stateTokens.state_full || "";
+
+  const nearbyStores = (Array.isArray(input.nearbyStores) ? input.nearbyStores : [])
+    .map((store) => normalizePlannerLabel(store))
+    .filter(Boolean)
+    .slice(0, 5);
+
+  const intentKeysFilter = new Set(
+    (Array.isArray(input.intentKeys) ? input.intentKeys : [])
+      .map((key) => normalizePlannerLabel(key).toLowerCase())
+      .filter(Boolean),
+  );
+
+  const maxQueriesPerIntent = clampInteger(input.maxQueriesPerIntent, 8, 1, 20);
+  const maxTotalQueries = clampInteger(input.maxTotalQueries, 160, 1, 400);
+
+  const selectedCatalog = SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG
+    .filter((entry) => intentKeysFilter.size === 0 || intentKeysFilter.has(entry.intent_key))
+    .slice()
+    .sort((a, b) => b.priority - a.priority);
+
+  const plans = [];
+
+  let totalQueryCount = 0;
+
+  for (const entry of selectedCatalog) {
+    if (totalQueryCount >= maxTotalQueries) break;
+
+    const aliasesUsed = entry.aliases.slice(0, 3);
+    const perIntentQueries = [];
+    const anchorAlias = aliasesUsed[0] || entry.display_name.toLowerCase();
+
+    for (const storeName of nearbyStores) {
+      if (perIntentQueries.length >= maxQueriesPerIntent || totalQueryCount >= maxTotalQueries) break;
+      const storeQueries = [
+        `${storeName} ${anchorAlias} weekly ad ${city} ${stateAbbr}`.replace(/\s+/g, " ").trim(),
+        `${storeName} ${anchorAlias} sale ${city} ${stateAbbr}`.replace(/\s+/g, " ").trim(),
+        `${storeName} ${anchorAlias} deals ${locationName} ${stateAbbr}`.replace(/\s+/g, " ").trim(),
+      ];
+      for (const storeQuery of storeQueries) {
+        if (perIntentQueries.length >= maxQueriesPerIntent || totalQueryCount >= maxTotalQueries) break;
+        const lower = storeQuery.toLowerCase();
+        if (SHELFPROOF_FIRST_RUN_BASKET_BANNED_PRIMARY_QUERY_FRAGMENTS.some((fragment) => lower.includes(fragment))) {
+          continue;
+        }
+        if (!perIntentQueries.includes(storeQuery)) {
+          perIntentQueries.push(storeQuery);
+          totalQueryCount += 1;
+        }
+      }
+    }
+
+    for (const alias of aliasesUsed) {
+      for (const template of entry.query_templates) {
+        if (perIntentQueries.length >= maxQueriesPerIntent || totalQueryCount >= maxTotalQueries) break;
+        const query = fillPlannerTemplate(template, {
+          alias,
+          city,
+          state_abbr: stateAbbr,
+          state_full: stateFull,
+          location_name: locationName,
+          radius_miles: radiusMiles,
+        });
+        if (!query) continue;
+        const lower = query.toLowerCase();
+        if (SHELFPROOF_FIRST_RUN_BASKET_BANNED_PRIMARY_QUERY_FRAGMENTS.some((fragment) => lower.includes(fragment))) {
+          continue;
+        }
+        if (!perIntentQueries.includes(query)) {
+          perIntentQueries.push(query);
+          totalQueryCount += 1;
+        }
+      }
+      if (perIntentQueries.length >= maxQueriesPerIntent || totalQueryCount >= maxTotalQueries) break;
+    }
+
+    if (perIntentQueries.length === 0) {
+      continue;
+    }
+
+    plans.push({
+      intent_key: entry.intent_key,
+      display_name: entry.display_name,
+      category: entry.category,
+      priority: entry.priority,
+      aliases_used: aliasesUsed,
+      queries: perIntentQueries,
+      negative_terms: entry.negative_terms.slice(),
+      preferred_store_categories: entry.preferred_store_categories.slice(),
+      why: `item-first local search plan for ${entry.display_name}`,
+    });
+  }
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    location_context: {
+      latitude,
+      longitude,
+      location_name: locationName,
+      city,
+      state_abbr: stateAbbr,
+      state_full: stateFull,
+      nearby_store_count: nearbyStores.length,
+    },
+    radius_miles: radiusMiles,
+    intent_plan_count: plans.length,
+    query_count: plans.reduce((sum, plan) => sum + plan.queries.length, 0),
+    plans,
+  };
+}
+// SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
   input: ShelfProofDealIntentPlanningInput,
