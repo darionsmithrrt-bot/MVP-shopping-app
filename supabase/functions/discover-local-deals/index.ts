@@ -29,6 +29,7 @@ const GOOGLE_PLACES_API_KEY = (Deno.env.get("GOOGLE_PLACES_API_KEY") || "").trim
 const ENABLE_SHELFPROOF_DEAL_BRAIN = false;
 const ENABLE_SHELFPROOF_DEAL_BRAIN_TEST_FETCH_ELIGIBILITY = false;
 const ENABLE_SHELFPROOF_DEAL_BRAIN_SINGLE_SOURCE_FETCH_PROBE = false;
+const ENABLE_SHELFPROOF_FIRST_RUN_LIVE_FETCH_PROBE = false;
 const SHELFPROOF_DEAL_INTENT_HELPER_INTEGRATION_ENABLED = false;
 const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_ALLOWED_DOMAINS = new Set([
   "ktasuperstores.com",
@@ -117,6 +118,7 @@ const DEAL_KEYWORDS = [
 const SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION = "2026-06-03.first-run-basket.v1";
 const SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION = "2026-06-03.first-run-cache-contract.v1";
 const SHELFPROOF_FIRST_RUN_CACHE_REVALIDATION_SCHEMA_VERSION = "2026-06-03.first-run-cache-revalidation.v1";
+const SHELFPROOF_DISABLED_LIVE_FETCH_PROBE_SCHEMA_VERSION = "2026-06-03.disabled-live-fetch-probe.v1";
 
 const SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG = [
   {
@@ -3322,7 +3324,7 @@ function parseShelfProofSourceFixtureForFirstRunCandidates(sourceFixture, contex
   const privatePattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
   const grouponPattern = /\bgroupon\b|groupon\.com/i;
   const genericCouponPattern = /(retailmenot\.com|coupons\.com|slickdeals\.net|thekrazycouponlady\.com)/i;
-  const promoRoundupPattern = /\b(coupon\s*code|coupon\s*codes|promo\s*code|promo\s*codes|promo\s*codes? roundup|coupon\s*codes? roundup|discount\s*code|discount\s*codes)\b/i;
+  const promoRoundupPattern = /\b(coupon[\s-]*code|coupon[\s-]*codes|promo[\s-]*code|promo[\s-]*codes|promo[\s-]*codes?[\s-]*roundup|coupon[\s-]*codes?[\s-]*roundup|discount[\s-]*code|discount[\s-]*codes)\b/i;
   const directoryPattern = /\bdirectory\b|\blisting\b|\blocal listings\b|\bmap\b|\byellow pages\b|\bbusiness listing\b|\bhours\b|\breviews\b/i;
 
   if (!sourceUrl) {
@@ -4430,6 +4432,275 @@ function revalidateShelfProofCachedCandidatesForContract(cachePayload, context) 
     warnings: Array.from(new Set(warnings)),
     diagnostics,
     safe_public_candidates_preview: safePublicCandidatesPreview,
+  };
+}
+
+function evaluateShelfProofLiveFetchProbeEligibilityForContract(input) {
+  const normalizedInput = (input && typeof input === "object") ? input : {};
+  const blockReasons = [];
+  const warnings = [];
+  const requiredBeforeFetch = [];
+
+  const addBlockReason = (reason) => {
+    if (!reason) return;
+    blockReasons.push(reason);
+    requiredBeforeFetch.push(reason);
+  };
+
+  const normalizeBoolean = (value) => value === true;
+  const sourceUrl = normalizePlannerLabel(normalizedInput.source_url || "");
+  const sourceDomainInput = normalizePlannerLabel(normalizedInput.source_domain || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(normalizedInput.source_type || "").toLowerCase();
+  const intentKey = normalizePlannerLabel(normalizedInput.intent_key || "")
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const expectedParserType = normalizePlannerLabel(normalizedInput.expected_parser_type || "").toLowerCase();
+  const merchantAnchor = normalizePlannerLabel(
+    normalizedInput.merchant_name
+      || normalizedInput.store_name
+      || normalizedInput.business_name
+      || "",
+  );
+
+  const locationName = normalizePlannerLabel(normalizedInput.locationName || normalizedInput.location_name || "");
+  const city = normalizePlannerLabel(normalizedInput.city || "");
+  const state = normalizePlannerLabel(normalizedInput.state || normalizedInput.state_abbr || "");
+
+  const latitude = Number(normalizedInput.latitude);
+  const longitude = Number(normalizedInput.longitude);
+  const radiusMiles = Number(normalizedInput.radiusMiles ?? normalizedInput.radius_miles);
+
+  const requiresJs = normalizeBoolean(normalizedInput.requires_js);
+  const requiresOcr = normalizeBoolean(normalizedInput.requires_ocr);
+  const requiresLogin = normalizeBoolean(normalizedInput.requires_login);
+  const requiresAccount = normalizeBoolean(normalizedInput.requires_account);
+  const isOfficialSource = normalizeBoolean(normalizedInput.is_official_source);
+  const sourceConfidenceRaw = Number(normalizedInput.source_confidence);
+  const sourceConfidence = Number.isFinite(sourceConfidenceRaw)
+    ? Math.max(0, Math.min(1, sourceConfidenceRaw))
+    : 0;
+
+  const supportsJsFetchProbe = false;
+  const supportsOcrFetchProbe = false;
+
+  let sourceUrlProtocolValid = false;
+  let sourceUrlPrivateOrAccountScoped = false;
+  let resolvedHost = "";
+
+  if (!sourceUrl) {
+    addBlockReason("missing_source_url");
+  } else {
+    try {
+      const parsed = new URL(sourceUrl);
+      const protocol = normalizePlannerLabel(parsed.protocol).toLowerCase();
+      sourceUrlProtocolValid = protocol === "http:" || protocol === "https:";
+      resolvedHost = normalizePlannerLabel(parsed.hostname || "").toLowerCase();
+      if (!sourceUrlProtocolValid) {
+        addBlockReason("source_url_http_https_required");
+      }
+
+      const privatePathPattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
+      const privateUrlText = `${parsed.hostname || ""} ${parsed.pathname || ""} ${parsed.search || ""}`;
+      sourceUrlPrivateOrAccountScoped = privatePathPattern.test(privateUrlText);
+      if (sourceUrlPrivateOrAccountScoped) {
+        addBlockReason("source_url_private_or_account_scoped");
+      }
+    } catch {
+      addBlockReason("source_url_http_https_required");
+    }
+  }
+
+  const sourceText = [
+    sourceUrl,
+    sourceDomainInput,
+    resolvedHost,
+    sourceType,
+    merchantAnchor,
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  const grouponPattern = /\bgroupon\b|groupon\.com/i;
+  const genericCouponPattern = /(retailmenot\.com|coupons\.com|slickdeals\.net|thekrazycouponlady\.com)/i;
+  const promoRoundupPattern = /\b(coupon\s*code|coupon\s*codes|promo\s*code|promo\s*codes|promo\s*codes? roundup|coupon\s*codes? roundup|discount\s*code|discount\s*codes)\b/i;
+  const nationalOnlyPattern = /\b(nationwide|national|online only|available online|free shipping|ships? to|ship(?:s|ping)? to|web only|chain[-\s]?wide|all stores|all locations)\b/i;
+
+  if (grouponPattern.test(sourceText)) {
+    addBlockReason("groupon_style_source_blocked");
+  }
+  if (genericCouponPattern.test(sourceText)) {
+    addBlockReason("generic_coupon_source_blocked");
+  }
+  if (promoRoundupPattern.test(sourceText)) {
+    addBlockReason("promo_code_roundup_blocked");
+  }
+  if (sourceType.includes("promo_code_roundup") || sourceType.includes("coupon_roundup")) {
+    addBlockReason("promo_code_roundup_blocked");
+  }
+  if (nationalOnlyPattern.test(sourceText)) {
+    addBlockReason("national_or_free_shipping_only_source_blocked");
+  }
+
+  const knownIntent = Boolean(intentKey && SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.has(intentKey));
+  if (!knownIntent) {
+    addBlockReason("unknown_item_intent_key");
+  }
+
+  const hasLocationContext = Boolean(locationName || city || state)
+    && Number.isFinite(latitude)
+    && Number.isFinite(longitude);
+  if (!hasLocationContext) {
+    addBlockReason("location_context_required");
+  }
+
+  const hasValidRadius = Number.isFinite(radiusMiles) && radiusMiles > 0;
+  if (!hasValidRadius) {
+    addBlockReason("radius_miles_required");
+  }
+
+  if (!merchantAnchor) {
+    addBlockReason("merchant_store_business_anchor_required");
+  }
+
+  const parserTypeKnown = Boolean(expectedParserType)
+    && expectedParserType !== "unknown"
+    && expectedParserType !== "unsupported";
+  if (!parserTypeKnown) {
+    addBlockReason("expected_parser_type_required");
+  }
+
+  if (requiresLogin || requiresAccount) {
+    addBlockReason("source_requires_login_or_account");
+  }
+
+  if (!isOfficialSource && sourceConfidence < 0.75) {
+    addBlockReason("source_trust_below_threshold");
+  }
+
+  if (requiresJs && !supportsJsFetchProbe) {
+    warnings.push("source_requires_js_execution");
+    addBlockReason("source_requires_js_not_supported");
+  }
+  if (requiresOcr && !supportsOcrFetchProbe) {
+    warnings.push("source_requires_ocr_processing");
+    addBlockReason("source_requires_ocr_not_supported");
+  }
+
+  const uniqueBlockReasons = Array.from(new Set(blockReasons));
+  const uniqueWarnings = Array.from(new Set(warnings));
+  const uniqueRequiredBeforeFetch = Array.from(new Set(requiredBeforeFetch));
+
+  return {
+    schema_version: SHELFPROOF_DISABLED_LIVE_FETCH_PROBE_SCHEMA_VERSION,
+    probe_enabled: ENABLE_SHELFPROOF_FIRST_RUN_LIVE_FETCH_PROBE,
+    fetch_allowed: false,
+    would_fetch: false,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_return_public_cards: false,
+    eligible_for_future_probe: uniqueBlockReasons.length === 0,
+    block_reasons: uniqueBlockReasons,
+    warnings: uniqueWarnings,
+    required_before_fetch: uniqueRequiredBeforeFetch,
+    diagnostics: {
+      source_url: sourceUrl || null,
+      source_domain: sourceDomainInput || resolvedHost || null,
+      source_type: sourceType || null,
+      intent_key: intentKey || null,
+      expected_parser_type: expectedParserType || null,
+      location_name: locationName || null,
+      city: city || null,
+      state: state || null,
+      latitude: Number.isFinite(latitude) ? latitude : null,
+      longitude: Number.isFinite(longitude) ? longitude : null,
+      radius_miles: hasValidRadius ? radiusMiles : null,
+      merchant_anchor: merchantAnchor || null,
+      is_official_source: isOfficialSource,
+      source_confidence: sourceConfidence,
+      source_url_protocol_valid: sourceUrlProtocolValid,
+      source_url_private_or_account_scoped: sourceUrlPrivateOrAccountScoped,
+      parser_type_known: parserTypeKnown,
+      known_item_intent: knownIntent,
+      has_location_context: hasLocationContext,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+    },
+  };
+}
+
+function buildShelfProofDisabledLiveFetchProbePlanForContract(input) {
+  const normalizedInput = (input && typeof input === "object") ? input : {};
+  const eligibility = evaluateShelfProofLiveFetchProbeEligibilityForContract(normalizedInput);
+
+  const sourcePlan = {
+    source_url: normalizePlannerLabel(normalizedInput.source_url || "") || null,
+    source_domain: normalizePlannerLabel(normalizedInput.source_domain || "") || null,
+    source_type: normalizePlannerLabel(normalizedInput.source_type || "") || null,
+    merchant_name: normalizePlannerLabel(normalizedInput.merchant_name || "") || null,
+    store_name: normalizePlannerLabel(normalizedInput.store_name || "") || null,
+    intent_key: normalizePlannerLabel(normalizedInput.intent_key || "").toLowerCase().replace(/\s+/g, "_") || null,
+    expected_parser_type: normalizePlannerLabel(normalizedInput.expected_parser_type || "") || null,
+    location_name: normalizePlannerLabel(normalizedInput.locationName || normalizedInput.location_name || "") || null,
+    city: normalizePlannerLabel(normalizedInput.city || "") || null,
+    state: normalizePlannerLabel(normalizedInput.state || normalizedInput.state_abbr || "") || null,
+    radius_miles: Number.isFinite(Number(normalizedInput.radiusMiles ?? normalizedInput.radius_miles))
+      ? Number(normalizedInput.radiusMiles ?? normalizedInput.radius_miles)
+      : null,
+    planning_note: "disabled_contract_only_no_fetch_executed",
+  };
+
+  return {
+    schema_version: SHELFPROOF_DISABLED_LIVE_FETCH_PROBE_SCHEMA_VERSION,
+    mode: "disabled_live_fetch_probe_plan",
+    probe_enabled: ENABLE_SHELFPROOF_FIRST_RUN_LIVE_FETCH_PROBE,
+    fetch_attempted: false,
+    network_called: false,
+    ai_called: false,
+    cache_read_enabled: false,
+    cache_write_enabled: false,
+    public_output_enabled: false,
+    source_plan: sourcePlan,
+    eligibility,
+    safety_gates: [
+      {
+        gate_key: "probe_flag_hard_false",
+        required: true,
+        passed: ENABLE_SHELFPROOF_FIRST_RUN_LIVE_FETCH_PROBE === false,
+      },
+      {
+        gate_key: "fetch_attempted_must_remain_false",
+        required: true,
+        passed: true,
+      },
+      {
+        gate_key: "network_called_must_remain_false",
+        required: true,
+        passed: true,
+      },
+      {
+        gate_key: "public_output_must_remain_disabled",
+        required: true,
+        passed: true,
+      },
+      {
+        gate_key: "cache_read_write_must_remain_disabled",
+        required: true,
+        passed: true,
+      },
+    ],
+    diagnostics: {
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cache_read: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+      contract_only_plan: true,
+      eligible_for_future_probe: eligibility.eligible_for_future_probe,
+      block_reason_count: Array.isArray(eligibility.block_reasons) ? eligibility.block_reasons.length : 0,
+      warning_count: Array.isArray(eligibility.warnings) ? eligibility.warnings.length : 0,
+    },
   };
 }
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
