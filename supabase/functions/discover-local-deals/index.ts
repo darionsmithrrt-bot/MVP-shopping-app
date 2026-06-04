@@ -1901,7 +1901,7 @@ async function verifyDealPlaceWithinRadius(
         continue;
       }
 
-      if (!Number.isFinite(distanceMiles)) continue;
+      if (distanceMiles === null || !Number.isFinite(distanceMiles)) continue;
 
       if (identityTokens.length > 0) {
         const placeText = `${placeName} ${formattedAddress}`.toLowerCase();
@@ -2056,8 +2056,8 @@ function stripRetailCreativeFields(deal: DealRecord): DealRecord {
     source_thumbnail_url: sourceThumbnailUrl || undefined,
     source_image_url: sourceImageUrl || undefined,
     proof_photo_url: null,
-    image_url: null,
-    thumbnail_url: null,
+    image_url: undefined,
+    thumbnail_url: undefined,
   };
 }
 
@@ -2979,6 +2979,7 @@ function normalizeShelfProofFirstRunDealCandidateForContract(candidate, context)
     display_title: displayTitle,
     product_name: productName || null,
     merchant_name: merchantName || null,
+    source_name: normalizePlannerLabel(normalizedCandidate.source_name || "") || null,
     source_url: sourceUrlRaw || null,
     sale_price: normalizePlannerLabel(normalizedCandidate.sale_price || "") || null,
     regular_price: normalizePlannerLabel(normalizedCandidate.regular_price || "") || null,
@@ -3199,6 +3200,7 @@ function evaluateShelfProofAppIdentifiedPublicOutputGate(normalizedCandidate, co
       display_title: displayTitle || productName || null,
       product_name: productName || null,
       merchant_name: merchantAnchor || null,
+      source_name: normalizePlannerLabel(candidate.source_name || "") || null,
       source_url: sourceUrl || null,
       sale_price: normalizePlannerLabel(candidate.sale_price || "") || null,
       regular_price: normalizePlannerLabel(candidate.regular_price || "") || null,
@@ -3404,7 +3406,7 @@ function parseShelfProofSourceFixtureForFirstRunCandidates(sourceFixture, contex
     const uniqueIntents = Array.from(new Set(detectedIntentKeys)).slice(0, 3);
     for (const intentKey of uniqueIntents) {
       const intentEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(intentKey) || null;
-      const defaultIntentLabel = normalizePlannerLabel(intentEntry?.label || intentKey.replace(/_/g, " "));
+      const defaultIntentLabel = normalizePlannerLabel(intentEntry?.display_name || intentKey.replace(/_/g, " "));
       const itemText = normalizePlannerLabel(fixture.item_text || defaultIntentLabel || "") || null;
       const productName = normalizePlannerLabel(fixture.product_name || title || itemText || snippet || pageText || defaultIntentLabel || "") || null;
 
@@ -4115,7 +4117,10 @@ function buildShelfProofFirstRunCacheKeyForContract(input) {
   return `shelfproof_first_run:${SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION}:${hashShelfProofContractValue(fingerprintText)}`;
 }
 
-function revalidateShelfProofCachedCandidatesForContract(cachePayload, context) {
+function revalidateShelfProofCachedCandidatesForContract(
+  cachePayload,
+  context,
+) {
   const payload = (cachePayload && typeof cachePayload === "object") ? cachePayload : {};
   const inputContext = (context && typeof context === "object") ? context : {};
   const warnings = [];
@@ -4808,12 +4813,14 @@ function planDealBrainItemIntentStub(
 function summarizeDealBrainItemIntentPlan(
   plan: ShelfProofDealIntentPlan,
 ): Record<string, unknown> {
-  const safePlan = plan || {
+  const safePlan: ShelfProofDealIntentPlan = plan || {
     intent_planning_checked: false,
     planning_mode: "none",
     intent_confidence: "none",
     requested_categories: [],
+    detected_intent_terms: [],
     detected_item_terms: [],
+    detected_category_terms: [],
     suggested_intent_keys: [],
     suggested_query_templates: [],
     warnings: [],
@@ -4825,7 +4832,7 @@ function summarizeDealBrainItemIntentPlan(
     would_write_database: false,
     would_return_to_app: false,
     safe_for_user_facing_results: false,
-  } as ShelfProofDealIntentPlan;
+  };
 
   return {
     intent_planning_checked: safePlan.intent_planning_checked,
@@ -5054,7 +5061,16 @@ function parseGoogleSearchDeals(
     const snippet = stripHtml(normalizeText(row.snippet || row.description));
     const sourceName = stripHtml(normalizeText(row.source || row.displayed_link || row.domain));
     const url = normalizeSerpUrl(row.link || row.product_link || row.url || row.serpapi_link);
-    const thumbnailUrl = normalizeSerpUrl(row.thumbnail || row.thumbnail_url || row.image || row.rich_snippet?.top?.detected_extensions?.thumbnail);
+    const richSnippet = (row.rich_snippet && typeof row.rich_snippet === "object")
+      ? row.rich_snippet as Record<string, unknown>
+      : {};
+    const richSnippetTop = (richSnippet.top && typeof richSnippet.top === "object")
+      ? richSnippet.top as Record<string, unknown>
+      : {};
+    const detectedExtensions = (richSnippetTop.detected_extensions && typeof richSnippetTop.detected_extensions === "object")
+      ? richSnippetTop.detected_extensions as Record<string, unknown>
+      : {};
+    const thumbnailUrl = normalizeSerpUrl(row.thumbnail || row.thumbnail_url || row.image || detectedExtensions.thumbnail);
     const imageUrl = normalizeSerpUrl(row.image || row.thumbnail || row.thumbnail_url);
 
     if (!title || !url) continue;
@@ -5115,7 +5131,10 @@ function parseGoogleShoppingDeals(
 
     const title = stripHtml(normalizeText(row.title));
     const sourceName = stripHtml(normalizeText(row.source || row.store_name || row.merchant_name));
-    const snippet = stripHtml(normalizeText(row.snippet || row.extensions?.join(" ")));
+    const extensionsText = Array.isArray(row.extensions)
+      ? row.extensions.map((value) => normalizeText(value)).filter(Boolean).join(" ")
+      : "";
+    const snippet = stripHtml(normalizeText(row.snippet || extensionsText));
     const url = normalizeSerpUrl(row.product_link || row.link || row.serpapi_link);
     const thumbnailUrl = normalizeSerpUrl(row.thumbnail || row.image);
     const imageUrl = normalizeSerpUrl(row.image || row.thumbnail);
