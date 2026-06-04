@@ -4708,6 +4708,281 @@ function buildShelfProofDisabledLiveFetchProbePlanForContract(input) {
     },
   };
 }
+
+function classifyShelfProofSourceReadabilityForContract(sourcePreview, context) {
+  const preview = (sourcePreview && typeof sourcePreview === "object") ? sourcePreview : {};
+  const inputContext = (context && typeof context === "object") ? context : {};
+
+  const sourceUrl = normalizePlannerLabel(preview.source_url || preview.final_url || "") || null;
+  const sourceDomain = normalizePlannerLabel(preview.source_domain || "").toLowerCase() || null;
+  const sourceName = normalizePlannerLabel(preview.source_name || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(preview.source_type || "").toLowerCase();
+  const finalUrl = normalizePlannerLabel(preview.final_url || preview.source_url || "") || null;
+
+  const itemIntentKey = normalizePlannerLabel(
+    preview.item_intent_key
+      || inputContext.item_intent_key
+      || "",
+  ).toLowerCase().replace(/\s+/g, "_");
+
+  const locationName = normalizePlannerLabel(preview.locationName || preview.location_name || inputContext.locationName || inputContext.location_name || "");
+  const city = normalizePlannerLabel(preview.city || inputContext.city || "");
+  const state = normalizePlannerLabel(preview.state || inputContext.state || "");
+  const radiusMiles = Number.isFinite(Number(preview.radiusMiles ?? preview.radius_miles ?? inputContext.radiusMiles ?? inputContext.radius_miles))
+    ? Number(preview.radiusMiles ?? preview.radius_miles ?? inputContext.radiusMiles ?? inputContext.radius_miles)
+    : null;
+
+  const httpStatus = Number.isFinite(Number(preview.http_status)) ? Number(preview.http_status) : null;
+  const contentType = normalizePlannerLabel(preview.content_type || "").toLowerCase();
+  const contentLength = Number.isFinite(Number(preview.content_length)) ? Number(preview.content_length) : null;
+  const redirected = preview.redirected === true;
+  const redirectCount = Number.isFinite(Number(preview.redirect_count)) ? Number(preview.redirect_count) : 0;
+
+  const rawHtmlPreview = String(preview.raw_html_preview || "");
+  const previewText = String(preview.preview_text || "");
+  const htmlText = rawHtmlPreview
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+
+  const combinedText = normalizePlannerLabel(`${previewText} ${htmlText}`).toLowerCase();
+  const combinedHtmlLower = rawHtmlPreview.toLowerCase();
+
+  const intentEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(itemIntentKey) || null;
+  const itemTerms = Array.from(new Set(
+    [
+      ...(Array.isArray(intentEntry?.aliases) ? intentEntry.aliases : []),
+      itemIntentKey ? itemIntentKey.replace(/_/g, " ") : "",
+      "eggs",
+      "ground beef",
+      "milk",
+    ]
+      .map((term) => normalizePlannerLabel(term).toLowerCase())
+      .filter(Boolean),
+  ));
+
+  const weeklyTerms = [
+    "weekly ad",
+    "weekly savings",
+    "weekly flyer",
+    "weekly specials",
+    "sale",
+    "save",
+    "valid",
+    "expires",
+    "circular",
+    "flyer",
+  ];
+
+  const locationTerms = Array.from(new Set(
+    [locationName, city, state]
+      .map((term) => normalizePlannerLabel(term).toLowerCase())
+      .filter(Boolean),
+  ));
+
+  const matchedItemTerms = itemTerms.filter((term) => combinedText.includes(term));
+  const matchedWeeklyTerms = weeklyTerms.filter((term) => combinedText.includes(term));
+  const matchedLocationTerms = locationTerms.filter((term) => combinedText.includes(term));
+
+  const hasItemTerms = matchedItemTerms.length > 0;
+  const hasWeeklyAdTerms = matchedWeeklyTerms.length > 0;
+  const hasLocationTerms = matchedLocationTerms.length > 0;
+
+  const scriptTagCount = (rawHtmlPreview.match(/<script\b/gi) || []).length;
+  const iframeTagCount = (rawHtmlPreview.match(/<iframe\b/gi) || []).length;
+  const textLength = combinedText.length;
+  const htmlLength = rawHtmlPreview.length;
+
+  const shortText = textLength > 0 && textLength < 160;
+  const tinyContent = Number.isFinite(contentLength) && contentLength > 0 && contentLength <= 350;
+  const likelyJsShellSignals = [
+    /enable\s+javascript/i.test(combinedText),
+    /id\s*=\s*["'](?:root|app|__next)["']/i.test(rawHtmlPreview),
+    /__next_data__|__nuxt__|data-reactroot|hydrate|hydration|bootstrap/i.test(combinedHtmlLower),
+    scriptTagCount >= 2 && textLength < 260,
+    shortText && scriptTagCount >= 1,
+  ];
+
+  const likelyStoreSelectorSignals = [
+    /choose\s+your\s+store|select\s+a\s+store|set\s+your\s+store/i.test(combinedText),
+    /pickup\s+location|delivery\s+address|enter\s+zip|zip\s*code/i.test(combinedText),
+    /store\s+selector|weekly\s+ad\s+depends\s+on\s+store/i.test(combinedText),
+  ];
+
+  const likelyLoginSignals = [
+    /sign\s*in|log\s*in|account\s+required|access\s+denied|forbidden/i.test(combinedText),
+    /profile|checkout|receipt|inbox|private/i.test(combinedText),
+  ];
+
+  const likelyPdfOrImageSignals = [
+    /application\/pdf|image\//i.test(contentType),
+    /\bpdf\b|image-only\s+flyer|circular\s+image|weekly\s+ad\s+image|flyer\s+viewer/i.test(combinedText),
+  ];
+
+  const likelyIframeSignals = [
+    iframeTagCount > 0,
+    /\biframe\b|embedded\s+ad|ad\s+viewer/i.test(combinedText),
+  ];
+
+  const likelyApiBackedSignals = [
+    /__next_data__|graphql|\/api\/|rest\b|apollo|endpoint/i.test(combinedHtmlLower),
+    /application\/json/i.test(contentType),
+    /api\s+route|json\s+bootstrap|fetch\(/i.test(combinedHtmlLower),
+  ];
+
+  const likelyRedirectOrInterstitialSignals = [
+    redirected,
+    redirectCount > 0,
+    /redirecting|interstitial|please\s+wait|continue\s+to\s+site/i.test(combinedText),
+  ];
+
+  const likelyPrivateOrBlocked = (Number.isFinite(httpStatus) && Number(httpStatus) >= 400)
+    || likelyLoginSignals.some(Boolean)
+    || /not\s+found|404|private/i.test(combinedText);
+
+  const likelyLoginOrAccountRequired = likelyLoginSignals.some(Boolean);
+  const likelyStoreSelectorRequired = likelyStoreSelectorSignals.some(Boolean);
+  const likelyJsShell = likelyJsShellSignals.some(Boolean);
+  const likelyPdfOrImageAd = likelyPdfOrImageSignals.some(Boolean);
+  const likelyIframeEmbeddedAd = likelyIframeSignals.some(Boolean);
+  const likelyApiBacked = likelyApiBackedSignals.some(Boolean);
+  const likelyRedirectOrInterstitial = likelyRedirectOrInterstitialSignals.some(Boolean);
+
+  const likelyStaticHtml = !likelyPrivateOrBlocked
+    && !likelyLoginOrAccountRequired
+    && !likelyStoreSelectorRequired
+    && !likelyPdfOrImageAd
+    && !likelyIframeEmbeddedAd
+    && textLength >= 80
+    && hasItemTerms
+    && hasWeeklyAdTerms;
+
+  const blockerReasons = [];
+  const warnings = [];
+
+  if (likelyPrivateOrBlocked) blockerReasons.push("blocked_or_private_surface_detected");
+  if (likelyLoginOrAccountRequired) blockerReasons.push("login_or_account_required");
+  if (likelyStoreSelectorRequired) blockerReasons.push("store_selector_required");
+  if (likelyRedirectOrInterstitial) blockerReasons.push("redirect_or_interstitial_surface");
+  if (likelyPdfOrImageAd) blockerReasons.push("pdf_or_image_flyer_surface");
+  if (likelyIframeEmbeddedAd) blockerReasons.push("iframe_embedded_surface");
+  if (likelyJsShell) blockerReasons.push("js_shell_surface");
+  if (!hasItemTerms) warnings.push("item_terms_not_found");
+  if (!hasWeeklyAdTerms) warnings.push("weekly_ad_terms_not_found");
+  if (!hasLocationTerms) warnings.push("location_terms_not_found");
+  if (tinyContent) warnings.push("content_length_tiny_shell_like");
+  if (shortText) warnings.push("preview_text_short");
+  if (!Number.isFinite(httpStatus)) warnings.push("http_status_missing");
+
+  let readabilityClass = "unknown_unusable";
+  if (likelyPrivateOrBlocked) {
+    readabilityClass = "blocked_or_private";
+  } else if (likelyLoginOrAccountRequired) {
+    readabilityClass = "login_or_account_required";
+  } else if (likelyStoreSelectorRequired) {
+    readabilityClass = "store_selector_required";
+  } else if (likelyRedirectOrInterstitial) {
+    readabilityClass = "redirect_or_interstitial";
+  } else if (likelyPdfOrImageAd) {
+    readabilityClass = "pdf_or_image_ad";
+  } else if (likelyIframeEmbeddedAd) {
+    readabilityClass = "iframe_embedded_ad";
+  } else if (likelyStaticHtml) {
+    readabilityClass = "static_readable_html";
+  } else if (likelyApiBacked) {
+    readabilityClass = "api_backed_candidate";
+  } else if (likelyJsShell) {
+    readabilityClass = tinyContent || shortText ? "thin_html_shell" : "js_app_shell";
+  }
+
+  const readabilityScoreRaw = (() => {
+    if (readabilityClass === "static_readable_html") return 0.9;
+    if (readabilityClass === "api_backed_candidate") return 0.35;
+    if (readabilityClass === "iframe_embedded_ad") return 0.25;
+    if (readabilityClass === "pdf_or_image_ad") return 0.2;
+    if (readabilityClass === "store_selector_required") return 0.15;
+    if (readabilityClass === "thin_html_shell" || readabilityClass === "js_app_shell") return 0.1;
+    return 0.05;
+  })();
+
+  const recommendedNextAction = (() => {
+    if (readabilityClass === "static_readable_html") return "attempt_parser_fixture";
+    if (readabilityClass === "store_selector_required") return "needs_store_selector_strategy";
+    if (readabilityClass === "login_or_account_required") return "needs_login_or_account_exclusion";
+    if (readabilityClass === "pdf_or_image_ad") return "needs_pdf_or_ocr_strategy";
+    if (readabilityClass === "iframe_embedded_ad") return "needs_iframe_source_resolution";
+    if (readabilityClass === "api_backed_candidate") return "needs_api_endpoint_research";
+    if (readabilityClass === "thin_html_shell" || readabilityClass === "js_app_shell") {
+      return likelyStoreSelectorRequired ? "needs_store_selector_strategy" : "needs_js_render_strategy";
+    }
+    if (readabilityClass === "blocked_or_private" || readabilityClass === "redirect_or_interstitial") {
+      return "do_not_probe_again_simple_get";
+    }
+    return "manual_source_url_confirmation_required";
+  })();
+
+  const safeForParserAttempt = readabilityClass === "static_readable_html";
+  const safeForSimpleGetProbeAgain = readabilityClass === "static_readable_html";
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    source_url: sourceUrl,
+    source_domain: sourceDomain,
+    readability_class: readabilityClass,
+    readability_score: Number(Math.max(0, Math.min(1, readabilityScoreRaw)).toFixed(3)),
+    likely_static_html: likelyStaticHtml,
+    likely_js_shell: likelyJsShell,
+    likely_store_selector_required: likelyStoreSelectorRequired,
+    likely_login_or_account_required: likelyLoginOrAccountRequired,
+    likely_private_or_blocked: likelyPrivateOrBlocked,
+    likely_iframe_or_embedded_ad: likelyIframeEmbeddedAd,
+    likely_pdf_or_image_ad: likelyPdfOrImageAd,
+    likely_api_backed: likelyApiBacked,
+    likely_redirect_or_interstitial: likelyRedirectOrInterstitial,
+    has_item_terms: hasItemTerms,
+    matched_item_terms: matchedItemTerms,
+    has_weekly_ad_terms: hasWeeklyAdTerms,
+    matched_weekly_terms: matchedWeeklyTerms,
+    has_location_terms: hasLocationTerms,
+    matched_location_terms: matchedLocationTerms,
+    blocker_reasons: Array.from(new Set(blockerReasons)),
+    warnings: Array.from(new Set(warnings)),
+    recommended_next_action: recommendedNextAction,
+    safe_for_simple_get_probe_again: safeForSimpleGetProbeAgain,
+    safe_for_parser_attempt: safeForParserAttempt,
+    safe_for_public_output: false,
+    diagnostics: {
+      source_name: sourceName || null,
+      source_type: sourceType || null,
+      item_intent_key: itemIntentKey || null,
+      final_url: finalUrl,
+      redirected,
+      redirect_count: redirectCount,
+      http_status: Number.isFinite(httpStatus) ? httpStatus : null,
+      content_type: contentType || null,
+      content_length: Number.isFinite(contentLength) ? contentLength : null,
+      text_length: textLength,
+      html_length: htmlLength,
+      script_tag_count: scriptTagCount,
+      iframe_tag_count: iframeTagCount,
+      radius_miles: radiusMiles,
+      location_name: locationName || null,
+      city: city || null,
+      state: state || null,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      diagnostics_only: true,
+    },
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
