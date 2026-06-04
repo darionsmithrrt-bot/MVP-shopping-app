@@ -2813,6 +2813,185 @@ function buildShelfProofFirstRunBasketDiscoveryPlan(input) {
     },
   };
 }
+
+function normalizeShelfProofFirstRunDealCandidateForContract(candidate, context) {
+  const normalizedCandidate = (candidate && typeof candidate === "object") ? candidate : {};
+  const normalizedContext = (context && typeof context === "object") ? context : {};
+
+  const rejectReasons = [];
+  const warnings = [];
+
+  const itemIntentKey = normalizePlannerLabel(normalizedCandidate.item_intent_key || "")
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const intentCatalogEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(itemIntentKey) || null;
+
+  const sourceUrlRaw = normalizePlannerLabel(normalizedCandidate.source_url || normalizedCandidate.deal_url || "");
+  let sourceUrlValidHttp = false;
+  let sourceUrlLooksPrivate = false;
+
+  if (!sourceUrlRaw) {
+    rejectReasons.push("missing_source_url");
+  } else {
+    try {
+      const parsed = new URL(sourceUrlRaw);
+      const protocol = normalizePlannerLabel(parsed.protocol).toLowerCase();
+      sourceUrlValidHttp = protocol === "http:" || protocol === "https:";
+      if (!sourceUrlValidHttp) {
+        rejectReasons.push("source_url_http_https_required");
+      }
+
+      const privatePattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
+      const urlText = `${parsed.hostname || ""} ${parsed.pathname || ""} ${parsed.search || ""}`;
+      sourceUrlLooksPrivate = privatePattern.test(urlText);
+      if (sourceUrlLooksPrivate) {
+        rejectReasons.push("source_url_private_or_account_scoped");
+      }
+    } catch {
+      rejectReasons.push("source_url_http_https_required");
+    }
+  }
+
+  const merchantName = normalizePlannerLabel(
+    normalizedCandidate.merchant_name
+      || normalizedCandidate.store_name
+      || normalizedCandidate.business_name
+      || normalizedCandidate.source_name
+      || "",
+  );
+
+  if (!merchantName) {
+    rejectReasons.push("merchant_store_business_anchor_required");
+  }
+
+  if (!itemIntentKey || !intentCatalogEntry) {
+    rejectReasons.push("item_intent_key_not_in_first_run_catalog");
+  }
+
+  const productName = normalizePlannerLabel(normalizedCandidate.product_name || "");
+  const rawText = normalizePlannerLabel(normalizedCandidate.raw_text || "");
+  const evidenceReason = normalizePlannerLabel(normalizedCandidate.evidence_reason || "");
+  const textForIntentMatch = `${productName} ${rawText} ${evidenceReason}`.toLowerCase();
+
+  let hasIntentTextMatch = false;
+  if (intentCatalogEntry) {
+    const intentAliases = Array.isArray(intentCatalogEntry.aliases)
+      ? intentCatalogEntry.aliases.map((alias) => normalizePlannerLabel(alias).toLowerCase()).filter(Boolean)
+      : [];
+    const intentKeyPhrase = itemIntentKey.replace(/_/g, " ");
+    hasIntentTextMatch = intentAliases.some((alias) => textForIntentMatch.includes(alias))
+      || textForIntentMatch.includes(itemIntentKey)
+      || textForIntentMatch.includes(intentKeyPhrase);
+  }
+
+  if (!hasIntentTextMatch) {
+    rejectReasons.push("item_intent_match_required");
+  }
+
+  const verifiedPlaceName = normalizePlannerLabel(normalizedCandidate.verified_place_name || "");
+  const verifiedAddress = normalizePlannerLabel(normalizedCandidate.verified_address || "");
+  if (!verifiedPlaceName && !verifiedAddress) {
+    rejectReasons.push("verified_redeemable_location_required");
+  }
+
+  const verifiedLatitude = (normalizedCandidate.verified_latitude === null
+      || normalizedCandidate.verified_latitude === undefined
+      || normalizedCandidate.verified_latitude === "")
+    ? NaN
+    : Number(normalizedCandidate.verified_latitude);
+  const verifiedLongitude = (normalizedCandidate.verified_longitude === null
+      || normalizedCandidate.verified_longitude === undefined
+      || normalizedCandidate.verified_longitude === "")
+    ? NaN
+    : Number(normalizedCandidate.verified_longitude);
+  const hasFiniteCoordinates = Number.isFinite(verifiedLatitude) && Number.isFinite(verifiedLongitude);
+  if (!hasFiniteCoordinates) {
+    rejectReasons.push("verified_coordinates_required");
+  }
+
+  const distanceMiles = (normalizedCandidate.distance_miles === null
+      || normalizedCandidate.distance_miles === undefined
+      || normalizedCandidate.distance_miles === "")
+    ? NaN
+    : Number(normalizedCandidate.distance_miles);
+  const hasValidDistance = Number.isFinite(distanceMiles) && distanceMiles >= 0;
+  if (!hasValidDistance) {
+    rejectReasons.push("distance_miles_required");
+  }
+
+  const radiusVerified = normalizedCandidate.radius_verified === true;
+  if (!radiusVerified) {
+    rejectReasons.push("radius_verified_required");
+  }
+
+  const selectedRadiusMiles = Number.isFinite(Number(normalizedContext.radius_miles))
+    ? Number(normalizedContext.radius_miles)
+    : Number.isFinite(Number(normalizedContext.radiusMiles))
+      ? Number(normalizedContext.radiusMiles)
+      : null;
+
+  if (!Number.isFinite(selectedRadiusMiles)) {
+    warnings.push("selected_radius_miles_missing_in_context");
+    rejectReasons.push("distance_miles_within_radius_required");
+  } else if (hasValidDistance && distanceMiles > Number(selectedRadiusMiles)) {
+    rejectReasons.push("distance_miles_within_radius_required");
+  }
+
+  if (!normalizePlannerLabel(normalizedCandidate.sale_price || "") && normalizedCandidate.sale_price !== 0) {
+    warnings.push("sale_price_missing");
+  }
+  if (!normalizePlannerLabel(normalizedCandidate.regular_price || "") && normalizedCandidate.regular_price !== 0) {
+    warnings.push("regular_price_missing");
+  }
+  if (!normalizePlannerLabel(normalizedCandidate.expiration_at || "")) {
+    warnings.push("expiration_at_missing");
+  }
+
+  const displayTitle = productName
+    || normalizePlannerLabel(normalizedCandidate.display_title || "")
+    || `${merchantName || "Local Merchant"} local deal`;
+
+  let confidenceScore = 0;
+  if (sourceUrlValidHttp && !sourceUrlLooksPrivate) confidenceScore += 0.2;
+  if (merchantName) confidenceScore += 0.15;
+  if (intentCatalogEntry) confidenceScore += 0.2;
+  if (hasIntentTextMatch) confidenceScore += 0.15;
+  if (verifiedPlaceName || verifiedAddress) confidenceScore += 0.1;
+  if (hasFiniteCoordinates) confidenceScore += 0.1;
+  if (radiusVerified && hasValidDistance && Number.isFinite(selectedRadiusMiles) && distanceMiles <= Number(selectedRadiusMiles)) {
+    confidenceScore += 0.1;
+  }
+
+  const uniqueRejectReasons = Array.from(new Set(rejectReasons));
+  const uniqueWarnings = Array.from(new Set(warnings));
+  const eligibleForPublicOutput = uniqueRejectReasons.length === 0;
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    eligible_for_public_output: eligibleForPublicOutput,
+    reject_reasons: uniqueRejectReasons,
+    warnings: uniqueWarnings,
+    item_intent_key: itemIntentKey || null,
+    display_title: displayTitle,
+    product_name: productName || null,
+    merchant_name: merchantName || null,
+    source_url: sourceUrlRaw || null,
+    sale_price: normalizePlannerLabel(normalizedCandidate.sale_price || "") || null,
+    regular_price: normalizePlannerLabel(normalizedCandidate.regular_price || "") || null,
+    savings_text: normalizePlannerLabel(normalizedCandidate.savings_text || "") || null,
+    sale_terms: normalizePlannerLabel(normalizedCandidate.sale_terms || "") || null,
+    expiration_at: normalizePlannerLabel(normalizedCandidate.expiration_at || "") || null,
+    verified_place_name: verifiedPlaceName || null,
+    verified_address: verifiedAddress || null,
+    verified_latitude: hasFiniteCoordinates ? verifiedLatitude : null,
+    verified_longitude: hasFiniteCoordinates ? verifiedLongitude : null,
+    distance_miles: hasValidDistance ? distanceMiles : null,
+    radius_verified: radiusVerified,
+    local_relevance_type: normalizePlannerLabel(normalizedCandidate.local_relevance_type || "") || null,
+    confidence_score: Number(Math.max(0, Math.min(1, confidenceScore)).toFixed(3)),
+    evidence_reason: evidenceReason || null,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
