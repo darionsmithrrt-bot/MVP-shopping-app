@@ -7103,6 +7103,301 @@ function moderateShelfProofSubmittedSourceForContract(submissionInput, triageRes
     would_return_public_cards: false,
   };
 }
+
+function planShelfProofVerifiedSourceQueueForContract(submissionInput, triageResult, moderationResult, manualConfirmationResult, context) {
+  const input = (submissionInput && typeof submissionInput === "object") ? submissionInput : {};
+  const triage = (triageResult && typeof triageResult === "object") ? triageResult : {};
+  const moderation = (moderationResult && typeof moderationResult === "object") ? moderationResult : {};
+  const manual = (manualConfirmationResult && typeof manualConfirmationResult === "object") ? manualConfirmationResult : {};
+  const ctx = (context && typeof context === "object") ? context : {};
+
+  const submittedSourceUrl = normalizePlannerLabel(
+    input.submitted_source_url || triage.submitted_source_url || moderation.submitted_source_url || manual.source_url || ""
+  );
+  const sourceDomain = normalizePlannerLabel(
+    input.source_domain || triage.source_domain || moderation.source_domain || manual.source_domain || ""
+  ).toLowerCase().replace(/^www\./, "") || null;
+  const sourceFamily = normalizePlannerLabel(
+    input.source_family || triage.source_family || moderation.source_family || manual.source_family || "unknown"
+  ).toLowerCase() || "unknown";
+
+  const submittedByUserId = normalizePlannerLabel(input.submitted_by_user_id || "") || null;
+  const submittedAt = normalizePlannerLabel(input.submitted_at || "") || null;
+  const city = normalizePlannerLabel(input.city || "") || null;
+  const state = normalizePlannerLabel(input.state || "") || null;
+  const storeName = normalizePlannerLabel(input.store_name || "") || null;
+  const merchantName = normalizePlannerLabel(input.merchant_name || "") || null;
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_") || null;
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+
+  const sourceSubmissionStatus = normalizePlannerLabel(
+    input.source_submission_status || triage.submission_status || moderation.diagnostics?.source_submission_status || "unknown_submission_state"
+  ).toLowerCase();
+  const triageDecision = normalizePlannerLabel(
+    input.triage_decision || triage.triage_decision || moderation.diagnostics?.triage_decision || "queue_for_manual_review"
+  ).toLowerCase();
+  const moderationStatus = normalizePlannerLabel(
+    input.moderation_status || moderation.moderation_status || "unknown_moderation_state"
+  ).toLowerCase();
+  const moderationDecision = normalizePlannerLabel(
+    input.moderation_decision || moderation.moderation_decision || "no_queue_action"
+  ).toLowerCase();
+  const manualConfirmationStatus = normalizePlannerLabel(
+    input.manual_confirmation_status || manual.confirmation_status || moderation.diagnostics?.manual_confirmation_status || triage.diagnostics?.manual_confirmation_status || "unknown_confirmation_state"
+  ).toLowerCase();
+  const sourceUrlClassification = normalizePlannerLabel(
+    input.source_url_classification || manual.source_url_classification || moderation.diagnostics?.source_url_classification || triage.diagnostics?.source_url_classification || "unknown_url_shape"
+  ).toLowerCase();
+
+  const isOfficialDomain = input.is_official_domain === true
+    || manual.is_official_domain === true
+    || moderation.policy_signals?.source_family_domain_mismatch === false
+    || triage.diagnostics?.is_official_domain === true;
+  const isSupportedFamily = input.is_supported_family === true
+    || manual.is_supported_family === true
+    || ["kta", "market_basket", "heb", "safeway", "unknown"].includes(sourceFamily);
+  const isPolicyAllowedUrl = input.is_policy_allowed_url === true
+    || manual.is_policy_allowed_url === true
+    || triage.diagnostics?.is_policy_allowed_url === true
+    || moderation.policy_signals?.policy_not_allowed_url === false;
+  const hasRequiredLocalityContext = input.has_required_locality_context === true
+    || manual.has_required_locality_context === true
+    || triage.locality_signals?.has_required_locality_context === true
+    || moderation.locality_signals?.has_required_locality_context === true;
+  const hasRequiredStoreContext = input.has_required_store_context === true
+    || manual.has_required_store_context === true
+    || triage.locality_signals?.has_required_store_context === true
+    || moderation.locality_signals?.has_required_store_context === true;
+
+  const allowedToContinueToQueue = input.allowed_to_continue_to_queue === true || moderation.allowed_to_continue_to_queue === true;
+  const acceptedForFutureDiagnosticsQueue = input.accepted_for_future_diagnostics_queue === true || triage.accepted_for_future_diagnostics_queue === true;
+  const requiresManualReview = input.requires_manual_review === true
+    || moderation.requires_manual_review === true
+    || triage.requires_manual_review === true;
+  const requiresTrustReview = input.requires_trust_review === true || moderation.requires_trust_review === true;
+  const requiresDuplicateReview = input.requires_duplicate_review === true || moderation.requires_duplicate_review === true;
+  const rejectedSubmission = input.rejected_submission === true || triage.rejected_submission === true;
+  const rejectedForAbuseOrPolicy = input.rejected_for_abuse_or_policy === true || moderation.rejected_for_abuse_or_policy === true;
+
+  const rejectionReasons = Array.from(new Set([
+    ...(Array.isArray(input.rejection_reasons) ? input.rejection_reasons : []),
+    ...(Array.isArray(triage.rejection_reasons) ? triage.rejection_reasons : []),
+    ...(Array.isArray(moderation.rejection_reasons) ? moderation.rejection_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const escalationReasons = Array.from(new Set([
+    ...(Array.isArray(input.escalation_reasons) ? input.escalation_reasons : []),
+    ...(Array.isArray(moderation.escalation_reasons) ? moderation.escalation_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const warnings = Array.from(new Set([
+    ...(Array.isArray(input.warnings) ? input.warnings : []),
+    ...(Array.isArray(triage.warnings) ? triage.warnings : []),
+    ...(Array.isArray(moderation.warnings) ? moderation.warnings : []),
+    ...(Array.isArray(ctx.warnings) ? ctx.warnings : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const duplicateSignals = {
+    ...(moderation.duplicate_signals && typeof moderation.duplicate_signals === "object" ? moderation.duplicate_signals : {}),
+    ...(input.duplicate_signals && typeof input.duplicate_signals === "object" ? input.duplicate_signals : {}),
+  };
+  const abuseSignals = {
+    ...(moderation.abuse_signals && typeof moderation.abuse_signals === "object" ? moderation.abuse_signals : {}),
+    ...(input.abuse_signals && typeof input.abuse_signals === "object" ? input.abuse_signals : {}),
+  };
+  const trustSignals = {
+    ...(moderation.trust_signals && typeof moderation.trust_signals === "object" ? moderation.trust_signals : {}),
+    ...(input.trust_signals && typeof input.trust_signals === "object" ? input.trust_signals : {}),
+  };
+  const localitySignals = {
+    ...(moderation.locality_signals && typeof moderation.locality_signals === "object" ? moderation.locality_signals : {}),
+    ...(triage.locality_signals && typeof triage.locality_signals === "object" ? triage.locality_signals : {}),
+    ...(input.locality_signals && typeof input.locality_signals === "object" ? input.locality_signals : {}),
+  };
+
+  const hasEscalationSignal = escalationReasons.length > 0 || moderationDecision === "escalate_reviewer_attention";
+  const hasRejectionSignal = rejectedSubmission
+    || rejectedForAbuseOrPolicy
+    || rejectionReasons.length > 0
+    || moderationStatus.startsWith("rejected_")
+    || sourceSubmissionStatus.startsWith("rejected_")
+    || triageDecision === "reject_submission"
+    || manualConfirmationStatus.startsWith("rejected_")
+    || sourceUrlClassification === "missing_url"
+    || sourceUrlClassification === "malformed_url";
+
+  const hasDuplicateHoldSignal = requiresDuplicateReview
+    || moderationStatus === "hold_for_duplicate_review"
+    || moderationDecision === "hold_duplicate_review";
+  const hasTrustHoldSignal = requiresTrustReview
+    || moderationStatus === "hold_for_trust_review"
+    || moderationDecision === "hold_trust_review"
+    || triageDecision === "hold_for_trust_review";
+  const hasManualHoldSignal = requiresManualReview
+    || moderationStatus === "hold_for_manual_review"
+    || moderationDecision === "hold_manual_review"
+    || triageDecision === "queue_for_manual_review"
+    || triageDecision === "hold_for_store_context"
+    || triageDecision === "hold_for_locality_context"
+    || triageDecision === "hold_for_source_family_mapping"
+    || manualConfirmationStatus === "requires_manual_review";
+
+  const hasQueueAllowSignal = allowedToContinueToQueue
+    || acceptedForFutureDiagnosticsQueue
+    || moderationStatus === "allowed_for_queue_admission"
+    || moderationDecision === "allow_queue_admission";
+
+  const queueReasons = [];
+  const holdReasons = [];
+  const requiredBeforeQueueEntry = [];
+  const requiredReviewerActions = [];
+
+  if (hasQueueAllowSignal) queueReasons.push("moderation_allows_queue_admission");
+  if (acceptedForFutureDiagnosticsQueue) queueReasons.push("triage_marked_future_diagnostics_queue");
+  if (isOfficialDomain) queueReasons.push("official_domain_confirmed");
+  if (isSupportedFamily) queueReasons.push("supported_source_family_confirmed");
+  if (isPolicyAllowedUrl) queueReasons.push("policy_allowed_url_confirmed");
+
+  if (hasManualHoldSignal) holdReasons.push("manual_review_required_before_queue_entry");
+  if (hasTrustHoldSignal) holdReasons.push("trust_review_required_before_queue_entry");
+  if (hasDuplicateHoldSignal) holdReasons.push("duplicate_review_required_before_queue_entry");
+  if (!hasRequiredLocalityContext) holdReasons.push("locality_context_missing_for_queue_entry");
+  if (!hasRequiredStoreContext) holdReasons.push("store_context_missing_for_queue_entry");
+
+  if (!hasRequiredLocalityContext) requiredBeforeQueueEntry.push("complete_locality_context_contract");
+  if (!hasRequiredStoreContext) requiredBeforeQueueEntry.push("complete_store_context_contract");
+  if (!isPolicyAllowedUrl) requiredBeforeQueueEntry.push("confirm_policy_allowance_before_queue_entry");
+  if (hasManualHoldSignal) requiredBeforeQueueEntry.push("complete_manual_review_before_queue_entry");
+  if (hasTrustHoldSignal) requiredBeforeQueueEntry.push("complete_trust_review_before_queue_entry");
+  if (hasDuplicateHoldSignal) requiredBeforeQueueEntry.push("complete_duplicate_review_before_queue_entry");
+  requiredBeforeQueueEntry.push("queue_contract_only_no_network_execution");
+
+  if (hasEscalationSignal) requiredReviewerActions.push("review_escalation_reasons_before_any_queue_transition");
+  if (hasManualHoldSignal) requiredReviewerActions.push("perform_manual_source_review");
+  if (hasTrustHoldSignal) requiredReviewerActions.push("perform_submitter_trust_review");
+  if (hasDuplicateHoldSignal) requiredReviewerActions.push("perform_duplicate_source_review");
+  if (hasRejectionSignal) requiredReviewerActions.push("confirm_rejection_reason_classification");
+
+  let queueStatus = "unknown_queue_state";
+  let queueDecision = "no_queue_action";
+  let queuePriority = "unknown";
+
+  if (hasRejectionSignal) {
+    queueStatus = "rejected_from_queue";
+    queueDecision = "reject_queue_entry";
+    queuePriority = "blocked";
+  } else if (hasDuplicateHoldSignal) {
+    queueStatus = "held_for_duplicate_review";
+    queueDecision = "hold_duplicate_review";
+    queuePriority = "review_high";
+  } else if (hasTrustHoldSignal) {
+    queueStatus = "held_for_trust_review";
+    queueDecision = "hold_trust_review";
+    queuePriority = "review_high";
+  } else if (hasManualHoldSignal) {
+    queueStatus = "held_for_manual_review";
+    queueDecision = "hold_manual_review";
+    queuePriority = "review";
+  } else if (hasQueueAllowSignal && isPolicyAllowedUrl) {
+    queueStatus = "queued_for_future_diagnostics";
+    queueDecision = "enqueue_future_diagnostics";
+    queuePriority = "normal";
+  }
+
+  if (hasEscalationSignal && !hasRejectionSignal) {
+    queueStatus = "escalated_for_reviewer_attention";
+    queueDecision = "escalate_reviewer_attention";
+    queuePriority = "review_urgent";
+  }
+
+  const queueEligible = queueStatus === "queued_for_future_diagnostics";
+  const shouldEnqueueForFutureDiagnostics = queueDecision === "enqueue_future_diagnostics";
+  const shouldHoldForManualReview = queueDecision === "hold_manual_review";
+  const shouldHoldForTrustReview = queueDecision === "hold_trust_review";
+  const shouldHoldForDuplicateReview = queueDecision === "hold_duplicate_review";
+  const shouldRejectFromQueue = queueDecision === "reject_queue_entry";
+  const shouldEscalateReviewerAttention = queueDecision === "escalate_reviewer_attention";
+
+  const auditEventsToRecordLater = Array.from(new Set([
+    `queue_status:${queueStatus}`,
+    `queue_decision:${queueDecision}`,
+    `moderation_status:${moderationStatus || "unknown_moderation_state"}`,
+    `triage_decision:${triageDecision || "unknown_triage_decision"}`,
+    ...(shouldEscalateReviewerAttention ? ["queue_escalation_event"] : []),
+    ...(shouldRejectFromQueue ? ["queue_rejection_event"] : []),
+    ...(shouldHoldForManualReview ? ["queue_manual_hold_event"] : []),
+    ...(shouldHoldForTrustReview ? ["queue_trust_hold_event"] : []),
+    ...(shouldHoldForDuplicateReview ? ["queue_duplicate_hold_event"] : []),
+    ...(shouldEnqueueForFutureDiagnostics ? ["queue_future_diagnostics_event"] : []),
+    "queue_planning_only_no_persistence_event",
+  ]));
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    submitted_source_url: submittedSourceUrl || null,
+    source_domain: sourceDomain,
+    source_family: sourceFamily,
+    queue_status: queueStatus,
+    queue_decision: queueDecision,
+    queue_eligible: queueEligible,
+    should_enqueue_for_future_diagnostics: shouldEnqueueForFutureDiagnostics,
+    should_hold_for_manual_review: shouldHoldForManualReview,
+    should_hold_for_trust_review: shouldHoldForTrustReview,
+    should_hold_for_duplicate_review: shouldHoldForDuplicateReview,
+    should_reject_from_queue: shouldRejectFromQueue,
+    should_escalate_reviewer_attention: shouldEscalateReviewerAttention,
+    queue_priority: queuePriority,
+    queue_reasons: Array.from(new Set(queueReasons)),
+    hold_reasons: Array.from(new Set(holdReasons)),
+    rejection_reasons: Array.from(new Set(rejectionReasons)),
+    escalation_reasons: Array.from(new Set(escalationReasons)),
+    required_before_queue_entry: Array.from(new Set(requiredBeforeQueueEntry)),
+    required_reviewer_actions: Array.from(new Set(requiredReviewerActions)),
+    audit_events_to_record_later: auditEventsToRecordLater,
+    duplicate_signals: duplicateSignals,
+    abuse_signals: abuseSignals,
+    trust_signals: trustSignals,
+    locality_signals: localitySignals,
+    warnings: warnings,
+    diagnostics: {
+      source_submission_status: sourceSubmissionStatus,
+      triage_decision: triageDecision,
+      moderation_status: moderationStatus,
+      moderation_decision: moderationDecision,
+      manual_confirmation_status: manualConfirmationStatus,
+      source_url_classification: sourceUrlClassification,
+      submitted_by_user_id: submittedByUserId,
+      submitted_at: submittedAt,
+      city,
+      state,
+      store_name: storeName,
+      merchant_name: merchantName,
+      item_intent_key: itemIntentKey,
+      radius_miles: radiusMiles,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_api_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      no_queue_persist_attempted: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_api: false,
+    would_call_ai: false,
+    would_set_cookies: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+    would_persist_queue_entry: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
