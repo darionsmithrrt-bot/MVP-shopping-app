@@ -8,7 +8,7 @@ const repoRoot = path.resolve(__dirname, "..");
 const indexPath = path.join(repoRoot, "supabase", "functions", "discover-local-deals", "index.ts");
 
 const PROBE_URL = "https://www.ktasuperstores.com/weekly-savings";
-const OFFICIAL_DOMAIN = "ktasuperstores.com";
+const OFFICIAL_HOSTNAMES = new Set(["www.ktasuperstores.com", "ktasuperstores.com"]);
 const LOCATION_CONTEXT = {
   locationName: "Kailua-Kona",
   state: "HI",
@@ -20,22 +20,41 @@ const REQUEST_TIMEOUT_MS = 8000;
 const MAX_CONTENT_LENGTH_BYTES = 350000;
 const MAX_PREVIEW_CHARS = 6000;
 const MAX_CANDIDATE_PREVIEW = 5;
+const MAX_REQUESTS = 2;
+const MAX_REDIRECTS = 1;
 
 const EGG_TERMS = ["eggs", "dozen eggs", "large eggs", "18 count eggs"];
 const WEEKLY_TERMS = ["weekly ad", "weekly savings", "sale", "save", "valid", "expires"];
+const PRIVATE_SURFACE_PATTERN = /(private|account|login|inbox|profile|checkout|receipt|sign\s*in|required\s*login)/i;
+const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
+const SUPPORTED_CONTENT_TYPE_PATTERN = /text\/html|text\/plain|application\/xhtml\+xml/i;
 
 function normalizeHostname(hostname) {
   return String(hostname || "").trim().toLowerCase().replace(/^www\./, "");
 }
 
+function isAllowedKtaHostname(hostname) {
+  const normalized = String(hostname || "").trim().toLowerCase();
+  return OFFICIAL_HOSTNAMES.has(normalized);
+}
+
 function isOfficialKtaUrl(urlValue) {
   try {
     const parsed = new URL(urlValue);
-    if (!["http:", "https:"].includes(parsed.protocol)) return false;
-    const host = normalizeHostname(parsed.hostname);
-    return host === OFFICIAL_DOMAIN;
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      return false;
+    }
+    return isAllowedKtaHostname(parsed.hostname);
   } catch {
     return false;
+  }
+}
+
+function getSourceDomain(urlValue) {
+  try {
+    return normalizeHostname(new URL(urlValue).hostname);
+  } catch {
+    return normalizeHostname("");
   }
 }
 
@@ -88,18 +107,85 @@ function runPreflight() {
   });
 }
 
+async function fetchManual(url, summary) {
+  if (summary.request_count >= MAX_REQUESTS) {
+    throw new Error("request_limit_exceeded");
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    summary.attempted_fetch = true;
+    summary.request_count += 1;
+    return await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      credentials: "omit",
+      headers: {
+        Accept: "text/html,text/plain;q=0.9,*/*;q=0.5",
+        "User-Agent": "ShelfProof-KTA-Eggs-LocalDiagnosticsProbe/1.1",
+      },
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function readTextWithinLimit(response, maxBytes) {
+  if (!response.body) {
+    return { text: "", bytes: 0, exceeded: false };
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  let exceeded = false;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) {
+      break;
+    }
+    const chunk = value || new Uint8Array();
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      exceeded = true;
+      break;
+    }
+    chunks.push(chunk);
+  }
+
+  try {
+    await reader.cancel();
+  } catch {
+    // Reader cancel best-effort only.
+  }
+
+  if (exceeded) {
+    return { text: "", bytes: total, exceeded: true };
+  }
+
+  const buffer = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  return { text: buffer.toString("utf8"), bytes: total, exceeded: false };
+}
+
 async function main() {
   const summary = {
     source_url: PROBE_URL,
-    source_domain: OFFICIAL_DOMAIN,
+    initial_url: PROBE_URL,
+    final_url: PROBE_URL,
+    source_domain: getSourceDomain(PROBE_URL),
     location_context: LOCATION_CONTEXT,
     item_intent: ITEM_INTENT,
+    request_count: 0,
     attempted_fetch: false,
     http_status: null,
+    final_http_status: null,
     content_type: null,
-    final_url: null,
     redirected: false,
     redirect_count: 0,
+    redirect_chain: [],
     blocked_reason: null,
     content_length: null,
     preview_chars: 0,
@@ -116,7 +202,6 @@ async function main() {
     would_write_database: false,
     would_return_public_cards: false,
     public_output_enabled: false,
-    request_count: 0,
   };
 
   try {
@@ -142,57 +227,91 @@ async function main() {
       process.exit(1);
     }
 
-    runPreflight();
+    try {
+      runPreflight();
+    } catch (error) {
+      summary.blocked_reason = "preflight_failed";
+      summary.safety_notes.push("Mandatory preflight failed; no network request was attempted.");
+      summary.error = String(error?.message || error);
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+      process.exit(1);
+    }
     summary.safety_notes.push("Preflight safety checklist passed immediately before fetch attempt.");
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-    summary.attempted_fetch = true;
-    summary.request_count += 1;
-
-    const response = await fetch(PROBE_URL, {
-      method: "GET",
-      redirect: "manual",
-      signal: controller.signal,
-      credentials: "omit",
-      headers: {
-        Accept: "text/html,text/plain;q=0.9,*/*;q=0.5",
-        "User-Agent": "ShelfProof-KTA-Eggs-LocalDiagnosticsProbe/1.0",
-      },
-    });
-
-    clearTimeout(timeout);
-
+    let response = await fetchManual(PROBE_URL, summary);
     summary.http_status = Number(response.status);
+    summary.final_http_status = Number(response.status);
     summary.content_type = response.headers.get("content-type") || null;
     summary.final_url = response.url || PROBE_URL;
 
-    const locationHeader = response.headers.get("location");
-    const isRedirectStatus = response.status >= 300 && response.status < 400;
-    if (isRedirectStatus) {
+    const firstLocationHeader = response.headers.get("location");
+    const firstIsRedirect = REDIRECT_STATUSES.has(Number(response.status));
+    if (firstIsRedirect) {
       summary.redirected = true;
-      summary.redirect_count = 1;
-      if (!locationHeader) {
+      if (!firstLocationHeader) {
         summary.blocked_reason = "redirect_without_location_header";
         summary.safety_notes.push("Redirect response missing location header.");
         process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
         process.exit(1);
       }
 
-      const redirectTarget = new URL(locationHeader, PROBE_URL).toString();
-      summary.final_url = redirectTarget;
-      if (!isOfficialKtaUrl(redirectTarget)) {
-        summary.blocked_reason = "redirected_to_non_kta_domain";
-        summary.safety_notes.push("Redirect target is outside official KTA domain.");
+      let redirectTarget;
+      try {
+        redirectTarget = new URL(firstLocationHeader, PROBE_URL).toString();
+      } catch {
+        summary.blocked_reason = "redirect_location_invalid";
+        summary.safety_notes.push("Redirect location header could not be resolved.");
         process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
         process.exit(1);
       }
 
-      summary.blocked_reason = "redirect_not_followed_single_request_limit";
-      summary.safety_notes.push("Single-request rule enforced; redirect not followed.");
-      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-      return;
+      const redirectUrl = new URL(redirectTarget);
+      if (!["http:", "https:"].includes(redirectUrl.protocol)) {
+        summary.blocked_reason = "redirect_protocol_unsupported";
+        summary.safety_notes.push("Redirect protocol must be http/https.");
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        process.exit(1);
+      }
+
+      if (!isAllowedKtaHostname(redirectUrl.hostname)) {
+        summary.blocked_reason = "redirected_to_non_kta_domain";
+        summary.safety_notes.push("Redirect target is outside official KTA domain family.");
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        process.exit(1);
+      }
+
+      if (summary.redirect_count + 1 > MAX_REDIRECTS) {
+        summary.blocked_reason = "redirect_limit_exceeded";
+        summary.safety_notes.push("Redirect count would exceed configured limit.");
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        process.exit(1);
+      }
+
+      summary.redirect_count += 1;
+      summary.redirect_chain.push({
+        from: PROBE_URL,
+        to: redirectTarget,
+        status: summary.http_status,
+      });
+
+      if (summary.request_count + 1 > MAX_REQUESTS) {
+        summary.blocked_reason = "request_limit_exceeded";
+        summary.safety_notes.push("Following redirect would exceed request safety limit.");
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        process.exit(1);
+      }
+
+      response = await fetchManual(redirectTarget, summary);
+      summary.final_url = response.url || redirectTarget;
+      summary.final_http_status = Number(response.status);
+      summary.content_type = response.headers.get("content-type") || null;
+
+      if (REDIRECT_STATUSES.has(Number(response.status))) {
+        summary.blocked_reason = "additional_redirect_blocked";
+        summary.safety_notes.push("Second redirect blocked to enforce one-redirect maximum.");
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        process.exit(1);
+      }
     }
 
     if (!isOfficialKtaUrl(summary.final_url || PROBE_URL)) {
@@ -202,7 +321,7 @@ async function main() {
       process.exit(1);
     }
 
-    const supportedType = /text\/html|text\/plain|application\/xhtml\+xml/i.test(summary.content_type || "");
+    const supportedType = SUPPORTED_CONTENT_TYPE_PATTERN.test(summary.content_type || "");
     if (!supportedType) {
       summary.blocked_reason = "unsupported_content_type";
       summary.safety_notes.push("Content type is not suitable for diagnostics parsing.");
@@ -222,18 +341,19 @@ async function main() {
       }
     }
 
-    const bodyText = await response.text();
-    const bodyBytes = Buffer.byteLength(bodyText, "utf8");
-    summary.content_length = bodyBytes;
-    if (bodyBytes > MAX_CONTENT_LENGTH_BYTES) {
+    const boundedBody = await readTextWithinLimit(response, MAX_CONTENT_LENGTH_BYTES);
+    summary.content_length = boundedBody.bytes;
+    if (boundedBody.exceeded) {
       summary.blocked_reason = "content_size_exceeds_limit";
       summary.safety_notes.push("Fetched content exceeds diagnostics safety limit.");
       process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
       process.exit(1);
     }
 
+    const bodyText = boundedBody.text;
+
     const lowered = bodyText.toLowerCase();
-    if (/(account|login|inbox|profile|checkout|receipt|sign\s*in|required\s*login)/i.test(lowered)) {
+    if (PRIVATE_SURFACE_PATTERN.test(lowered)) {
       summary.blocked_reason = "appears_private_or_login_required";
       summary.safety_notes.push("Response appears account/private scoped; probe stopped.");
       process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
@@ -264,10 +384,28 @@ async function main() {
     const message = String(error?.message || error);
     const blocked = {
       source_url: PROBE_URL,
-      source_domain: OFFICIAL_DOMAIN,
+      initial_url: PROBE_URL,
+      final_url: PROBE_URL,
+      source_domain: getSourceDomain(PROBE_URL),
       location_context: LOCATION_CONTEXT,
       item_intent: ITEM_INTENT,
-      attempted_fetch: true,
+      request_count: 0,
+      attempted_fetch: false,
+      http_status: null,
+      final_http_status: null,
+      content_type: null,
+      redirected: false,
+      redirect_count: 0,
+      redirect_chain: [],
+      content_length: null,
+      preview_chars: 0,
+      contains_egg_terms: false,
+      matched_terms: [],
+      contains_weekly_ad_terms: false,
+      matched_weekly_terms: [],
+      parser_candidate_count: 0,
+      candidate_preview_count: 0,
+      safety_notes: ["Probe aborted due to network or runtime error before diagnostics completion."],
       blocked_reason: "network_or_probe_error",
       error: message,
       would_call_ai: false,
