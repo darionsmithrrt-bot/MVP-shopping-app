@@ -115,6 +115,8 @@ const DEAL_KEYWORDS = [
 ];
 
 const SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION = "2026-06-03.first-run-basket.v1";
+const SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION = "2026-06-03.first-run-cache-contract.v1";
+const SHELFPROOF_FIRST_RUN_CACHE_REVALIDATION_SCHEMA_VERSION = "2026-06-03.first-run-cache-revalidation.v1";
 
 const SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG = [
   {
@@ -4007,6 +4009,427 @@ function collectShelfProofFirstRunCandidatesDiagnosticsOnly(input) {
         required_value: true,
       },
     ],
+  };
+}
+
+function hashShelfProofContractValue(value) {
+  const input = String(value || "");
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function roundShelfProofContractNumber(value, decimals) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return null;
+  const factor = 10 ** decimals;
+  return Math.round(numeric * factor) / factor;
+}
+
+function normalizeShelfProofContractIntentKeys(value) {
+  const input = Array.isArray(value) ? value : [];
+  return Array.from(new Set(
+    input
+      .map((entry) => normalizePlannerLabel(entry).toLowerCase().replace(/\s+/g, "_"))
+      .filter(Boolean),
+  )).sort();
+}
+
+function buildShelfProofFirstRunCacheKeyForContract(input) {
+  const normalizedInput = (input && typeof input === "object") ? input : {};
+  const locationContext = (normalizedInput.location_context && typeof normalizedInput.location_context === "object")
+    ? normalizedInput.location_context
+    : {};
+
+  const stateTokens = toStateTokens(
+    normalizedInput.state
+      || normalizedInput.state_abbr
+      || locationContext.state
+      || locationContext.state_abbr
+      || "",
+  );
+
+  const intentKeys = normalizeShelfProofContractIntentKeys(
+    normalizedInput.item_intent_keys
+      || normalizedInput.selected_item_intent_keys
+      || normalizedInput.intentKeys
+      || locationContext.item_intent_keys,
+  );
+
+  const sourceParserMode = normalizePlannerLabel(
+    normalizedInput.source_parser_mode
+      || normalizedInput.source_mode
+      || normalizedInput.parser_mode
+      || "source_fixture_contract",
+  ).toLowerCase();
+
+  const dealBrainMode = normalizePlannerLabel(
+    normalizedInput.deal_brain_mode
+      || normalizedInput.mode
+      || "diagnostics_only",
+  ).toLowerCase();
+
+  const diagnosticsModeMarker = normalizePlannerLabel(
+    normalizedInput.diagnostics_mode_marker
+      || `${dealBrainMode}:contract_only`,
+  ).toLowerCase();
+
+  const fingerprint = {
+    cache_contract_version: SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION,
+    parser_schema_version: normalizePlannerLabel(
+      normalizedInput.parser_schema_version || SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    ),
+    latitude: roundShelfProofContractNumber(
+      normalizedInput.latitude ?? locationContext.latitude,
+      3,
+    ),
+    longitude: roundShelfProofContractNumber(
+      normalizedInput.longitude ?? locationContext.longitude,
+      3,
+    ),
+    radius_miles: roundShelfProofContractNumber(
+      normalizedInput.radius_miles ?? normalizedInput.radiusMiles ?? locationContext.radius_miles,
+      1,
+    ),
+    location_name: normalizePlannerLabel(
+      normalizedInput.location_name
+        || normalizedInput.locationName
+        || locationContext.location_name
+        || "",
+    ).toLowerCase(),
+    city: normalizePlannerLabel(normalizedInput.city || locationContext.city || "").toLowerCase(),
+    state_abbr: (stateTokens.state_abbr || "").toLowerCase(),
+    state_full: (stateTokens.state_full || "").toLowerCase(),
+    item_intent_keys: intentKeys,
+    source_parser_mode: sourceParserMode,
+    deal_brain_mode: dealBrainMode,
+    diagnostics_mode_marker: diagnosticsModeMarker,
+  };
+
+  const fingerprintText = JSON.stringify(fingerprint);
+  return `shelfproof_first_run:${SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION}:${hashShelfProofContractValue(fingerprintText)}`;
+}
+
+function revalidateShelfProofCachedCandidatesForContract(cachePayload, context) {
+  const payload = (cachePayload && typeof cachePayload === "object") ? cachePayload : {};
+  const inputContext = (context && typeof context === "object") ? context : {};
+  const warnings = [];
+  const rejectReasonCounts = {};
+
+  const incrementRejectReason = (reason) => {
+    if (!reason) return;
+    rejectReasonCounts[reason] = (rejectReasonCounts[reason] || 0) + 1;
+  };
+
+  const toNormalizedStateAbbr = (value) => {
+    const stateTokens = toStateTokens(value || "");
+    return normalizePlannerLabel(stateTokens.state_abbr || "").toUpperCase();
+  };
+
+  const payloadCacheVersion = normalizePlannerLabel(payload.cache_version || "");
+  const payloadSchemaVersion = normalizePlannerLabel(payload.schema_version || "");
+  const payloadGeneratedAt = normalizePlannerLabel(payload.generated_at || "");
+
+  const payloadRadiusMiles = Number(payload.radius_miles);
+  const contextRadiusMiles = Number(inputContext.radius_miles ?? inputContext.radiusMiles);
+  const normalizedContextRadiusMiles = Number.isFinite(contextRadiusMiles) && contextRadiusMiles > 0
+    ? Number(contextRadiusMiles)
+    : null;
+
+  const payloadLocation = (payload.location_context && typeof payload.location_context === "object")
+    ? payload.location_context
+    : {};
+  const contextLocation = (inputContext.location_context && typeof inputContext.location_context === "object")
+    ? inputContext.location_context
+    : {};
+
+  const payloadLocationName = normalizePlannerLabel(payloadLocation.location_name || payloadLocation.locationName || "");
+  const contextLocationName = normalizePlannerLabel(
+    inputContext.location_name
+      || inputContext.locationName
+      || contextLocation.location_name
+      || contextLocation.locationName
+      || "",
+  );
+
+  const payloadCity = normalizePlannerLabel(payloadLocation.city || "");
+  const contextCity = normalizePlannerLabel(
+    inputContext.city
+      || contextLocation.city
+      || "",
+  );
+
+  const payloadStateAbbr = toNormalizedStateAbbr(
+    payloadLocation.state_abbr || payloadLocation.state || payloadLocation.state_full || "",
+  );
+  const contextStateAbbr = toNormalizedStateAbbr(
+    inputContext.state_abbr
+      || inputContext.state
+      || contextLocation.state_abbr
+      || contextLocation.state
+      || "",
+  );
+
+  const payloadLatitude = Number(payloadLocation.latitude);
+  const payloadLongitude = Number(payloadLocation.longitude);
+  const contextLatitude = Number(
+    inputContext.latitude
+      ?? inputContext.viewerLatitude
+      ?? contextLocation.latitude,
+  );
+  const contextLongitude = Number(
+    inputContext.longitude
+      ?? inputContext.viewerLongitude
+      ?? contextLocation.longitude,
+  );
+
+  const payloadIntentKeys = normalizeShelfProofContractIntentKeys(payload.item_intent_keys);
+  const requestedIntentKeys = normalizeShelfProofContractIntentKeys(
+    inputContext.item_intent_keys
+      || inputContext.intentKeys
+      || payload.item_intent_keys,
+  );
+
+  const cacheVersionMatch = payloadCacheVersion === SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION;
+  if (!cacheVersionMatch) warnings.push("cache_contract_version_mismatch");
+
+  const parserSchemaMatch = payloadSchemaVersion === SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION;
+  if (!parserSchemaMatch) warnings.push("parser_schema_version_mismatch");
+
+  const radiusComparable = Number.isFinite(payloadRadiusMiles) && payloadRadiusMiles > 0
+    && Number.isFinite(normalizedContextRadiusMiles) && Number(normalizedContextRadiusMiles) > 0;
+  if (!radiusComparable) warnings.push("radius_context_incomplete");
+
+  const radiusCompatible = radiusComparable
+    ? Number(normalizedContextRadiusMiles) <= Number(payloadRadiusMiles)
+    : false;
+  if (!radiusCompatible) warnings.push("radius_not_equal_or_narrower_than_cached");
+
+  const locationNameCompatible = !payloadLocationName || !contextLocationName
+    || payloadLocationName.toLowerCase() === contextLocationName.toLowerCase();
+  const cityCompatible = !payloadCity || !contextCity || payloadCity.toLowerCase() === contextCity.toLowerCase();
+  const stateCompatible = !payloadStateAbbr || !contextStateAbbr || payloadStateAbbr === contextStateAbbr;
+
+  const coordinatesComparable = Number.isFinite(payloadLatitude)
+    && Number.isFinite(payloadLongitude)
+    && Number.isFinite(contextLatitude)
+    && Number.isFinite(contextLongitude);
+  const coordinateDeltaCompatible = coordinatesComparable
+    ? Math.abs(payloadLatitude - contextLatitude) <= 0.3
+      && Math.abs(payloadLongitude - contextLongitude) <= 0.3
+    : true;
+
+  const locationCompatible = locationNameCompatible
+    && cityCompatible
+    && stateCompatible
+    && coordinateDeltaCompatible;
+  if (!locationCompatible) warnings.push("viewer_location_context_incompatible");
+
+  if (requestedIntentKeys.length === 0) {
+    warnings.push("requested_item_intent_keys_missing");
+  }
+
+  const cachedCandidates = Array.isArray(payload.cached_candidates)
+    ? payload.cached_candidates
+    : [];
+  const safePublicCandidatesPreview = [];
+
+  let revalidatedCandidateCount = 0;
+  let rejectedCachedCandidateCount = 0;
+
+  const contextRadiusForChecks = Number.isFinite(normalizedContextRadiusMiles)
+    ? Number(normalizedContextRadiusMiles)
+    : Number(payloadRadiusMiles);
+
+  for (const rawCandidate of cachedCandidates) {
+    const candidate = (rawCandidate && typeof rawCandidate === "object") ? rawCandidate : {};
+    const candidateRejectReasons = [];
+
+    if (!cacheVersionMatch) candidateRejectReasons.push("cache_contract_version_mismatch");
+    if (!parserSchemaMatch) candidateRejectReasons.push("parser_schema_version_mismatch");
+    if (!radiusCompatible) candidateRejectReasons.push("radius_not_equal_or_narrower_than_cached");
+    if (!locationCompatible) candidateRejectReasons.push("viewer_location_context_incompatible");
+
+    const itemIntentKey = normalizePlannerLabel(candidate.item_intent_key || "")
+      .toLowerCase()
+      .replace(/\s+/g, "_");
+    const intentEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(itemIntentKey) || null;
+
+    if (!itemIntentKey || !intentEntry) {
+      candidateRejectReasons.push("unknown_item_intent_key");
+    }
+    if (requestedIntentKeys.length > 0 && !requestedIntentKeys.includes(itemIntentKey)) {
+      candidateRejectReasons.push("item_intent_not_requested");
+    }
+
+    const sourceUrl = normalizePlannerLabel(candidate.source_url || candidate.deal_url || "");
+    let sourceUrlProtocolValid = false;
+    let sourceUrlPrivateOrAccount = false;
+    if (!sourceUrl) {
+      candidateRejectReasons.push("missing_source_url");
+    } else {
+      try {
+        const parsed = new URL(sourceUrl);
+        const protocol = normalizePlannerLabel(parsed.protocol).toLowerCase();
+        sourceUrlProtocolValid = protocol === "http:" || protocol === "https:";
+        if (!sourceUrlProtocolValid) {
+          candidateRejectReasons.push("source_url_http_https_required");
+        }
+        const privatePattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
+        const urlText = `${parsed.hostname || ""} ${parsed.pathname || ""} ${parsed.search || ""}`;
+        sourceUrlPrivateOrAccount = privatePattern.test(urlText);
+        if (sourceUrlPrivateOrAccount) {
+          candidateRejectReasons.push("source_url_private_or_account_scoped");
+        }
+      } catch {
+        candidateRejectReasons.push("source_url_http_https_required");
+      }
+    }
+
+    const merchantAnchor = normalizePlannerLabel(
+      candidate.merchant_name
+        || candidate.store_name
+        || candidate.business_name
+        || candidate.source_name
+        || "",
+    );
+    if (!merchantAnchor) {
+      candidateRejectReasons.push("merchant_store_business_anchor_required");
+    }
+
+    const intentText = [
+      normalizePlannerLabel(candidate.item_text || ""),
+      normalizePlannerLabel(candidate.product_name || ""),
+      normalizePlannerLabel(candidate.display_title || ""),
+      normalizePlannerLabel(candidate.raw_text || ""),
+      normalizePlannerLabel(candidate.evidence_reason || ""),
+    ].filter(Boolean).join(" ").toLowerCase();
+    const intentAliases = Array.isArray(intentEntry?.aliases)
+      ? intentEntry.aliases.map((alias) => normalizePlannerLabel(alias).toLowerCase()).filter(Boolean)
+      : [];
+    const intentKeyPhrase = itemIntentKey.replace(/_/g, " ");
+    const intentTextMatch = Boolean(intentEntry) && (
+      intentAliases.some((alias) => intentText.includes(alias))
+      || intentText.includes(itemIntentKey)
+      || intentText.includes(intentKeyPhrase)
+    );
+    if (!intentTextMatch) {
+      candidateRejectReasons.push("item_intent_match_required");
+    }
+
+    const hasVerifiedLocation = Boolean(
+      normalizePlannerLabel(candidate.verified_place_name || "")
+      || normalizePlannerLabel(candidate.verified_address || ""),
+    );
+    if (!hasVerifiedLocation) {
+      candidateRejectReasons.push("verified_redeemable_location_required");
+    }
+
+    const verifiedLatitude = Number(candidate.verified_latitude);
+    const verifiedLongitude = Number(candidate.verified_longitude);
+    if (!Number.isFinite(verifiedLatitude) || !Number.isFinite(verifiedLongitude)) {
+      candidateRejectReasons.push("verified_coordinates_required");
+    }
+
+    const distanceMiles = Number(candidate.distance_miles);
+    if (!Number.isFinite(distanceMiles) || distanceMiles < 0) {
+      candidateRejectReasons.push("distance_miles_required");
+    }
+    if (candidate.radius_verified !== true) {
+      candidateRejectReasons.push("radius_verified_required");
+    }
+    if (!Number.isFinite(contextRadiusForChecks) || (Number.isFinite(distanceMiles) && distanceMiles > Number(contextRadiusForChecks))) {
+      candidateRejectReasons.push("distance_miles_within_radius_required");
+    }
+
+    const normalizationResult = normalizeShelfProofFirstRunDealCandidateForContract(candidate, {
+      radius_miles: contextRadiusForChecks,
+    });
+    if (!normalizationResult.eligible_for_public_output) {
+      for (const reason of Array.isArray(normalizationResult.reject_reasons) ? normalizationResult.reject_reasons : []) {
+        candidateRejectReasons.push(reason);
+      }
+    }
+
+    const gateResult = evaluateShelfProofAppIdentifiedPublicOutputGate(normalizationResult, {
+      radiusMiles: contextRadiusForChecks,
+      locationName: contextLocationName || payloadLocationName,
+      city: contextCity || payloadCity,
+      state: contextStateAbbr || payloadStateAbbr,
+      viewerLatitude: Number.isFinite(contextLatitude) ? contextLatitude : payloadLatitude,
+      viewerLongitude: Number.isFinite(contextLongitude) ? contextLongitude : payloadLongitude,
+      feedContext: "public_home",
+      now: normalizePlannerLabel(inputContext.now || payloadGeneratedAt || "1970-01-01T00:00:00.000Z"),
+    });
+    if (!gateResult.eligible_for_public_output) {
+      for (const reason of Array.isArray(gateResult.reject_reasons) ? gateResult.reject_reasons : []) {
+        candidateRejectReasons.push(reason);
+      }
+    }
+
+    const uniqueRejectReasons = Array.from(new Set(candidateRejectReasons));
+    if (uniqueRejectReasons.length > 0) {
+      rejectedCachedCandidateCount += 1;
+      for (const reason of uniqueRejectReasons) {
+        incrementRejectReason(reason);
+      }
+      continue;
+    }
+
+    revalidatedCandidateCount += 1;
+    safePublicCandidatesPreview.push({
+      contract_only_preview: true,
+      item_intent_key: itemIntentKey || null,
+      merchant_name: merchantAnchor || null,
+      source_url: sourceUrl || null,
+      distance_miles: Number.isFinite(distanceMiles) ? Number(distanceMiles) : null,
+      radius_verified: candidate.radius_verified === true,
+    });
+  }
+
+  const cacheEligibleForReuse = cacheVersionMatch
+    && parserSchemaMatch
+    && radiusCompatible
+    && locationCompatible
+    && revalidatedCandidateCount > 0;
+
+  const diagnostics = {
+    cache_contract_version_expected: SHELFPROOF_FIRST_RUN_CACHE_CONTRACT_VERSION,
+    cache_contract_version_actual: payloadCacheVersion || null,
+    parser_schema_version_expected: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    parser_schema_version_actual: payloadSchemaVersion || null,
+    cache_version_match: cacheVersionMatch,
+    parser_schema_match: parserSchemaMatch,
+    payload_radius_miles: Number.isFinite(payloadRadiusMiles) ? Number(payloadRadiusMiles) : null,
+    context_radius_miles: Number.isFinite(normalizedContextRadiusMiles) ? Number(normalizedContextRadiusMiles) : null,
+    radius_compatible_equal_or_narrower: radiusCompatible,
+    location_compatible: locationCompatible,
+    requested_item_intent_keys: requestedIntentKeys,
+    cached_item_intent_keys: payloadIntentKeys,
+    cached_candidate_count: cachedCandidates.length,
+    generated_at: payloadGeneratedAt || null,
+    no_fetch_attempted: true,
+    no_ai_called: true,
+    no_cache_read: true,
+    no_cache_write: true,
+    no_public_cards_returned: true,
+  };
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_CACHE_REVALIDATION_SCHEMA_VERSION,
+    cache_eligible_for_reuse: cacheEligibleForReuse,
+    public_output_enabled: false,
+    cache_read_enabled: false,
+    cache_write_enabled: false,
+    revalidated_candidate_count: revalidatedCandidateCount,
+    rejected_cached_candidate_count: rejectedCachedCandidateCount,
+    reject_reason_counts: rejectReasonCounts,
+    warnings: Array.from(new Set(warnings)),
+    diagnostics,
+    safe_public_candidates_preview: safePublicCandidatesPreview,
   };
 }
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
