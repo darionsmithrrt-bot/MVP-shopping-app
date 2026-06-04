@@ -5615,6 +5615,324 @@ function buildShelfProofJsStoreSelectorStrategyForContract(sourceInput, registry
     would_return_public_cards: false,
   };
 }
+
+function buildShelfProofStoreSelectorPrerequisiteModelForContract(sourceInput, strategyResult, readabilityResult) {
+  const input = (sourceInput && typeof sourceInput === "object") ? sourceInput : {};
+  const strategy = (strategyResult && typeof strategyResult === "object") ? strategyResult : {};
+  const readability = (readabilityResult && typeof readabilityResult === "object") ? readabilityResult : {};
+
+  const sourceUrl = normalizePlannerLabel(input.source_url || strategy.source_url || readability.source_url || "") || null;
+  const sourceDomain = normalizePlannerLabel(input.source_domain || strategy.source_domain || readability.source_domain || "").toLowerCase() || null;
+  const sourceName = normalizePlannerLabel(input.source_name || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(input.source_type || "").toLowerCase();
+  const merchantName = normalizePlannerLabel(input.merchant_name || "").toLowerCase();
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_");
+
+  const storeId = normalizePlannerLabel(input.store_id || "") || null;
+  const storeName = normalizePlannerLabel(input.store_name || "") || null;
+  const storeAddress = normalizePlannerLabel(input.store_address || "") || null;
+
+  const city = normalizePlannerLabel(input.city || "") || null;
+  const state = normalizePlannerLabel(input.state || "") || null;
+  const latitude = Number.isFinite(Number(input.latitude)) ? Number(input.latitude) : null;
+  const longitude = Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : null;
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+
+  const readabilityClass = normalizePlannerLabel(
+    input.readability_class
+      || readability.readability_class
+      || strategy.readability_class
+      || "unknown_unusable",
+  ).toLowerCase();
+
+  const registryClassification = normalizePlannerLabel(
+    input.registry_classification
+      || strategy.registry_classification
+      || "registry_unknown",
+  ).toLowerCase();
+
+  const strategyMode = normalizePlannerLabel(
+    input.strategy_mode
+      || strategy.strategy_mode
+      || "unknown_strategy_not_ready",
+  ).toLowerCase();
+
+  const recommendedNextAction = normalizePlannerLabel(
+    input.recommended_next_action
+      || strategy.recommended_next_action
+      || readability.recommended_next_action
+      || "manual_source_confirmation_required",
+  ).toLowerCase();
+
+  const likelyStoreSelectorRequired = input.likely_store_selector_required === true || readability.likely_store_selector_required === true;
+  const likelyJsShell = input.likely_js_shell === true || readability.likely_js_shell === true;
+  const likelyApiBacked = input.likely_api_backed === true || readability.likely_api_backed === true;
+
+  const requiresStoreSelectorStrategy = input.requires_store_selector_strategy === true || strategy.store_selector_strategy_required === true;
+  const requiresJsStrategy = input.requires_js_strategy === true || strategy.js_strategy_required === true;
+  const requiresApiEndpointResearch = input.requires_api_endpoint_research === true || strategy.api_endpoint_research_required === true;
+
+  const inputBlockReasons = [
+    ...(Array.isArray(input.block_reasons) ? input.block_reasons : []),
+    ...(Array.isArray(strategy.block_reasons) ? strategy.block_reasons : []),
+    ...(Array.isArray(readability.blocker_reasons) ? readability.blocker_reasons : []),
+  ]
+    .map((value) => normalizePlannerLabel(value).toLowerCase())
+    .filter(Boolean);
+
+  const inputWarnings = [
+    ...(Array.isArray(input.warnings) ? input.warnings : []),
+    ...(Array.isArray(strategy.warnings) ? strategy.warnings : []),
+    ...(Array.isArray(readability.warnings) ? readability.warnings : []),
+  ]
+    .map((value) => normalizePlannerLabel(value).toLowerCase())
+    .filter(Boolean);
+
+  const resolvedSourceFamily = (() => {
+    const explicitFamily = normalizePlannerLabel(input.source_family || strategy.source_family || "").toLowerCase();
+    if (["kta", "market_basket", "heb", "safeway", "unknown"].includes(explicitFamily)) {
+      return explicitFamily;
+    }
+    const sourceText = `${sourceDomain || ""} ${sourceName || ""} ${merchantName || ""} ${storeName || ""}`;
+    if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
+    if (/market\s*basket|marketbasket/.test(sourceText)) return "market_basket";
+    if (/\bheb\b|h-e-b/.test(sourceText)) return "heb";
+    if (/safeway/.test(sourceText)) return "safeway";
+    return "unknown";
+  })();
+
+  const missingPrerequisites = [];
+  const satisfiedPrerequisites = [];
+  const requiredStoreContext = [];
+  const requiredLocationContext = [];
+  const requiredSessionContext = [];
+  const requiredManualConfirmation = [];
+  const requiredBeforeFutureProbe = [];
+  const blockReasons = Array.from(new Set(inputBlockReasons));
+  const warnings = Array.from(new Set(inputWarnings));
+
+  let prerequisiteModelType = "unknown_prerequisite_state";
+  let prerequisiteStatus = "planning_required";
+
+  let allowedForFutureStoreSelectorProbe = false;
+  let allowedForFutureJsRenderProbe = false;
+  let allowedForFutureApiDiscovery = false;
+  let allowedForSimpleGetRetry = false;
+  let allowedForStaticParser = false;
+  let sourceShouldBeExcluded = false;
+
+  const hasStoreContext = Boolean(storeId && storeName && storeAddress);
+  const hasLocationContext = Boolean(city && state && Number.isFinite(latitude) && Number.isFinite(longitude));
+  const hasRadiusContext = Number.isFinite(radiusMiles) && Number(radiusMiles) > 0;
+  const hasIdentityContext = Boolean(sourceUrl || sourceDomain);
+  const hasStoreSelectionConfirmation = input.selected_store_confirmed === true;
+  const hasSessionStrategyDeclared = input.cookie_session_strategy_declared === true || input.session_strategy_declared === true;
+
+  const addStoreRequirement = (key, satisfied) => {
+    requiredStoreContext.push(key);
+    if (satisfied) {
+      satisfiedPrerequisites.push(key);
+    } else {
+      missingPrerequisites.push(key);
+    }
+  };
+
+  const addLocationRequirement = (key, satisfied) => {
+    requiredLocationContext.push(key);
+    if (satisfied) {
+      satisfiedPrerequisites.push(key);
+    } else {
+      missingPrerequisites.push(key);
+    }
+  };
+
+  const addSessionRequirement = (key, satisfied) => {
+    requiredSessionContext.push(key);
+    if (satisfied) {
+      satisfiedPrerequisites.push(key);
+    } else {
+      missingPrerequisites.push(key);
+    }
+  };
+
+  const addManualRequirement = (key, satisfied) => {
+    requiredManualConfirmation.push(key);
+    if (satisfied) {
+      satisfiedPrerequisites.push(key);
+    } else {
+      missingPrerequisites.push(key);
+    }
+  };
+
+  if (
+    readabilityClass === "blocked_or_private"
+    || readabilityClass === "login_or_account_required"
+    || strategyMode === "exclude_private_or_blocked_source"
+  ) {
+    prerequisiteModelType = "excluded_blocked_private_source";
+    prerequisiteStatus = "excluded";
+    sourceShouldBeExcluded = true;
+    blockReasons.push("source_blocked_or_private_excluded_from_probe_paths");
+    requiredBeforeFutureProbe.push("keep_source_excluded_from_store_selector_and_js_probe_queues");
+  } else if (readabilityClass === "static_readable_html" || strategyMode === "static_parser_already_preferred") {
+    prerequisiteModelType = "static_parser_no_store_selector_required";
+    prerequisiteStatus = "complete_but_store_selector_not_required";
+    allowedForSimpleGetRetry = true;
+    allowedForStaticParser = true;
+    satisfiedPrerequisites.push("static_readable_source_confirmed");
+  } else if (
+    readabilityClass === "api_backed_candidate"
+    || strategyMode === "api_endpoint_research_required"
+    || likelyApiBacked
+    || requiresApiEndpointResearch
+  ) {
+    prerequisiteModelType = "api_discovery_prerequisites_required";
+    prerequisiteStatus = "prerequisites_pending";
+    addSessionRequirement("session_strategy_declared_for_api_discovery", hasSessionStrategyDeclared);
+    addLocationRequirement("city_and_state_present", Boolean(city && state));
+    addLocationRequirement("latitude_longitude_present", Boolean(Number.isFinite(latitude) && Number.isFinite(longitude)));
+    addLocationRequirement("radius_miles_present", hasRadiusContext);
+    if (!hasIdentityContext) {
+      addManualRequirement("manual_source_confirmation_required", false);
+    }
+    requiredBeforeFutureProbe.push("define_api_contract_without_live_calls");
+  } else if (
+    readabilityClass === "store_selector_required"
+    || strategyMode === "store_selector_strategy_design_required"
+    || strategyMode === "js_and_store_selector_strategy_required"
+    || likelyStoreSelectorRequired
+    || requiresStoreSelectorStrategy
+  ) {
+    prerequisiteModelType = "store_selector_prerequisites_required";
+    prerequisiteStatus = "prerequisites_pending";
+    addStoreRequirement("store_id_present", Boolean(storeId));
+    addStoreRequirement("store_name_present", Boolean(storeName));
+    addStoreRequirement("store_address_present", Boolean(storeAddress));
+    addLocationRequirement("city_and_state_present", Boolean(city && state));
+    addLocationRequirement("latitude_longitude_present", Boolean(Number.isFinite(latitude) && Number.isFinite(longitude)));
+    addLocationRequirement("radius_miles_present", hasRadiusContext);
+    addSessionRequirement("session_strategy_declared", hasSessionStrategyDeclared);
+    addSessionRequirement("selected_store_confirmed", hasStoreSelectionConfirmation);
+    if (!hasIdentityContext) {
+      addManualRequirement("manual_source_confirmation_required", false);
+    }
+    requiredBeforeFutureProbe.push("design_store_selector_probe_contract_without_execution");
+  } else if (
+    readabilityClass === "thin_html_shell"
+    || readabilityClass === "js_app_shell"
+    || strategyMode === "js_render_strategy_design_required"
+    || likelyJsShell
+    || requiresJsStrategy
+  ) {
+    prerequisiteModelType = "js_shell_prerequisites_required";
+    prerequisiteStatus = "prerequisites_pending";
+    addStoreRequirement("store_id_present", Boolean(storeId));
+    addLocationRequirement("city_and_state_present", Boolean(city && state));
+    addLocationRequirement("radius_miles_present", hasRadiusContext);
+    addSessionRequirement("session_strategy_declared", hasSessionStrategyDeclared);
+    if (resolvedSourceFamily === "heb") {
+      addSessionRequirement("selected_store_confirmed", hasStoreSelectionConfirmation);
+    }
+    if (!hasIdentityContext) {
+      addManualRequirement("manual_source_confirmation_required", false);
+    }
+    requiredBeforeFutureProbe.push("design_js_shell_probe_contract_without_execution");
+  } else if (readabilityClass === "unknown_unusable" || strategyMode === "manual_source_confirmation_required" || strategyMode === "unknown_strategy_not_ready") {
+    prerequisiteModelType = "manual_confirmation_required";
+    prerequisiteStatus = "awaiting_manual_confirmation";
+    addManualRequirement("manual_source_confirmation_required", hasIdentityContext);
+    requiredBeforeFutureProbe.push("confirm_source_identity_before_any_strategy_probe");
+  } else {
+    prerequisiteModelType = "unknown_prerequisite_state";
+    prerequisiteStatus = "planning_required";
+    addManualRequirement("manual_source_confirmation_required", hasIdentityContext);
+    requiredBeforeFutureProbe.push("resolve_source_classification_before_future_probe");
+  }
+
+  const uniqueMissingPrerequisites = Array.from(new Set(missingPrerequisites));
+  const uniqueSatisfiedPrerequisites = Array.from(new Set(satisfiedPrerequisites));
+
+  const prerequisitesComplete = uniqueMissingPrerequisites.length === 0 && sourceShouldBeExcluded === false;
+
+  if (prerequisitesComplete && prerequisiteModelType === "store_selector_prerequisites_required") {
+    prerequisiteModelType = "store_context_complete_probe_still_disabled";
+    prerequisiteStatus = "complete_contract_only";
+    allowedForFutureStoreSelectorProbe = true;
+  }
+  if (prerequisitesComplete && prerequisiteModelType === "js_shell_prerequisites_required") {
+    allowedForFutureJsRenderProbe = true;
+  }
+  if (prerequisitesComplete && prerequisiteModelType === "api_discovery_prerequisites_required") {
+    allowedForFutureApiDiscovery = true;
+  }
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    source_family: resolvedSourceFamily,
+    source_domain: sourceDomain,
+    source_url: sourceUrl,
+    prerequisite_model_type: prerequisiteModelType,
+    prerequisite_status: prerequisiteStatus,
+    prerequisites_complete: prerequisitesComplete,
+    missing_prerequisites: uniqueMissingPrerequisites,
+    satisfied_prerequisites: uniqueSatisfiedPrerequisites,
+    required_store_context: Array.from(new Set(requiredStoreContext)),
+    required_location_context: Array.from(new Set(requiredLocationContext)),
+    required_session_context: Array.from(new Set(requiredSessionContext)),
+    required_manual_confirmation: Array.from(new Set(requiredManualConfirmation)),
+    required_before_future_probe: Array.from(new Set(requiredBeforeFutureProbe)),
+    allowed_for_future_store_selector_probe: allowedForFutureStoreSelectorProbe,
+    allowed_for_future_js_render_probe: allowedForFutureJsRenderProbe,
+    allowed_for_future_api_discovery: allowedForFutureApiDiscovery,
+    allowed_for_simple_get_retry: allowedForSimpleGetRetry,
+    allowed_for_static_parser: allowedForStaticParser,
+    source_should_be_excluded: sourceShouldBeExcluded,
+    block_reasons: Array.from(new Set(blockReasons)),
+    warnings: Array.from(new Set(warnings)),
+    diagnostics: {
+      source_name: sourceName || null,
+      source_type: sourceType || null,
+      merchant_name: merchantName || null,
+      item_intent_key: itemIntentKey || null,
+      store_id: storeId,
+      store_name: storeName,
+      store_address: storeAddress,
+      city,
+      state,
+      latitude,
+      longitude,
+      radius_miles: radiusMiles,
+      readability_class: readabilityClass || null,
+      registry_classification: registryClassification || null,
+      strategy_mode: strategyMode || null,
+      recommended_next_action: recommendedNextAction || null,
+      likely_store_selector_required: likelyStoreSelectorRequired,
+      likely_js_shell: likelyJsShell,
+      likely_api_backed: likelyApiBacked,
+      requires_store_selector_strategy: requiresStoreSelectorStrategy,
+      requires_js_strategy: requiresJsStrategy,
+      requires_api_endpoint_research: requiresApiEndpointResearch,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_render_js: false,
+    would_set_cookies: false,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(

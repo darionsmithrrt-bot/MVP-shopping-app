@@ -28,6 +28,7 @@
                     "test:shelfproof-diagnostics-candidate-collector":  "node scripts/test-shelfproof-diagnostics-candidate-collector.mjs",
                     "test:shelfproof-source-registry-classification-contract":  "node scripts/test-shelfproof-source-registry-classification-contract.mjs",
                     "test:shelfproof-js-store-selector-strategy-contract":  "node scripts/test-shelfproof-js-store-selector-strategy-contract.mjs",
+                    "test:shelfproof-store-selector-prerequisite-contract":  "node scripts/test-shelfproof-store-selector-prerequisite-contract.mjs",
                     "test:shelfproof-source-readability-classifier":  "node scripts/test-shelfproof-source-readability-classifier.mjs",
                     "test:shelfproof-source-parser-fixtures":  "node scripts/test-shelfproof-source-parser-fixtures.mjs",
                     "test:shelfproof-cache-revalidation-contract":  "node scripts/test-shelfproof-cache-revalidation-contract.mjs",
