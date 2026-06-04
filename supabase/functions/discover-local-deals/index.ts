@@ -6802,6 +6802,307 @@ function triageShelfProofUserSubmittedSourceUrlForContract(submissionInput, manu
     would_return_public_cards: false,
   };
 }
+
+function moderateShelfProofSubmittedSourceForContract(submissionInput, triageResult, manualConfirmationResult, context) {
+  const input = (submissionInput && typeof submissionInput === "object") ? submissionInput : {};
+  const triage = (triageResult && typeof triageResult === "object") ? triageResult : {};
+  const manual = (manualConfirmationResult && typeof manualConfirmationResult === "object") ? manualConfirmationResult : {};
+  const ctx = (context && typeof context === "object") ? context : {};
+
+  const submittedSourceUrl = normalizePlannerLabel(input.submitted_source_url || triage.submitted_source_url || manual.source_url || "");
+  const sourceDomainInput = normalizePlannerLabel(input.source_domain || triage.source_domain || manual.source_domain || "").toLowerCase().replace(/^www\./, "");
+  const sourceFamily = normalizePlannerLabel(input.source_family || input.submitted_source_family || triage.source_family || manual.source_family || "unknown").toLowerCase() || "unknown";
+  const submittedByUserId = normalizePlannerLabel(input.submitted_by_user_id || "") || null;
+  const submittedAt = normalizePlannerLabel(input.submitted_at || "") || null;
+  const submitterTrustLevel = normalizePlannerLabel(input.submitter_trust_level || "unknown").toLowerCase();
+  const submitterAccountAgeDays = Number.isFinite(Number(input.submitter_account_age_days))
+    ? Math.max(0, Number(input.submitter_account_age_days))
+    : null;
+  const previousAcceptedCount = Number.isFinite(Number(input.submitter_previous_accepted_count))
+    ? Math.max(0, Number(input.submitter_previous_accepted_count))
+    : 0;
+  const previousRejectedCount = Number.isFinite(Number(input.submitter_previous_rejected_count))
+    ? Math.max(0, Number(input.submitter_previous_rejected_count))
+    : 0;
+  const recentSubmissionCount = Number.isFinite(Number(input.submitter_recent_submission_count))
+    ? Math.max(0, Number(input.submitter_recent_submission_count))
+    : 0;
+  const recentRejectedCount = Number.isFinite(Number(input.submitter_recent_rejected_count))
+    ? Math.max(0, Number(input.submitter_recent_rejected_count))
+    : 0;
+  const recentDuplicateCount = Number.isFinite(Number(input.submitter_recent_duplicate_count))
+    ? Math.max(0, Number(input.submitter_recent_duplicate_count))
+    : 0;
+  const recentSpamFlagCount = Number.isFinite(Number(input.submitter_recent_spam_flag_count))
+    ? Math.max(0, Number(input.submitter_recent_spam_flag_count))
+    : 0;
+  const duplicateForUrl = Number.isFinite(Number(input.duplicate_submission_count_for_url))
+    ? Math.max(0, Number(input.duplicate_submission_count_for_url))
+    : 0;
+  const duplicateForUser = Number.isFinite(Number(input.duplicate_submission_count_for_user))
+    ? Math.max(0, Number(input.duplicate_submission_count_for_user))
+    : 0;
+
+  const userNotes = normalizePlannerLabel(input.user_notes || "");
+  const sourceSubmissionStatus = normalizePlannerLabel(input.source_submission_status || triage.submission_status || "unknown_submission_state").toLowerCase();
+  const triageDecision = normalizePlannerLabel(input.triage_decision || triage.triage_decision || "queue_for_manual_review").toLowerCase();
+  const manualConfirmationStatus = normalizePlannerLabel(input.manual_confirmation_status || manual.confirmation_status || triage.diagnostics?.manual_confirmation_status || "unknown_confirmation_state").toLowerCase();
+  const sourceUrlClassification = normalizePlannerLabel(input.source_url_classification || manual.source_url_classification || triage.diagnostics?.source_url_classification || "unknown_url_shape").toLowerCase();
+
+  const parsedDomain = (() => {
+    if (!submittedSourceUrl) return "";
+    try {
+      const parsed = new URL(submittedSourceUrl);
+      return normalizePlannerLabel(parsed.hostname || "").toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  })();
+
+  const sourceDomain = sourceDomainInput || parsedDomain || null;
+  const malformedOrMissingSource = !submittedSourceUrl || !sourceDomain || sourceUrlClassification === "malformed_url" || sourceUrlClassification === "missing_url";
+
+  const familyDomains = {
+    kta: ["ktasuperstores.com"],
+    market_basket: ["marketbasket.com"],
+    heb: ["heb.com"],
+    safeway: ["safeway.com", "local.safeway.com"],
+  };
+  const officialDomainList = Array.from(new Set(Object.values(familyDomains).flat()));
+
+  const isOfficialDomain = input.is_official_domain === true
+    || manual.is_official_domain === true
+    || triage?.diagnostics?.is_official_domain === true
+    || (sourceDomain ? officialDomainList.some((domain) => sourceDomain === domain || sourceDomain.endsWith(`.${domain}`)) : false);
+  const isSupportedFamily = input.is_supported_family === true
+    || manual.is_supported_family === true
+    || ["kta", "market_basket", "heb", "safeway", "unknown"].includes(sourceFamily);
+  const isPolicyAllowedUrl = input.is_policy_allowed_url === true
+    || manual.is_policy_allowed_url === true
+    || triage?.diagnostics?.is_policy_allowed_url === true;
+  const isLikelySyntheticFixtureUrl = input.is_likely_synthetic_fixture_url === true
+    || manual.is_likely_synthetic_fixture_url === true
+    || /synthetic/.test(sourceUrlClassification)
+    || /synthetic_fixture/.test(sourceSubmissionStatus);
+  const isLikelyPrivateOrAccountUrl = input.is_likely_private_or_account_url === true
+    || manual.is_likely_private_or_account_url === true
+    || /private_or_account/.test(sourceUrlClassification)
+    || /private_or_account/.test(sourceSubmissionStatus)
+    || /\b(login|sign-?in|account|profile|checkout|receipt|inbox|cart|order-history|orders|my-account|myaccount|auth)\b/i.test(submittedSourceUrl);
+
+  const hasRequiredLocalityContext = input.has_required_locality_context === true
+    || manual.has_required_locality_context === true
+    || triage?.locality_signals?.has_required_locality_context === true;
+  const hasRequiredStoreContext = input.has_required_store_context === true
+    || manual.has_required_store_context === true
+    || triage?.locality_signals?.has_required_store_context === true;
+
+  const blockReasons = Array.from(new Set([
+    ...(Array.isArray(input.block_reasons) ? input.block_reasons : []),
+    ...(Array.isArray(manual.block_reasons) ? manual.block_reasons : []),
+    ...(Array.isArray(triage.rejection_reasons) ? triage.rejection_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const warnings = Array.from(new Set([
+    ...(Array.isArray(input.warnings) ? input.warnings : []),
+    ...(Array.isArray(manual.warnings) ? manual.warnings : []),
+    ...(Array.isArray(triage.warnings) ? triage.warnings : []),
+    ...(Array.isArray(ctx.warnings) ? ctx.warnings : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const sourceFamilyDomainMismatch = (() => {
+    if (!sourceDomain) return false;
+    if (!familyDomains[sourceFamily]) return false;
+    return !familyDomains[sourceFamily].some((domain) => sourceDomain === domain || sourceDomain.endsWith(`.${domain}`));
+  })();
+
+  const suspiciousNotesPattern = /free\s*money|promo\s*code|login\s*required|click\s*my\s*link|referral|guaranteed\s*discount/i;
+  const suspiciousNotes = suspiciousNotesPattern.test(`${userNotes} ${warnings.join(" ")}`);
+  const unsupportedSpamDomain = sourceDomain ? /coupon|coupons|promo|dealz|cashback|rebate|referral/.test(sourceDomain) && !isOfficialDomain : false;
+
+  const totalHistory = previousAcceptedCount + previousRejectedCount;
+  const overallRejectionRatio = totalHistory > 0 ? (previousRejectedCount / totalHistory) : 0;
+  const highOverallRejectionRatio = totalHistory >= 4 && overallRejectionRatio >= 0.75;
+
+  const tooManyRecentSubmissions = recentSubmissionCount >= 12;
+  const highRecentRejectedCount = recentRejectedCount >= 6;
+  const repeatedDuplicateSubmissions = duplicateForUrl >= 4 || duplicateForUser >= 4 || recentDuplicateCount >= 4;
+  const repeatedSpamFlags = recentSpamFlagCount >= 2;
+  const lowTrustSubmitter = ["low", "new", "unknown", "untrusted"].includes(submitterTrustLevel);
+
+  const incompatibleLocalityDuplicates = duplicateForUrl >= 3 && warnings.some((warning) => /locality|store_context|store/.test(warning));
+
+  const policySignals = {
+    malformed_or_missing_source: malformedOrMissingSource,
+    private_or_account_source: isLikelyPrivateOrAccountUrl,
+    synthetic_fixture_source: isLikelySyntheticFixtureUrl,
+    unsupported_or_spam_domain: unsupportedSpamDomain,
+    source_family_domain_mismatch: sourceFamilyDomainMismatch,
+    manual_confirmation_failed: /^rejected_/.test(manualConfirmationStatus) || manualConfirmationStatus === "unknown_confirmation_state",
+    triage_rejected: /^rejected_/.test(sourceSubmissionStatus),
+    policy_not_allowed_url: !isPolicyAllowedUrl,
+  };
+
+  const abuseSignals = {
+    too_many_recent_submissions: tooManyRecentSubmissions,
+    high_recent_rejected_count: highRecentRejectedCount,
+    high_overall_rejection_ratio: highOverallRejectionRatio,
+    repeated_spam_flags: repeatedSpamFlags,
+    suspicious_notes_pattern: suspiciousNotes,
+  };
+
+  const duplicateSignals = {
+    duplicate_submission_count_for_url: duplicateForUrl,
+    duplicate_submission_count_for_user: duplicateForUser,
+    submitter_recent_duplicate_count: recentDuplicateCount,
+    repeated_duplicate_submissions: repeatedDuplicateSubmissions,
+    incompatible_locality_duplicate_pattern: incompatibleLocalityDuplicates,
+  };
+
+  const trustSignals = {
+    submitter_trust_level: submitterTrustLevel,
+    submitter_account_age_days: submitterAccountAgeDays,
+    submitter_previous_accepted_count: previousAcceptedCount,
+    submitter_previous_rejected_count: previousRejectedCount,
+    submitter_recent_submission_count: recentSubmissionCount,
+    submitter_recent_rejected_count: recentRejectedCount,
+    submitter_recent_spam_flag_count: recentSpamFlagCount,
+    low_trust_submitter: lowTrustSubmitter,
+    high_overall_rejection_ratio: highOverallRejectionRatio,
+  };
+
+  const localitySignals = {
+    has_required_locality_context: hasRequiredLocalityContext,
+    has_required_store_context: hasRequiredStoreContext,
+    locality_context_missing_for_local_source: (sourceFamily === "heb" || sourceFamily === "safeway") && (!hasRequiredLocalityContext || !hasRequiredStoreContext),
+  };
+
+  const escalationReasons = [];
+  const rejectionReasons = [];
+  const requiredBeforeQueueAdmission = [];
+
+  if (malformedOrMissingSource) rejectionReasons.push("malformed_or_missing_source");
+  if (isLikelyPrivateOrAccountUrl) rejectionReasons.push("private_or_account_source");
+  if (unsupportedSpamDomain) rejectionReasons.push("unsupported_or_spam_domain");
+  if (isLikelySyntheticFixtureUrl) rejectionReasons.push("synthetic_fixture_source");
+  if (sourceFamilyDomainMismatch) rejectionReasons.push("source_family_domain_mismatch");
+  if (policySignals.manual_confirmation_failed) rejectionReasons.push("manual_confirmation_failed");
+  if (policySignals.triage_rejected) rejectionReasons.push("triage_rejected_submission");
+
+  if (suspiciousNotes) escalationReasons.push("suspicious_notes_pattern_detected");
+  if (tooManyRecentSubmissions) escalationReasons.push("high_submission_volume_detected");
+  if (highRecentRejectedCount || highOverallRejectionRatio) escalationReasons.push("high_rejection_pattern_detected");
+  if (repeatedDuplicateSubmissions || incompatibleLocalityDuplicates) escalationReasons.push("duplicate_submission_pattern_detected");
+  if (repeatedSpamFlags) escalationReasons.push("repeat_spam_flag_pattern_detected");
+
+  if (localitySignals.locality_context_missing_for_local_source) requiredBeforeQueueAdmission.push("complete_locality_and_store_context_contract");
+  if (sourceFamilyDomainMismatch) requiredBeforeQueueAdmission.push("resolve_source_family_domain_mapping");
+  if (repeatedDuplicateSubmissions) requiredBeforeQueueAdmission.push("complete_duplicate_submission_review");
+  if (lowTrustSubmitter || highOverallRejectionRatio || highRecentRejectedCount) requiredBeforeQueueAdmission.push("complete_submitter_trust_review");
+  if (policySignals.manual_confirmation_failed) requiredBeforeQueueAdmission.push("manual_confirmation_must_be_confirmed_or_reviewed");
+  requiredBeforeQueueAdmission.push("moderation_contract_only_no_network_execution");
+
+  let moderationStatus = "unknown_moderation_state";
+  let moderationDecision = "hold_manual_review";
+
+  if (malformedOrMissingSource) {
+    moderationStatus = "rejected_malformed_or_missing_source";
+    moderationDecision = "reject_submission";
+  } else if (isLikelyPrivateOrAccountUrl) {
+    moderationStatus = "rejected_private_or_account_source";
+    moderationDecision = "reject_submission";
+  } else if (unsupportedSpamDomain || sourceFamilyDomainMismatch || !isOfficialDomain || !isSupportedFamily) {
+    moderationStatus = "rejected_policy_blocked_source";
+    moderationDecision = "reject_submission";
+  } else if (isLikelySyntheticFixtureUrl && /^rejected_/.test(sourceSubmissionStatus)) {
+    moderationStatus = "rejected_policy_blocked_source";
+    moderationDecision = "reject_submission";
+  } else if ((repeatedSpamFlags || suspiciousNotes) && (highRecentRejectedCount || highOverallRejectionRatio || lowTrustSubmitter)) {
+    moderationStatus = "rejected_abuse_or_spam_risk";
+    moderationDecision = "reject_submission";
+  } else if (repeatedDuplicateSubmissions || incompatibleLocalityDuplicates) {
+    moderationStatus = "hold_for_duplicate_review";
+    moderationDecision = "hold_duplicate_review";
+  } else if (lowTrustSubmitter || highRecentRejectedCount || highOverallRejectionRatio || tooManyRecentSubmissions) {
+    moderationStatus = "hold_for_trust_review";
+    moderationDecision = "hold_trust_review";
+  } else if (
+    manualConfirmationStatus === "requires_manual_review"
+    || sourceSubmissionStatus === "requires_manual_review"
+    || triageDecision === "queue_for_manual_review"
+    || triageDecision === "hold_for_store_context"
+    || triageDecision === "hold_for_locality_context"
+  ) {
+    moderationStatus = "hold_for_manual_review";
+    moderationDecision = "hold_manual_review";
+  } else if (
+    manualConfirmationStatus === "confirmed_for_future_diagnostics"
+    && sourceSubmissionStatus === "accepted_for_future_diagnostics_queue"
+    && isPolicyAllowedUrl
+    && !localitySignals.locality_context_missing_for_local_source
+  ) {
+    moderationStatus = "allowed_for_queue_admission";
+    moderationDecision = "allow_queue_admission";
+  }
+
+  if (escalationReasons.length > 0 && moderationDecision !== "reject_submission") {
+    moderationDecision = "escalate_reviewer_attention";
+  }
+
+  const allowedToContinueToQueue = moderationStatus === "allowed_for_queue_admission";
+  const requiresManualReview = moderationStatus === "hold_for_manual_review";
+  const requiresTrustReview = moderationStatus === "hold_for_trust_review";
+  const requiresDuplicateReview = moderationStatus === "hold_for_duplicate_review";
+  const rejectedForAbuseOrPolicy = moderationStatus.startsWith("rejected_");
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    submitted_source_url: submittedSourceUrl || null,
+    source_domain: sourceDomain,
+    source_family: sourceFamily,
+    moderation_status: moderationStatus,
+    moderation_decision: moderationDecision,
+    allowed_to_continue_to_queue: allowedToContinueToQueue,
+    requires_manual_review: requiresManualReview,
+    requires_trust_review: requiresTrustReview,
+    requires_duplicate_review: requiresDuplicateReview,
+    rejected_for_abuse_or_policy: rejectedForAbuseOrPolicy,
+    abuse_signals: abuseSignals,
+    duplicate_signals: duplicateSignals,
+    trust_signals: trustSignals,
+    policy_signals: policySignals,
+    locality_signals: localitySignals,
+    escalation_reasons: Array.from(new Set(escalationReasons)),
+    rejection_reasons: Array.from(new Set(rejectionReasons)),
+    warnings: Array.from(new Set(warnings)),
+    required_before_queue_admission: Array.from(new Set(requiredBeforeQueueAdmission)),
+    diagnostics: {
+      source_submission_status: sourceSubmissionStatus,
+      triage_decision: triageDecision,
+      manual_confirmation_status: manualConfirmationStatus,
+      source_url_classification: sourceUrlClassification,
+      submitted_by_user_id: submittedByUserId,
+      submitted_at: submittedAt,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_api_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_api: false,
+    would_call_ai: false,
+    would_set_cookies: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
