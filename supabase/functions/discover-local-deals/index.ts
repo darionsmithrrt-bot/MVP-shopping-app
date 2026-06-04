@@ -6520,6 +6520,288 @@ function confirmShelfProofManualSourceUrlForContract(sourceInput, context) {
     would_return_public_cards: false,
   };
 }
+
+function triageShelfProofUserSubmittedSourceUrlForContract(submissionInput, manualConfirmationResult, context) {
+  const input = (submissionInput && typeof submissionInput === "object") ? submissionInput : {};
+  const manual = (manualConfirmationResult && typeof manualConfirmationResult === "object") ? manualConfirmationResult : {};
+  const ctx = (context && typeof context === "object") ? context : {};
+
+  const sourceUrlRaw = normalizePlannerLabel(input.submitted_source_url || manual.source_url || "");
+  const sourceName = normalizePlannerLabel(input.submitted_source_name || "") || null;
+  const sourceType = normalizePlannerLabel(input.submitted_source_type || "").toLowerCase() || null;
+  const merchantName = normalizePlannerLabel(input.merchant_name || "") || null;
+  const storeName = normalizePlannerLabel(input.store_name || "") || null;
+  const storeId = normalizePlannerLabel(input.store_id || "") || null;
+  const storeAddress = normalizePlannerLabel(input.store_address || "") || null;
+  const city = normalizePlannerLabel(input.city || "") || null;
+  const state = normalizePlannerLabel(input.state || "") || null;
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+  const latitude = Number.isFinite(Number(input.latitude)) ? Number(input.latitude) : null;
+  const longitude = Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : null;
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_") || null;
+  const expectedSourcePurpose = normalizePlannerLabel(input.expected_source_purpose || "").toLowerCase() || null;
+  const submittedByUserId = normalizePlannerLabel(input.submitted_by_user_id || "") || null;
+  const submittedAt = normalizePlannerLabel(input.submitted_at || "") || null;
+  const submitterTrustLevel = normalizePlannerLabel(input.submitter_trust_level || "unknown").toLowerCase();
+  const previousAcceptedCount = Number.isFinite(Number(input.submitter_previous_accepted_count))
+    ? Math.max(0, Number(input.submitter_previous_accepted_count))
+    : 0;
+  const previousRejectedCount = Number.isFinite(Number(input.submitter_previous_rejected_count))
+    ? Math.max(0, Number(input.submitter_previous_rejected_count))
+    : 0;
+  const recentSubmissionCount = Number.isFinite(Number(input.submitter_recent_submission_count))
+    ? Math.max(0, Number(input.submitter_recent_submission_count))
+    : 0;
+
+  const supportedFamilies = ["kta", "market_basket", "heb", "safeway", "unknown"];
+  const officialDomains = ["ktasuperstores.com", "marketbasket.com", "heb.com", "safeway.com", "local.safeway.com"];
+
+  let malformedOrMissingUrl = false;
+  let parsedHostname = "";
+  let parsedPathname = "";
+  if (!sourceUrlRaw) {
+    malformedOrMissingUrl = true;
+  } else {
+    try {
+      const parsed = new URL(sourceUrlRaw);
+      parsedHostname = normalizePlannerLabel(parsed.hostname || "").toLowerCase().replace(/^www\./, "");
+      parsedPathname = normalizePlannerLabel(parsed.pathname || "").toLowerCase() || "/";
+      if (!["http:", "https:"].includes(normalizePlannerLabel(parsed.protocol || "").toLowerCase())) {
+        malformedOrMissingUrl = true;
+      }
+    } catch {
+      malformedOrMissingUrl = true;
+    }
+  }
+
+  const sourceDomain = normalizePlannerLabel(input.source_domain || manual.source_domain || parsedHostname || "").toLowerCase().replace(/^www\./, "") || null;
+  const sourcePath = parsedPathname || "";
+
+  const sourceFamily = (() => {
+    const explicit = normalizePlannerLabel(input.submitted_source_family || manual.source_family || "").toLowerCase();
+    if (supportedFamilies.includes(explicit)) return explicit;
+    const sourceText = `${sourceDomain || ""} ${sourceName || ""} ${merchantName || ""}`.toLowerCase();
+    if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
+    if (/market\s*basket|marketbasket/.test(sourceText)) return "market_basket";
+    if (/\bheb\b|h-e-b/.test(sourceText)) return "heb";
+    if (/safeway/.test(sourceText)) return "safeway";
+    return "unknown";
+  })();
+
+  const manualConfirmationStatus = normalizePlannerLabel(
+    input.manual_confirmation_status || manual.confirmation_status || "unknown_confirmation_state",
+  ).toLowerCase();
+  const sourceUrlClassification = normalizePlannerLabel(
+    input.source_url_classification || manual.source_url_classification || "unknown_url_shape",
+  ).toLowerCase();
+  const manualBlockReasons = Array.isArray(manual.block_reasons) ? manual.block_reasons : [];
+  const manualWarnings = Array.isArray(manual.warnings) ? manual.warnings : [];
+
+  const isOfficialDomain = input.is_official_domain === true || manual.is_official_domain === true
+    || (sourceDomain ? officialDomains.some((domain) => sourceDomain === domain || sourceDomain.endsWith(`.${domain}`)) : false);
+  const isSupportedFamily = input.is_supported_family === true || manual.is_supported_family === true || supportedFamilies.includes(sourceFamily);
+  const isPolicyAllowedUrl = input.is_policy_allowed_url === true || manual.is_policy_allowed_url === true;
+  const isLikelySyntheticFixtureUrl = input.is_likely_synthetic_fixture_url === true || manual.is_likely_synthetic_fixture_url === true;
+  const isLikelyPrivateOrAccountUrl = input.is_likely_private_or_account_url === true
+    || manual.is_likely_private_or_account_url === true
+    || /\b(login|sign-?in|account|profile|checkout|receipt|inbox|cart|order-history|orders|my-account|myaccount|auth)\b/i.test(`${sourcePath} ${sourceUrlRaw}`);
+
+  const hasRequiredLocalityContext = input.has_required_locality_context === true
+    || manual.has_required_locality_context === true
+    || Boolean(city && state && Number.isFinite(radiusMiles));
+  const hasRequiredStoreContext = input.has_required_store_context === true
+    || manual.has_required_store_context === true
+    || Boolean(storeName && (storeId || storeAddress));
+
+  const localityNeedsItemIntent = /item|deal|offers/.test(expectedSourcePurpose || "") || /\/deals\//.test(sourcePath || "");
+  const localityContextComplete = hasRequiredLocalityContext
+    && Boolean(storeName || merchantName)
+    && (!localityNeedsItemIntent || Boolean(itemIntentKey));
+
+  const unsupportedOrSpamDomain = sourceDomain
+    ? /coupon|coupons|promo|dealz|cashback|rebate/.test(sourceDomain) && !isOfficialDomain
+    : false;
+  const suspiciousNotes = /free\s*money|promo\s*code|login\s*required|gift\s*card|instant\s*cash/i.test(
+    `${normalizePlannerLabel(input.user_notes || "")} ${Array.isArray(ctx.notes) ? ctx.notes.join(" ") : ""}`,
+  );
+
+  const submissionTotalHistory = previousAcceptedCount + previousRejectedCount;
+  const highPriorRejectionRatio = submissionTotalHistory >= 4 && (previousRejectedCount / submissionTotalHistory) >= 0.75;
+  const tooManyRecentSubmissions = recentSubmissionCount >= 12;
+  const lowTrustSubmitter = ["low", "unknown", "untrusted", "new"].includes(submitterTrustLevel);
+
+  const requiresStoreContext = sourceFamily === "heb" || sourceFamily === "safeway" || /local\.|store|weeklyad\//.test(`${sourceDomain || ""} ${sourcePath || ""}`);
+  const requiresLocalityContext = requiresStoreContext || sourceFamily !== "unknown";
+  const requiresSourceFamilyMapping = sourceFamily === "unknown";
+
+  const warnings = Array.from(new Set([
+    ...(Array.isArray(input.warnings) ? input.warnings : []),
+    ...manualWarnings,
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const abuseSignals = {
+    too_many_recent_submissions: tooManyRecentSubmissions,
+    high_prior_rejection_ratio: highPriorRejectionRatio,
+    low_trust_submitter: lowTrustSubmitter,
+    unsupported_or_spam_domain: unsupportedOrSpamDomain,
+    suspicious_notes_pattern: suspiciousNotes,
+  };
+
+  const localitySignals = {
+    has_required_locality_context: hasRequiredLocalityContext,
+    has_required_store_context: hasRequiredStoreContext,
+    locality_context_complete: localityContextComplete,
+    requires_store_context: requiresStoreContext,
+    requires_locality_context: requiresLocalityContext,
+    missing_item_intent_for_item_purpose: localityNeedsItemIntent && !itemIntentKey,
+  };
+
+  const trustSignals = {
+    submitter_trust_level: submitterTrustLevel,
+    submitter_previous_accepted_count: previousAcceptedCount,
+    submitter_previous_rejected_count: previousRejectedCount,
+    submitter_recent_submission_count: recentSubmissionCount,
+    high_prior_rejection_ratio: highPriorRejectionRatio,
+    low_trust_submitter: lowTrustSubmitter,
+  };
+
+  const rejectionReasons = [];
+  const requiredBeforeQueue = [];
+
+  if (malformedOrMissingUrl) rejectionReasons.push("malformed_or_missing_url");
+  if (isLikelyPrivateOrAccountUrl) rejectionReasons.push("private_or_account_url");
+  if (!isOfficialDomain || unsupportedOrSpamDomain) rejectionReasons.push("unsupported_domain");
+  if (isLikelySyntheticFixtureUrl) rejectionReasons.push("synthetic_fixture_url");
+  if (!isSupportedFamily) rejectionReasons.push("unsupported_source_family");
+  if ((requiresStoreContext && !hasRequiredStoreContext) || (requiresLocalityContext && !localityContextComplete)) {
+    rejectionReasons.push("missing_locality_or_store_context");
+  }
+  if (/^rejected_/.test(manualConfirmationStatus) || manualConfirmationStatus === "unknown_confirmation_state") {
+    rejectionReasons.push("manual_confirmation_failed");
+  }
+  if ((tooManyRecentSubmissions && highPriorRejectionRatio) || suspiciousNotes) {
+    rejectionReasons.push("spam_or_abuse_risk");
+  }
+  if (!isPolicyAllowedUrl && !/^rejected_/.test(manualConfirmationStatus)) {
+    warnings.push("manual_policy_allowance_not_confirmed");
+  }
+
+  if (requiresSourceFamilyMapping) requiredBeforeQueue.push("map_source_family_to_supported_registry");
+  if (requiresStoreContext && !hasRequiredStoreContext) requiredBeforeQueue.push("complete_store_context_contract");
+  if (requiresLocalityContext && !localityContextComplete) requiredBeforeQueue.push("complete_locality_context_contract");
+  if (lowTrustSubmitter || highPriorRejectionRatio || tooManyRecentSubmissions) requiredBeforeQueue.push("submitter_trust_review_required");
+  requiredBeforeQueue.push("user_submitted_source_contract_only_no_network_execution");
+
+  let submissionStatus = "unknown_submission_state";
+  let triageDecision = "queue_for_manual_review";
+
+  if (rejectionReasons.includes("malformed_or_missing_url")) {
+    submissionStatus = "rejected_malformed_or_missing_url";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("private_or_account_url")) {
+    submissionStatus = "rejected_private_or_account_url";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("unsupported_domain")) {
+    submissionStatus = "rejected_unsupported_domain";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("synthetic_fixture_url")) {
+    submissionStatus = "rejected_synthetic_fixture_url";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("manual_confirmation_failed")) {
+    submissionStatus = "rejected_manual_confirmation_failed";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("spam_or_abuse_risk") && (tooManyRecentSubmissions || highPriorRejectionRatio)) {
+    submissionStatus = "rejected_spam_or_abuse_risk";
+    triageDecision = "reject_submission";
+  } else if (rejectionReasons.includes("missing_locality_or_store_context")) {
+    if (requiresStoreContext && !hasRequiredStoreContext) {
+      submissionStatus = "requires_manual_review";
+      triageDecision = "hold_for_store_context";
+    } else {
+      submissionStatus = "rejected_missing_locality_context";
+      triageDecision = "hold_for_locality_context";
+    }
+  } else if (requiresSourceFamilyMapping) {
+    submissionStatus = "requires_manual_review";
+    triageDecision = "hold_for_source_family_mapping";
+  } else if (lowTrustSubmitter || highPriorRejectionRatio || tooManyRecentSubmissions || suspiciousNotes) {
+    submissionStatus = "requires_manual_review";
+    triageDecision = "hold_for_trust_review";
+  } else if (manualConfirmationStatus === "requires_manual_review") {
+    submissionStatus = "requires_manual_review";
+    triageDecision = "queue_for_manual_review";
+  } else if (manualConfirmationStatus === "confirmed_for_future_diagnostics" && isPolicyAllowedUrl && isOfficialDomain) {
+    submissionStatus = "accepted_for_future_diagnostics_queue";
+    triageDecision = "queue_for_future_readability_probe";
+  }
+
+  const acceptedForFutureDiagnosticsQueue = submissionStatus === "accepted_for_future_diagnostics_queue";
+  const requiresManualReview = submissionStatus === "requires_manual_review";
+  const rejectedSubmission = /^rejected_/.test(submissionStatus);
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    submitted_source_url: sourceUrlRaw || null,
+    source_family: sourceFamily,
+    source_domain: sourceDomain,
+    submission_status: submissionStatus,
+    triage_decision: triageDecision,
+    accepted_for_future_diagnostics_queue: acceptedForFutureDiagnosticsQueue,
+    requires_manual_review: requiresManualReview,
+    rejected_submission: rejectedSubmission,
+    rejection_reasons: Array.from(new Set(rejectionReasons)),
+    warnings: Array.from(new Set(warnings)),
+    abuse_signals: abuseSignals,
+    locality_signals: localitySignals,
+    trust_signals: trustSignals,
+    required_before_queue: Array.from(new Set(requiredBeforeQueue)),
+    allowed_for_future_readability_probe: acceptedForFutureDiagnosticsQueue,
+    allowed_for_future_registry_classification: acceptedForFutureDiagnosticsQueue,
+    allowed_for_future_parser_attempt: acceptedForFutureDiagnosticsQueue && !requiresStoreContext,
+    allowed_for_future_api_discovery_planning: acceptedForFutureDiagnosticsQueue,
+    allowed_for_public_output: false,
+    diagnostics: {
+      submitted_source_name: sourceName,
+      submitted_source_type: sourceType,
+      submitted_by_user_id: submittedByUserId,
+      submitted_at: submittedAt,
+      merchant_name: merchantName,
+      store_name: storeName,
+      store_id: storeId,
+      store_address: storeAddress,
+      city,
+      state,
+      latitude,
+      longitude,
+      radius_miles: radiusMiles,
+      item_intent_key: itemIntentKey,
+      expected_source_purpose: expectedSourcePurpose,
+      manual_confirmation_status: manualConfirmationStatus,
+      source_url_classification: sourceUrlClassification,
+      is_policy_allowed_url: isPolicyAllowedUrl,
+      manual_block_reasons: Array.from(new Set(manualBlockReasons.map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean))),
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_api_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_api: false,
+    would_call_ai: false,
+    would_set_cookies: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
