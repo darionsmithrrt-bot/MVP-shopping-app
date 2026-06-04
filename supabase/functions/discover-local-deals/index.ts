@@ -5286,6 +5286,335 @@ function classifyShelfProofSourceRegistryStrategyForContract(sourceInput, readab
     would_return_public_cards: false,
   };
 }
+
+function buildShelfProofJsStoreSelectorStrategyForContract(sourceInput, registryResult, readabilityResult) {
+  const input = (sourceInput && typeof sourceInput === "object") ? sourceInput : {};
+  const registry = (registryResult && typeof registryResult === "object") ? registryResult : {};
+  const readability = (readabilityResult && typeof readabilityResult === "object") ? readabilityResult : {};
+
+  const sourceUrl = normalizePlannerLabel(input.source_url || registry.source_url || readability.source_url || "") || null;
+  const sourceDomain = normalizePlannerLabel(input.source_domain || registry.source_domain || readability.source_domain || "").toLowerCase() || null;
+  const sourceName = normalizePlannerLabel(input.source_name || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(input.source_type || "").toLowerCase();
+  const merchantName = normalizePlannerLabel(input.merchant_name || "").toLowerCase();
+  const storeName = normalizePlannerLabel(input.store_name || "").toLowerCase();
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_");
+  const locationName = normalizePlannerLabel(input.locationName || input.location_name || "");
+  const city = normalizePlannerLabel(input.city || "");
+  const state = normalizePlannerLabel(input.state || "");
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+
+  const readabilityClass = normalizePlannerLabel(
+    input.readability_class
+      || readability.readability_class
+      || registry.readability_class
+      || "unknown_unusable",
+  ).toLowerCase();
+
+  const registryClassification = normalizePlannerLabel(
+    input.registry_classification
+      || registry.registry_classification
+      || "registry_unknown",
+  ).toLowerCase();
+
+  const recommendedStrategy = normalizePlannerLabel(
+    input.recommended_strategy
+      || registry.recommended_strategy
+      || readability.recommended_strategy
+      || "",
+  ).toLowerCase();
+
+  const likelyJsShell = input.likely_js_shell === true || readability.likely_js_shell === true;
+  const likelyStoreSelectorRequired = input.likely_store_selector_required === true || readability.likely_store_selector_required === true;
+  const likelyApiBacked = input.likely_api_backed === true || readability.likely_api_backed === true;
+  const likelyLoginOrAccountRequired = input.likely_login_or_account_required === true || readability.likely_login_or_account_required === true;
+  const likelyPrivateOrBlocked = input.likely_private_or_blocked === true || readability.likely_private_or_blocked === true;
+  const likelyIframeOrEmbeddedAd = input.likely_iframe_or_embedded_ad === true || readability.likely_iframe_or_embedded_ad === true;
+  const likelyPdfOrImageAd = input.likely_pdf_or_image_ad === true || readability.likely_pdf_or_image_ad === true;
+
+  const inputBlockReasons = [
+    ...(Array.isArray(input.block_reasons) ? input.block_reasons : []),
+    ...(Array.isArray(registry.block_reasons) ? registry.block_reasons : []),
+    ...(Array.isArray(readability.blocker_reasons) ? readability.blocker_reasons : []),
+  ]
+    .map((value) => normalizePlannerLabel(value).toLowerCase())
+    .filter(Boolean);
+
+  const inputWarnings = [
+    ...(Array.isArray(input.warnings) ? input.warnings : []),
+    ...(Array.isArray(registry.warnings) ? registry.warnings : []),
+    ...(Array.isArray(readability.warnings) ? readability.warnings : []),
+  ]
+    .map((value) => normalizePlannerLabel(value).toLowerCase())
+    .filter(Boolean);
+
+  const priorRequirements = [
+    ...(Array.isArray(input.required_before_next_probe) ? input.required_before_next_probe : []),
+    ...(Array.isArray(registry.required_before_next_probe) ? registry.required_before_next_probe : []),
+  ]
+    .map((value) => normalizePlannerLabel(value).toLowerCase())
+    .filter(Boolean);
+
+  const resolvedSourceFamily = (() => {
+    const explicitFamily = normalizePlannerLabel(input.source_family || registry.source_family || "").toLowerCase();
+    if (["kta", "market_basket", "heb", "safeway", "unknown"].includes(explicitFamily)) {
+      return explicitFamily;
+    }
+    const sourceText = `${sourceDomain || ""} ${sourceName} ${merchantName} ${storeName}`;
+    if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
+    if (/market\s*basket|marketbasket/.test(sourceText)) return "market_basket";
+    if (/\bheb\b|h-e-b/.test(sourceText)) return "heb";
+    if (/safeway/.test(sourceText)) return "safeway";
+    return "unknown";
+  })();
+
+  const hasStoreContext = Boolean(storeName || locationName || city || state);
+  const hasLocationContext = Boolean(locationName || (city && state));
+  const hasIdentityContext = Boolean(sourceUrl || sourceDomain);
+
+  const requiredStoreContext = [];
+  const requiredLocationContext = [];
+  const requiredCookieOrSessionContext = [];
+  const requiredUserConsentOrManualReview = [];
+  const missingPrerequisites = [];
+  const blockReasons = Array.from(new Set(inputBlockReasons));
+  const warnings = Array.from(new Set(inputWarnings));
+
+  let strategyMode = "unknown_strategy_not_ready";
+  let strategyStatus = "planning_required";
+  let recommendedNextAction = "manual_source_confirmation_required";
+
+  let jsStrategyRequired = false;
+  let storeSelectorStrategyRequired = false;
+  let apiEndpointResearchRequired = false;
+  let manualSourceConfirmationRequired = false;
+  let sourceShouldBeExcluded = false;
+
+  let allowedForFutureJsRenderProbe = false;
+  let allowedForFutureStoreSelectorProbe = false;
+  let allowedForFutureApiDiscovery = false;
+  let allowedForSimpleGetRetry = false;
+  let allowedForStaticParser = false;
+
+  const markManualRequired = () => {
+    manualSourceConfirmationRequired = true;
+    requiredUserConsentOrManualReview.push("confirm_official_source_url_and_source_family");
+    if (!hasIdentityContext) {
+      missingPrerequisites.push("official_source_url_or_domain_missing");
+    }
+  };
+
+  if (
+    readabilityClass === "blocked_or_private"
+    || readabilityClass === "login_or_account_required"
+    || likelyPrivateOrBlocked
+    || likelyLoginOrAccountRequired
+    || recommendedStrategy === "exclude_blocked_or_private"
+    || recommendedStrategy === "do_not_probe_again_simple_get"
+  ) {
+    strategyMode = "exclude_private_or_blocked_source";
+    strategyStatus = "blocked";
+    recommendedNextAction = "exclude_source_from_future_probe_plans";
+    sourceShouldBeExcluded = true;
+    manualSourceConfirmationRequired = false;
+    blockReasons.push("private_or_blocked_source_not_eligible_for_strategy_design");
+    requiredUserConsentOrManualReview.push("manual_policy_review_before_any_reconsideration");
+  } else if (readabilityClass === "static_readable_html" || recommendedStrategy === "attempt_static_parser") {
+    strategyMode = "static_parser_already_preferred";
+    strategyStatus = "ready_for_static_parser_contract";
+    recommendedNextAction = "keep_static_parser_path";
+    allowedForStaticParser = true;
+    allowedForSimpleGetRetry = true;
+  } else if (readabilityClass === "api_backed_candidate" || likelyApiBacked || recommendedStrategy === "api_endpoint_research_required") {
+    strategyMode = "api_endpoint_research_required";
+    strategyStatus = "prerequisites_pending";
+    recommendedNextAction = "design_api_endpoint_research_contract_only";
+    apiEndpointResearchRequired = true;
+    allowedForFutureApiDiscovery = true;
+    requiredCookieOrSessionContext.push("define_api_auth_cookie_or_session_policy");
+    requiredUserConsentOrManualReview.push("manual_review_required_before_api_discovery");
+    if (!hasIdentityContext) {
+      missingPrerequisites.push("official_source_url_or_domain_missing");
+    }
+    if (!hasLocationContext) {
+      requiredLocationContext.push("city_and_state_or_location_name_required");
+      missingPrerequisites.push("location_context_missing");
+    }
+  } else if (
+    readabilityClass === "store_selector_required"
+    || recommendedStrategy === "store_selector_strategy_required"
+    || likelyStoreSelectorRequired
+  ) {
+    strategyMode = "store_selector_strategy_design_required";
+    strategyStatus = "prerequisites_pending";
+    recommendedNextAction = "design_store_selector_context_contract_only";
+    storeSelectorStrategyRequired = true;
+    requiredStoreContext.push("store_identifier_or_store_slug_required");
+    requiredStoreContext.push("store_selection_flow_contract_required");
+    requiredLocationContext.push("location_context_required_for_store_selection");
+    requiredCookieOrSessionContext.push("define_store_cookie_or_session_contract");
+    requiredUserConsentOrManualReview.push("manual_review_required_before_store_selector_probe");
+    if (!hasStoreContext) {
+      missingPrerequisites.push("store_context_missing");
+    }
+    if (!hasLocationContext) {
+      missingPrerequisites.push("location_context_missing");
+    }
+    if (!hasIdentityContext) {
+      missingPrerequisites.push("official_source_url_or_domain_missing");
+    }
+  } else if (
+    readabilityClass === "thin_html_shell"
+    || readabilityClass === "js_app_shell"
+    || likelyJsShell
+    || recommendedStrategy === "js_render_strategy_required"
+  ) {
+    const needsStoreSelector = resolvedSourceFamily === "safeway" || likelyStoreSelectorRequired;
+    strategyMode = needsStoreSelector
+      ? "js_and_store_selector_strategy_required"
+      : "js_render_strategy_design_required";
+    strategyStatus = "prerequisites_pending";
+    recommendedNextAction = needsStoreSelector
+      ? "design_js_and_store_selector_contract_only"
+      : "design_js_render_contract_only";
+    jsStrategyRequired = true;
+    requiredCookieOrSessionContext.push("define_render_session_cookie_contract");
+    requiredUserConsentOrManualReview.push("manual_review_required_before_js_render_probe");
+    if (needsStoreSelector) {
+      storeSelectorStrategyRequired = true;
+      requiredStoreContext.push("store_identifier_or_store_slug_required");
+      requiredLocationContext.push("location_context_required_for_store_selection");
+      requiredCookieOrSessionContext.push("define_store_selection_cookie_or_session_contract");
+    }
+    if (!hasIdentityContext) {
+      missingPrerequisites.push("official_source_url_or_domain_missing");
+    }
+    if (!hasLocationContext && (needsStoreSelector || resolvedSourceFamily === "heb")) {
+      missingPrerequisites.push("location_context_missing");
+    }
+  } else if (readabilityClass === "unknown_unusable") {
+    if (likelyStoreSelectorRequired || likelyJsShell) {
+      strategyMode = "manual_source_confirmation_required";
+      strategyStatus = "awaiting_confirmation";
+      recommendedNextAction = "confirm_source_then_design_js_store_selector_contract";
+      markManualRequired();
+      if (likelyJsShell) jsStrategyRequired = true;
+      if (likelyStoreSelectorRequired) storeSelectorStrategyRequired = true;
+      requiredUserConsentOrManualReview.push("unknown_source_requires_manual_confirmation_first");
+    } else {
+      strategyMode = "unknown_strategy_not_ready";
+      strategyStatus = "not_ready";
+      recommendedNextAction = "manual_source_confirmation_required";
+      markManualRequired();
+    }
+  } else if (likelyIframeOrEmbeddedAd || likelyPdfOrImageAd) {
+    strategyMode = "manual_source_confirmation_required";
+    strategyStatus = "awaiting_confirmation";
+    recommendedNextAction = "manual_review_for_non_js_non_store_selector_surface";
+    markManualRequired();
+    warnings.push("surface_is_iframe_or_pdf_image_not_js_store_selector");
+  } else {
+    strategyMode = "manual_source_confirmation_required";
+    strategyStatus = "awaiting_confirmation";
+    recommendedNextAction = "manual_source_confirmation_required";
+    markManualRequired();
+  }
+
+  if (resolvedSourceFamily === "heb" && (strategyMode === "js_render_strategy_design_required" || strategyMode === "js_and_store_selector_strategy_required")) {
+    warnings.push("heb_shell_pattern_requires_js_or_store_context_design");
+  }
+  if (resolvedSourceFamily === "safeway" && (strategyMode === "store_selector_strategy_design_required" || strategyMode === "js_and_store_selector_strategy_required")) {
+    warnings.push("safeway_store_selector_pattern_requires_store_context_design");
+  }
+  if (resolvedSourceFamily === "kta" && strategyMode === "exclude_private_or_blocked_source") {
+    blockReasons.push("kta_blocked_private_pattern_excluded");
+  }
+  if (resolvedSourceFamily === "market_basket" && strategyMode === "exclude_private_or_blocked_source") {
+    blockReasons.push("market_basket_blocked_private_pattern_excluded");
+  }
+
+  const mergedMissingPrerequisites = Array.from(new Set([
+    ...missingPrerequisites,
+    ...priorRequirements.filter((item) => /missing|required|confirm|define|context/.test(item)),
+  ]));
+
+  const prerequisitesMet = mergedMissingPrerequisites.length === 0 && sourceShouldBeExcluded === false;
+
+  if (jsStrategyRequired && prerequisitesMet && !sourceShouldBeExcluded) {
+    allowedForFutureJsRenderProbe = true;
+  }
+  if (storeSelectorStrategyRequired && prerequisitesMet && !sourceShouldBeExcluded) {
+    allowedForFutureStoreSelectorProbe = true;
+  }
+  if (apiEndpointResearchRequired && prerequisitesMet && !sourceShouldBeExcluded) {
+    allowedForFutureApiDiscovery = true;
+  }
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    source_family: resolvedSourceFamily,
+    source_domain: sourceDomain,
+    source_url: sourceUrl,
+    strategy_mode: strategyMode,
+    strategy_status: strategyStatus,
+    recommended_next_action: recommendedNextAction,
+    js_strategy_required: jsStrategyRequired,
+    store_selector_strategy_required: storeSelectorStrategyRequired,
+    api_endpoint_research_required: apiEndpointResearchRequired,
+    manual_source_confirmation_required: manualSourceConfirmationRequired,
+    source_should_be_excluded: sourceShouldBeExcluded,
+    prerequisites_met: prerequisitesMet,
+    missing_prerequisites: mergedMissingPrerequisites,
+    allowed_for_future_js_render_probe: allowedForFutureJsRenderProbe,
+    allowed_for_future_store_selector_probe: allowedForFutureStoreSelectorProbe,
+    allowed_for_future_api_discovery: allowedForFutureApiDiscovery,
+    allowed_for_simple_get_retry: allowedForSimpleGetRetry,
+    allowed_for_static_parser: allowedForStaticParser,
+    required_store_context: Array.from(new Set(requiredStoreContext)),
+    required_location_context: Array.from(new Set(requiredLocationContext)),
+    required_cookie_or_session_context: Array.from(new Set(requiredCookieOrSessionContext)),
+    required_user_consent_or_manual_review: Array.from(new Set(requiredUserConsentOrManualReview)),
+    block_reasons: Array.from(new Set(blockReasons)),
+    warnings: Array.from(new Set(warnings)),
+    diagnostics: {
+      source_name: sourceName || null,
+      source_type: sourceType || null,
+      merchant_name: merchantName || null,
+      store_name: storeName || null,
+      item_intent_key: itemIntentKey || null,
+      location_name: locationName || null,
+      city: city || null,
+      state: state || null,
+      radius_miles: Number.isFinite(radiusMiles) ? radiusMiles : null,
+      readability_class: readabilityClass || null,
+      registry_classification: registryClassification || null,
+      recommended_strategy: recommendedStrategy || null,
+      likely_js_shell: likelyJsShell,
+      likely_store_selector_required: likelyStoreSelectorRequired,
+      likely_api_backed: likelyApiBacked,
+      likely_login_or_account_required: likelyLoginOrAccountRequired,
+      likely_private_or_blocked: likelyPrivateOrBlocked,
+      likely_iframe_or_embedded_ad: likelyIframeOrEmbeddedAd,
+      likely_pdf_or_image_ad: likelyPdfOrImageAd,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_render_js: false,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
