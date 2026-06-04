@@ -2992,6 +2992,252 @@ function normalizeShelfProofFirstRunDealCandidateForContract(candidate, context)
     evidence_reason: evidenceReason || null,
   };
 }
+
+function evaluateShelfProofAppIdentifiedPublicOutputGate(normalizedCandidate, context) {
+  const candidate = (normalizedCandidate && typeof normalizedCandidate === "object") ? normalizedCandidate : {};
+  const inputContext = (context && typeof context === "object") ? context : {};
+
+  const warnings = [];
+
+  const feedContext = normalizePlannerLabel(inputContext.feedContext || "public_home") || "public_home";
+  const viewerLatitude = Number.isFinite(Number(inputContext.viewerLatitude)) ? Number(inputContext.viewerLatitude) : null;
+  const viewerLongitude = Number.isFinite(Number(inputContext.viewerLongitude)) ? Number(inputContext.viewerLongitude) : null;
+  const locationName = normalizePlannerLabel(inputContext.locationName || "");
+
+  const contextRadiusMiles = Number.isFinite(Number(inputContext.radiusMiles))
+    ? Number(inputContext.radiusMiles)
+    : Number.isFinite(Number(inputContext.radius_miles))
+      ? Number(inputContext.radius_miles)
+      : null;
+
+  const nowIso = (() => {
+    const nowValue = inputContext.now;
+    if (typeof nowValue === "string" && nowValue.trim()) {
+      const parsed = new Date(nowValue);
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+      warnings.push("context_now_invalid_iso_string");
+    }
+    return new Date(0).toISOString();
+  })();
+
+  const itemIntentKey = normalizePlannerLabel(candidate.item_intent_key || "")
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const intentEntry = SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP.get(itemIntentKey) || null;
+
+  const sourceUrl = normalizePlannerLabel(candidate.source_url || "");
+  let sourceUrlHttpOk = false;
+  let sourceUrlPrivatePath = false;
+  if (sourceUrl) {
+    try {
+      const parsed = new URL(sourceUrl);
+      const protocol = normalizePlannerLabel(parsed.protocol).toLowerCase();
+      sourceUrlHttpOk = protocol === "http:" || protocol === "https:";
+      const privatePattern = /\b(email|inbox|account|login|log-in|signin|sign-in|receipt|profile|checkout)\b/i;
+      const urlText = `${parsed.hostname || ""} ${parsed.pathname || ""} ${parsed.search || ""}`;
+      sourceUrlPrivatePath = privatePattern.test(urlText);
+    } catch {
+      sourceUrlHttpOk = false;
+    }
+  }
+
+  const merchantAnchor = normalizePlannerLabel(candidate.merchant_name || "");
+
+  const productName = normalizePlannerLabel(candidate.product_name || "");
+  const displayTitle = normalizePlannerLabel(candidate.display_title || "");
+  const evidenceReason = normalizePlannerLabel(candidate.evidence_reason || "");
+  const intentText = `${productName} ${displayTitle} ${evidenceReason}`.toLowerCase();
+
+  const intentAliases = Array.isArray(intentEntry?.aliases)
+    ? intentEntry.aliases.map((alias) => normalizePlannerLabel(alias).toLowerCase()).filter(Boolean)
+    : [];
+  const intentKeyPhrase = itemIntentKey.replace(/_/g, " ");
+  const intentTextMatch = intentAliases.some((alias) => intentText.includes(alias))
+    || Boolean(itemIntentKey && intentText.includes(itemIntentKey))
+    || Boolean(intentKeyPhrase && intentText.includes(intentKeyPhrase));
+
+  const hasVerifiedPlaceOrAddress = Boolean(
+    normalizePlannerLabel(candidate.verified_place_name || "")
+      || normalizePlannerLabel(candidate.verified_address || ""),
+  );
+
+  const gateLatitude = (candidate.verified_latitude === null
+      || candidate.verified_latitude === undefined
+      || candidate.verified_latitude === "")
+    ? NaN
+    : Number(candidate.verified_latitude);
+  const gateLongitude = (candidate.verified_longitude === null
+      || candidate.verified_longitude === undefined
+      || candidate.verified_longitude === "")
+    ? NaN
+    : Number(candidate.verified_longitude);
+  const hasFiniteCoordinates = Number.isFinite(gateLatitude)
+    && Number.isFinite(gateLongitude);
+  const distanceMiles = Number(candidate.distance_miles);
+  const distanceFiniteAndNonNegative = Number.isFinite(distanceMiles) && distanceMiles >= 0;
+  const radiusVerified = candidate.radius_verified === true;
+  const withinSelectedRadius = Number.isFinite(contextRadiusMiles)
+    && distanceFiniteAndNonNegative
+    && distanceMiles <= Number(contextRadiusMiles);
+
+  const localRelevanceType = normalizePlannerLabel(candidate.local_relevance_type || "").toLowerCase();
+  const localUsefulnessTypes = new Set([
+    "in_radius_verified",
+    "nearby_verified",
+    "local_verified",
+    "store_local_verified",
+    "local_redeemable_verified",
+  ]);
+  const localUsefulnessPass = localUsefulnessTypes.has(localRelevanceType)
+    || localRelevanceType.includes("in_radius")
+    || localRelevanceType.includes("local_verified")
+    || localRelevanceType.includes("nearby_verified");
+
+  const normalizedEligibilityPass = candidate.eligible_for_public_output === true;
+
+  const gateResults = [
+    {
+      gate_key: "normalized_candidate_eligible_required",
+      required: true,
+      passed: normalizedEligibilityPass,
+      reason: normalizedEligibilityPass ? "ok" : "normalized_candidate_not_eligible",
+    },
+    {
+      gate_key: "source_url_http_https_required",
+      required: true,
+      passed: sourceUrlHttpOk,
+      reason: sourceUrlHttpOk ? "ok" : "invalid_or_missing_source_url",
+    },
+    {
+      gate_key: "source_url_not_private_required",
+      required: true,
+      passed: sourceUrlHttpOk && !sourceUrlPrivatePath,
+      reason: sourceUrlHttpOk && !sourceUrlPrivatePath ? "ok" : "source_url_private_or_account_scoped",
+    },
+    {
+      gate_key: "merchant_store_business_anchor_required",
+      required: true,
+      passed: Boolean(merchantAnchor),
+      reason: merchantAnchor ? "ok" : "merchant_anchor_missing",
+    },
+    {
+      gate_key: "known_item_intent_required",
+      required: true,
+      passed: Boolean(itemIntentKey && intentEntry),
+      reason: itemIntentKey && intentEntry ? "ok" : "unknown_item_intent_key",
+    },
+    {
+      gate_key: "item_intent_match_required",
+      required: true,
+      passed: intentTextMatch,
+      reason: intentTextMatch ? "ok" : "item_intent_text_mismatch",
+    },
+    {
+      gate_key: "verified_redeemable_location_required",
+      required: true,
+      passed: hasVerifiedPlaceOrAddress,
+      reason: hasVerifiedPlaceOrAddress ? "ok" : "verified_place_or_address_missing",
+    },
+    {
+      gate_key: "verified_coordinates_required",
+      required: true,
+      passed: hasFiniteCoordinates,
+      reason: hasFiniteCoordinates ? "ok" : "verified_coordinates_missing",
+    },
+    {
+      gate_key: "distance_miles_required",
+      required: true,
+      passed: distanceFiniteAndNonNegative,
+      reason: distanceFiniteAndNonNegative ? "ok" : "distance_miles_invalid",
+    },
+    {
+      gate_key: "radius_verified_required",
+      required: true,
+      passed: radiusVerified,
+      reason: radiusVerified ? "ok" : "radius_not_verified",
+    },
+    {
+      gate_key: "distance_miles_within_radius_required",
+      required: true,
+      passed: withinSelectedRadius,
+      reason: withinSelectedRadius ? "ok" : "outside_selected_radius",
+    },
+    {
+      gate_key: "local_usefulness_required",
+      required: true,
+      passed: localUsefulnessPass,
+      reason: localUsefulnessPass ? "ok" : "local_usefulness_not_confirmed",
+    },
+  ];
+
+  if (!Number.isFinite(contextRadiusMiles)) {
+    warnings.push("selected_radius_missing_from_context");
+  }
+  if (!Number.isFinite(viewerLatitude) || !Number.isFinite(viewerLongitude)) {
+    warnings.push("viewer_coordinates_not_provided");
+  }
+  if (!locationName) {
+    warnings.push("location_name_not_provided");
+  }
+
+  const rejectReasons = gateResults
+    .filter((gate) => gate.required && !gate.passed)
+    .map((gate) => gate.gate_key);
+
+  const eligibleForPublicOutput = rejectReasons.length === 0;
+
+  const safePublicCandidate = eligibleForPublicOutput
+    ? {
+      schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+      item_intent_key: itemIntentKey || null,
+      display_title: displayTitle || productName || null,
+      product_name: productName || null,
+      merchant_name: merchantAnchor || null,
+      source_url: sourceUrl || null,
+      sale_price: normalizePlannerLabel(candidate.sale_price || "") || null,
+      regular_price: normalizePlannerLabel(candidate.regular_price || "") || null,
+      savings_text: normalizePlannerLabel(candidate.savings_text || "") || null,
+      sale_terms: normalizePlannerLabel(candidate.sale_terms || "") || null,
+      expiration_at: normalizePlannerLabel(candidate.expiration_at || "") || null,
+      verified_place_name: normalizePlannerLabel(candidate.verified_place_name || "") || null,
+      verified_address: normalizePlannerLabel(candidate.verified_address || "") || null,
+      verified_latitude: gateLatitude,
+      verified_longitude: gateLongitude,
+      distance_miles: distanceMiles,
+      radius_verified: radiusVerified,
+      local_relevance_type: localRelevanceType || null,
+      confidence_score: Number.isFinite(Number(candidate.confidence_score))
+        ? Number(candidate.confidence_score)
+        : 0,
+      evidence_reason: evidenceReason || null,
+    }
+    : null;
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    eligible_for_public_output: eligibleForPublicOutput,
+    public_output_enabled: false,
+    reject_reasons: rejectReasons,
+    warnings: Array.from(new Set(warnings)),
+    gate_results: gateResults,
+    safe_public_candidate: safePublicCandidate,
+    diagnostics: {
+      feed_context: feedContext,
+      selected_radius_miles: Number.isFinite(contextRadiusMiles) ? Number(contextRadiusMiles) : null,
+      now_iso: nowIso,
+      viewer_latitude: viewerLatitude,
+      viewer_longitude: viewerLongitude,
+      location_name: locationName || null,
+      no_fetch_attempted: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+      gate_count: gateResults.length,
+      pass_count: gateResults.filter((gate) => gate.passed).length,
+      fail_count: gateResults.filter((gate) => !gate.passed).length,
+    },
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
