@@ -3493,6 +3493,295 @@ function adaptShelfProofSourceFixtureToFirstRunCandidate(sourceFixture, context)
 
   return normalizedCandidate;
 }
+
+function collectShelfProofFirstRunCandidatesDiagnosticsOnly(input) {
+  const normalizedInput = (input && typeof input === "object") ? input : {};
+  const latitude = Number.isFinite(Number(normalizedInput.latitude)) ? Number(normalizedInput.latitude) : null;
+  const longitude = Number.isFinite(Number(normalizedInput.longitude)) ? Number(normalizedInput.longitude) : null;
+  const radiusMiles = Number.isFinite(Number(normalizedInput.radiusMiles))
+    ? Number(normalizedInput.radiusMiles)
+    : Number.isFinite(Number(normalizedInput.radius_miles))
+      ? Number(normalizedInput.radius_miles)
+      : null;
+  const locationName = normalizePlannerLabel(normalizedInput.locationName || "");
+  const city = normalizePlannerLabel(normalizedInput.city || "");
+  const state = normalizePlannerLabel(normalizedInput.state || "");
+  const nearbyStores = Array.isArray(normalizedInput.nearbyStores)
+    ? normalizedInput.nearbyStores.map((store) => normalizePlannerLabel(store)).filter(Boolean).slice(0, 5)
+    : [];
+  const intentKeys = Array.isArray(normalizedInput.intentKeys)
+    ? normalizedInput.intentKeys.map((key) => normalizePlannerLabel(key).toLowerCase().replace(/\s+/g, "_")).filter(Boolean)
+    : [];
+  const maxIntentCount = Number.isFinite(Number(normalizedInput.maxIntentCount))
+    ? Number(normalizedInput.maxIntentCount)
+    : undefined;
+  const maxQueriesPerIntent = Number.isFinite(Number(normalizedInput.maxQueriesPerIntent))
+    ? Number(normalizedInput.maxQueriesPerIntent)
+    : undefined;
+  const maxTotalQueries = Number.isFinite(Number(normalizedInput.maxTotalQueries))
+    ? Number(normalizedInput.maxTotalQueries)
+    : undefined;
+  const sourceFixtures = Array.isArray(normalizedInput.sourceFixtures) ? normalizedInput.sourceFixtures : [];
+
+  const orchestrationSummary = buildShelfProofFirstRunBasketDiscoveryPlan({
+    latitude,
+    longitude,
+    radiusMiles,
+    locationName,
+    city,
+    state,
+    nearbyStores,
+    intentKeys,
+    maxIntentCount,
+    maxQueriesPerIntent,
+    maxTotalQueries,
+  });
+
+  const diagnosticsContext = {
+    latitude,
+    longitude,
+    radiusMiles,
+    locationName,
+    city,
+    state,
+    viewerLatitude: latitude,
+    viewerLongitude: longitude,
+    viewerCity: city,
+    viewerState: state,
+    feedContext: "public_home",
+    now: normalizedInput.now,
+  };
+
+  const itemIntentCoverage = {};
+  const merchantSourceCoverage = {};
+  const rejectReasonCounts = {};
+  const warningCounts = {};
+  const successByItemIntent = {};
+  const successByMerchantSource = {};
+  const safePublicCandidatesPreview = [];
+
+  let adaptedCandidateCount = 0;
+  let normalizationEligibleCount = 0;
+  let outputGatePassCount = 0;
+  let adapterRejectionCount = 0;
+  let normalizationRejectionCount = 0;
+  let outputGateRejectionCount = 0;
+
+  const plannedIntentKeys = Array.isArray(orchestrationSummary.plans)
+    ? orchestrationSummary.plans.map((plan) => plan.intent_key).filter(Boolean)
+    : [];
+  const plannedQueryCount = Number.isFinite(Number(orchestrationSummary.query_count))
+    ? Number(orchestrationSummary.query_count)
+    : 0;
+
+  const incrementCount = (bucket, key, amount = 1) => {
+    if (!key) return;
+    bucket[key] = (bucket[key] || 0) + amount;
+  };
+
+  const incrementAll = (bucket, values) => {
+    for (const value of Array.isArray(values) ? values : []) {
+      incrementCount(bucket, value);
+    }
+  };
+
+  for (let index = 0; index < sourceFixtures.length; index += 1) {
+    const fixture = sourceFixtures[index];
+    const adapted = adaptShelfProofSourceFixtureToFirstRunCandidate(fixture, diagnosticsContext);
+    adaptedCandidateCount += 1;
+
+    incrementAll(rejectReasonCounts, adapted.adapter_reject_reasons);
+    incrementAll(warningCounts, adapted.adapter_warnings);
+    if (Array.isArray(adapted.adapter_reject_reasons) && adapted.adapter_reject_reasons.length > 0) {
+      adapterRejectionCount += 1;
+    }
+
+    const normalizedCandidate = normalizeShelfProofFirstRunDealCandidateForContract(adapted, diagnosticsContext);
+    incrementAll(rejectReasonCounts, normalizedCandidate.reject_reasons);
+    incrementAll(warningCounts, normalizedCandidate.warnings);
+    if (normalizedCandidate.eligible_for_public_output) {
+      normalizationEligibleCount += 1;
+    } else {
+      normalizationRejectionCount += 1;
+    }
+
+    const gateResult = evaluateShelfProofAppIdentifiedPublicOutputGate(normalizedCandidate, diagnosticsContext);
+    incrementAll(rejectReasonCounts, gateResult.reject_reasons);
+    incrementAll(warningCounts, gateResult.warnings);
+    if (gateResult.eligible_for_public_output) {
+      outputGatePassCount += 1;
+      const itemKey = normalizePlannerLabel(gateResult.safe_public_candidate?.item_intent_key || normalizedCandidate.item_intent_key || "").toLowerCase().replace(/\s+/g, "_");
+      const merchantKey = normalizePlannerLabel(gateResult.safe_public_candidate?.merchant_name || normalizedCandidate.merchant_name || "")
+        .toLowerCase();
+      const sourceKey = normalizePlannerLabel(gateResult.safe_public_candidate?.source_name || normalizedCandidate.source_name || normalizedCandidate.source_url || "")
+        .toLowerCase();
+      incrementCount(successByItemIntent, itemKey);
+      incrementCount(successByMerchantSource, merchantKey || sourceKey || "unknown_source");
+      safePublicCandidatesPreview.push({
+        contract_only_preview: true,
+        fixture_index: index,
+        item_intent_key: itemKey || null,
+        merchant_name: gateResult.safe_public_candidate?.merchant_name || normalizedCandidate.merchant_name || null,
+        source_name: gateResult.safe_public_candidate?.source_name || normalizedCandidate.source_name || null,
+        source_url: gateResult.safe_public_candidate?.source_url || normalizedCandidate.source_url || null,
+        safe_public_candidate: gateResult.safe_public_candidate,
+      });
+    } else {
+      outputGateRejectionCount += 1;
+    }
+
+    const coverageKey = normalizePlannerLabel(normalizedCandidate.item_intent_key || adapted.item_intent_key || "").toLowerCase().replace(/\s+/g, "_");
+    if (coverageKey) {
+      if (!itemIntentCoverage[coverageKey]) {
+        itemIntentCoverage[coverageKey] = {
+          planned: plannedIntentKeys.includes(coverageKey),
+          adapted_count: 0,
+          normalization_pass_count: 0,
+          output_gate_pass_count: 0,
+        };
+      }
+      itemIntentCoverage[coverageKey].adapted_count += 1;
+      if (normalizedCandidate.eligible_for_public_output) {
+        itemIntentCoverage[coverageKey].normalization_pass_count += 1;
+      }
+      if (gateResult.eligible_for_public_output) {
+        itemIntentCoverage[coverageKey].output_gate_pass_count += 1;
+      }
+    }
+
+    const merchantCoverageKey = normalizePlannerLabel(normalizedCandidate.merchant_name || adapted.merchant_name || normalizedCandidate.source_name || adapted.source_name || "").toLowerCase();
+    const sourceCoverageKey = normalizePlannerLabel(normalizedCandidate.source_name || adapted.source_name || normalizedCandidate.source_url || adapted.source_url || "").toLowerCase();
+    const merchantSourceKey = `${merchantCoverageKey || "unknown_merchant"} | ${sourceCoverageKey || "unknown_source"}`;
+    if (!merchantSourceCoverage[merchantSourceKey]) {
+      merchantSourceCoverage[merchantSourceKey] = {
+        merchant_name: normalizedCandidate.merchant_name || adapted.merchant_name || null,
+        source_name: normalizedCandidate.source_name || adapted.source_name || null,
+        source_url: normalizedCandidate.source_url || adapted.source_url || null,
+        adapted_count: 0,
+        normalization_pass_count: 0,
+        output_gate_pass_count: 0,
+      };
+    }
+    merchantSourceCoverage[merchantSourceKey].adapted_count += 1;
+    if (normalizedCandidate.eligible_for_public_output) {
+      merchantSourceCoverage[merchantSourceKey].normalization_pass_count += 1;
+    }
+    if (gateResult.eligible_for_public_output) {
+      merchantSourceCoverage[merchantSourceKey].output_gate_pass_count += 1;
+    }
+  }
+
+  const sourceUrlRejectionCount = (rejectReasonCounts.missing_source_url_blocked || 0)
+    + (rejectReasonCounts.private_or_account_url_blocked || 0);
+  const genericPromoRejectionCount = (rejectReasonCounts.generic_coupon_source_blocked || 0)
+    + (rejectReasonCounts.promo_code_roundup_blocked || 0)
+    + (rejectReasonCounts.groupon_style_source_blocked || 0);
+  const lowConfidenceRejectionCount = rejectReasonCounts.low_extraction_confidence || 0;
+  const nonlocalRejectionCount = (rejectReasonCounts.nonlocal_source_blocked || 0)
+    + (rejectReasonCounts.national_only_source_blocked || 0);
+  const missingLocationRejectionCount = (rejectReasonCounts.missing_verified_location_blocked || 0)
+    + (rejectReasonCounts.verified_redeemable_location_required || 0);
+  const outOfRadiusRejectionCount = (rejectReasonCounts.out_of_radius_blocked || 0)
+    + (rejectReasonCounts.distance_miles_within_radius_required || 0);
+  const unknownItemIntentRejectionCount = (rejectReasonCounts.unknown_item_intent_key || 0)
+    + (rejectReasonCounts.item_intent_key_not_in_first_run_catalog || 0);
+
+  const sortedRejectReasons = Object.entries(rejectReasonCounts)
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 10)
+    .map(([reason, count]) => ({ reason, count }));
+
+  const failureSignals = [];
+  if (sourceFixtures.length === 0) failureSignals.push("no_fixtures");
+  if (sourceUrlRejectionCount > 0) failureSignals.push("url_quality");
+  if (genericPromoRejectionCount > 0) failureSignals.push("source_quality");
+  if (lowConfidenceRejectionCount > 0) failureSignals.push("source_quality");
+  if (nonlocalRejectionCount > 0 || outOfRadiusRejectionCount > 0) failureSignals.push("locality");
+  if (missingLocationRejectionCount > 0) failureSignals.push("location_radius_proof");
+  if (unknownItemIntentRejectionCount > 0) failureSignals.push("item_mismatch");
+  if (outputGatePassCount > 0) failureSignals.push("some_passes_diagnostics_only");
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    mode: "diagnostics_only",
+    user_facing_results_enabled: false,
+    fetch_enabled: false,
+    ai_enabled: false,
+    cache_write_enabled: false,
+    public_output_enabled: false,
+    location_context: orchestrationSummary.location_context,
+    radius_miles: orchestrationSummary.radius_miles,
+    orchestration_summary: orchestrationSummary,
+    source_fixture_count: sourceFixtures.length,
+    adapted_candidate_count: adaptedCandidateCount,
+    normalization_eligible_count: normalizationEligibleCount,
+    output_gate_pass_count: outputGatePassCount,
+    public_card_count: 0,
+    safe_public_candidates_preview: safePublicCandidatesPreview,
+    reject_reason_counts: rejectReasonCounts,
+    warning_counts: warningCounts,
+    item_intent_coverage: {
+      planned_intent_keys: plannedIntentKeys,
+      pass_by_item_intent: successByItemIntent,
+      coverage_by_item_intent: itemIntentCoverage,
+    },
+    store_anchor_coverage: {
+      nearby_stores_considered: nearbyStores,
+      pass_by_merchant_source: successByMerchantSource,
+      coverage_by_merchant_source: merchantSourceCoverage,
+    },
+    diagnostics: {
+      total_fixtures_considered: sourceFixtures.length,
+      adapted_candidates: adaptedCandidateCount,
+      adapter_rejections: adapterRejectionCount,
+      normalization_rejections: normalizationRejectionCount,
+      output_gate_rejections: outputGateRejectionCount,
+      source_url_rejections: sourceUrlRejectionCount,
+      generic_promo_rejections: genericPromoRejectionCount,
+      low_confidence_rejections: lowConfidenceRejectionCount,
+      nonlocal_rejections: nonlocalRejectionCount,
+      missing_location_rejections: missingLocationRejectionCount,
+      out_of_radius_rejections: outOfRadiusRejectionCount,
+      unknown_item_intent_rejections: unknownItemIntentRejectionCount,
+      item_intents_planned: plannedIntentKeys,
+      query_count_planned: plannedQueryCount,
+      source_fixtures_considered: sourceFixtures.map((fixture, index) => ({
+        index,
+        source_type: normalizePlannerLabel(fixture?.source_type || "") || null,
+        source_name: normalizePlannerLabel(fixture?.source_name || "") || null,
+      })),
+      top_reject_reasons: sortedRejectReasons,
+      failure_reason_summary: failureSignals.length > 0 ? Array.from(new Set(failureSignals)) : ["contract-only-diagnostics"],
+      no_fetch_attempted: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_public_cards_returned: true,
+      public_runtime_unchanged: true,
+    },
+    safety_gates: [
+      {
+        gate_key: "public_output_disabled",
+        required: true,
+        required_value: false,
+      },
+      {
+        gate_key: "no_fetch_no_ai_no_cache",
+        required: true,
+        required_value: true,
+      },
+      {
+        gate_key: "local_radius_proof_required",
+        required: true,
+        required_value: true,
+      },
+      {
+        gate_key: "source_quality_gate_required",
+        required: true,
+        required_value: true,
+      },
+    ],
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(

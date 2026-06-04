@@ -25,6 +25,7 @@
                     "test:shelfproof-candidate-normalization-contract":  "node scripts/test-shelfproof-candidate-normalization-contract.mjs",
                     "test:shelfproof-app-identified-output-gate-contract":  "node scripts/test-shelfproof-app-identified-output-gate-contract.mjs",
                     "test:shelfproof-source-adapter-contract":  "node scripts/test-shelfproof-source-adapter-contract.mjs",
+                    "test:shelfproof-diagnostics-candidate-collector":  "node scripts/test-shelfproof-diagnostics-candidate-collector.mjs",
                     "test:deal-intent-contract-suite":  "npm run test:deal-intent-catalog \u0026\u0026 npm run test:deal-intent-catalog-consumption \u0026\u0026 npm run test:deal-intent-adapter-contract \u0026\u0026 npm run test:deal-intent-schema-conformance \u0026\u0026 npm run test:deal-intent-runtime-isolation \u0026\u0026 npm run test:deal-intent-fixture-comparison \u0026\u0026 npm run test:deal-intent-planner \u0026\u0026 npm run test:deal-brain-locality \u0026\u0026 npm run test:deal-source-locality",
                     "test:deal-brain-locality":  "node scripts/test-deal-brain-locality.mjs",
                     "test:deal-source-locality":  "node scripts/audit-deal-source-locality.mjs",
