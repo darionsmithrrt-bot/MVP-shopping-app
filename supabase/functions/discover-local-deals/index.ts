@@ -4983,6 +4983,309 @@ function classifyShelfProofSourceReadabilityForContract(sourcePreview, context) 
     },
   };
 }
+
+function classifyShelfProofSourceRegistryStrategyForContract(sourceInput, readabilityResult) {
+  const input = (sourceInput && typeof sourceInput === "object") ? sourceInput : {};
+  const readability = (readabilityResult && typeof readabilityResult === "object") ? readabilityResult : {};
+
+  const sourceUrl = normalizePlannerLabel(input.source_url || readability.source_url || "") || null;
+  const sourceDomain = normalizePlannerLabel(input.source_domain || readability.source_domain || "").toLowerCase() || null;
+  const sourceName = normalizePlannerLabel(input.source_name || "").toLowerCase();
+  const merchantName = normalizePlannerLabel(input.merchant_name || "").toLowerCase();
+  const storeName = normalizePlannerLabel(input.store_name || "").toLowerCase();
+  const sourceType = normalizePlannerLabel(input.source_type || "").toLowerCase();
+  const itemIntentKey = normalizePlannerLabel(input.item_intent_key || "").toLowerCase().replace(/\s+/g, "_");
+
+  const locationName = normalizePlannerLabel(input.locationName || input.location_name || "");
+  const city = normalizePlannerLabel(input.city || "");
+  const state = normalizePlannerLabel(input.state || "");
+  const radiusMiles = Number.isFinite(Number(input.radiusMiles ?? input.radius_miles))
+    ? Number(input.radiusMiles ?? input.radius_miles)
+    : null;
+
+  const readabilityClass = normalizePlannerLabel(
+    input.readability_class
+      || readability.readability_class
+      || "unknown_unusable",
+  ).toLowerCase();
+  const readabilityScore = Number.isFinite(Number(input.readability_score ?? readability.readability_score))
+    ? Number(input.readability_score ?? readability.readability_score)
+    : 0;
+
+  const likelyStaticHtml = input.likely_static_html === true || readability.likely_static_html === true;
+  const likelyJsShell = input.likely_js_shell === true || readability.likely_js_shell === true;
+  const likelyStoreSelectorRequired = input.likely_store_selector_required === true || readability.likely_store_selector_required === true;
+  const likelyLoginOrAccountRequired = input.likely_login_or_account_required === true || readability.likely_login_or_account_required === true;
+  const likelyPrivateOrBlocked = input.likely_private_or_blocked === true || readability.likely_private_or_blocked === true;
+  const likelyIframeOrEmbeddedAd = input.likely_iframe_or_embedded_ad === true || readability.likely_iframe_or_embedded_ad === true;
+  const likelyPdfOrImageAd = input.likely_pdf_or_image_ad === true || readability.likely_pdf_or_image_ad === true;
+  const likelyApiBacked = input.likely_api_backed === true || readability.likely_api_backed === true;
+  const likelyRedirectOrInterstitial = input.likely_redirect_or_interstitial === true || readability.likely_redirect_or_interstitial === true;
+
+  const readabilityRecommendedAction = normalizePlannerLabel(
+    input.recommended_next_action
+      || readability.recommended_next_action
+      || "",
+  ).toLowerCase();
+
+  const resolvedSourceFamily = (() => {
+    const explicitFamily = normalizePlannerLabel(input.source_family || "").toLowerCase();
+    if (["kta", "market_basket", "heb", "safeway", "unknown"].includes(explicitFamily)) {
+      return explicitFamily;
+    }
+
+    const sourceText = `${sourceDomain || ""} ${sourceName} ${merchantName} ${storeName}`;
+    if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
+    if (/market\s*basket|marketbasket/.test(sourceText)) return "market_basket";
+    if (/\bheb\b|h-e-b/.test(sourceText)) return "heb";
+    if (/safeway/.test(sourceText)) return "safeway";
+    return "unknown";
+  })();
+
+  const blockReasons = [];
+  const warnings = [];
+  const requiredBeforeNextProbe = [];
+
+  let registryClassification = "registry_unknown";
+  let recommendedStrategy = "manual_source_url_confirmation_required";
+  let parserStrategy = "parser_blocked";
+  let sourceStrategy = "manual_source_url_confirmation_required";
+  let sourceStatus = "needs_strategy";
+  let allowedForSimpleGetProbe = false;
+  let allowedForParserAttempt = false;
+  let allowedForLiveProbeLater = false;
+
+  let requiresJsStrategy = false;
+  let requiresStoreSelectorStrategy = false;
+  let requiresApiEndpointResearch = false;
+  let requiresPdfOrOcrStrategy = false;
+  let requiresIframeResolution = false;
+  let requiresManualUrlConfirmation = false;
+  let shouldExcludeSource = false;
+
+  if (!sourceUrl && !sourceDomain) {
+    warnings.push("source_identity_missing");
+    requiresManualUrlConfirmation = true;
+    requiredBeforeNextProbe.push("confirm_official_source_url_and_domain");
+  }
+
+  if (!itemIntentKey) {
+    warnings.push("item_intent_key_missing");
+  }
+  if (!locationName && !city && !state) {
+    warnings.push("location_context_missing");
+    requiredBeforeNextProbe.push("confirm_location_context_before_probe");
+  }
+  if (!Number.isFinite(radiusMiles)) {
+    warnings.push("radius_miles_missing");
+  }
+
+  if (readabilityClass === "static_readable_html" && likelyStaticHtml) {
+    registryClassification = "registry_static_readable";
+    recommendedStrategy = "attempt_static_parser";
+    parserStrategy = "attempt_static_parser";
+    sourceStrategy = "attempt_static_parser";
+    sourceStatus = "parser_candidate";
+    allowedForSimpleGetProbe = true;
+    allowedForParserAttempt = true;
+    allowedForLiveProbeLater = true;
+  } else if (readabilityClass === "store_selector_required" || likelyStoreSelectorRequired) {
+    registryClassification = "registry_store_selector_gated";
+    recommendedStrategy = "store_selector_strategy_required";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = "store_selector_strategy_required";
+    sourceStatus = "needs_store_context";
+    requiresStoreSelectorStrategy = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = true;
+    requiredBeforeNextProbe.push("define_store_selection_cookie_and_location_context_contract");
+  } else if (readabilityClass === "api_backed_candidate" || likelyApiBacked || readabilityRecommendedAction === "needs_api_endpoint_research") {
+    registryClassification = "registry_api_backed_candidate";
+    recommendedStrategy = "api_endpoint_research_required";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = "api_endpoint_research_required";
+    sourceStatus = "needs_api_discovery";
+    requiresApiEndpointResearch = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = true;
+    requiredBeforeNextProbe.push("define_api_endpoint_discovery_contract");
+  } else if (readabilityClass === "pdf_or_image_ad" || likelyPdfOrImageAd) {
+    registryClassification = "registry_pdf_or_image_surface";
+    recommendedStrategy = "pdf_or_ocr_strategy_required";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = "pdf_or_ocr_strategy_required";
+    sourceStatus = "needs_pdf_or_ocr";
+    requiresPdfOrOcrStrategy = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = true;
+    requiredBeforeNextProbe.push("define_pdf_or_ocr_processing_contract");
+  } else if (readabilityClass === "iframe_embedded_ad" || likelyIframeOrEmbeddedAd) {
+    registryClassification = "registry_iframe_embedded_surface";
+    recommendedStrategy = "iframe_resolution_required";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = "iframe_resolution_required";
+    sourceStatus = "needs_iframe_resolution";
+    requiresIframeResolution = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = true;
+    requiredBeforeNextProbe.push("resolve_embedded_iframe_source_url_before_probe");
+  } else if (
+    readabilityClass === "blocked_or_private"
+    || readabilityClass === "login_or_account_required"
+    || likelyPrivateOrBlocked
+    || likelyLoginOrAccountRequired
+    || readabilityRecommendedAction === "do_not_probe_again_simple_get"
+  ) {
+    registryClassification = "registry_blocked_or_private";
+    recommendedStrategy = readabilityClass === "blocked_or_private"
+      ? "do_not_probe_again_simple_get"
+      : "exclude_blocked_or_private";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = recommendedStrategy;
+    sourceStatus = "excluded";
+    shouldExcludeSource = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = false;
+    blockReasons.push("blocked_or_private_source_surface");
+    requiredBeforeNextProbe.push("exclude_source_from_simple_get_probe_queue");
+  } else if (
+    readabilityClass === "thin_html_shell"
+    || readabilityClass === "js_app_shell"
+    || likelyJsShell
+    || readabilityRecommendedAction === "needs_js_render_strategy"
+  ) {
+    registryClassification = "registry_js_shell_surface";
+    const preferStoreSelector = resolvedSourceFamily === "safeway"
+      || likelyStoreSelectorRequired
+      || readabilityRecommendedAction === "needs_store_selector_strategy";
+    recommendedStrategy = preferStoreSelector
+      ? "store_selector_strategy_required"
+      : "js_render_strategy_required";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = recommendedStrategy;
+    sourceStatus = "needs_render_strategy";
+    requiresJsStrategy = !preferStoreSelector;
+    requiresStoreSelectorStrategy = preferStoreSelector;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = true;
+    requiredBeforeNextProbe.push("define_js_render_or_store_selector_contract_before_probe");
+  } else if (readabilityClass === "redirect_or_interstitial" || likelyRedirectOrInterstitial) {
+    registryClassification = "registry_redirect_or_interstitial";
+    recommendedStrategy = "do_not_probe_again_simple_get";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = "do_not_probe_again_simple_get";
+    sourceStatus = "excluded";
+    shouldExcludeSource = true;
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = false;
+    blockReasons.push("redirect_or_interstitial_source_surface");
+    requiredBeforeNextProbe.push("exclude_interstitial_source_from_probe_queue");
+  } else {
+    registryClassification = "registry_unknown_unusable";
+    recommendedStrategy = resolvedSourceFamily === "unknown"
+      ? "manual_source_url_confirmation_required"
+      : "exclude_unusable_unknown";
+    parserStrategy = "parser_blocked";
+    sourceStrategy = recommendedStrategy;
+    sourceStatus = resolvedSourceFamily === "unknown" ? "needs_confirmation" : "excluded";
+    requiresManualUrlConfirmation = resolvedSourceFamily === "unknown";
+    shouldExcludeSource = resolvedSourceFamily !== "unknown";
+    allowedForSimpleGetProbe = false;
+    allowedForParserAttempt = false;
+    allowedForLiveProbeLater = resolvedSourceFamily === "unknown";
+    if (resolvedSourceFamily === "unknown") {
+      requiredBeforeNextProbe.push("confirm_official_source_url_and_family_mapping");
+    } else {
+      blockReasons.push("unusable_source_after_readability_classification");
+    }
+  }
+
+  if (resolvedSourceFamily === "kta" && (readabilityClass === "blocked_or_private" || readabilityClass === "redirect_or_interstitial")) {
+    blockReasons.push("kta_blocked_or_private_live_probe_pattern");
+  }
+  if (resolvedSourceFamily === "market_basket" && readabilityClass === "blocked_or_private") {
+    blockReasons.push("market_basket_blocked_or_private_live_probe_pattern");
+  }
+  if (resolvedSourceFamily === "heb" && (readabilityClass === "thin_html_shell" || readabilityClass === "js_app_shell")) {
+    warnings.push("heb_shell_pattern_requires_render_or_store_strategy");
+  }
+  if (resolvedSourceFamily === "safeway" && (readabilityClass === "store_selector_required" || readabilityClass === "js_app_shell")) {
+    requiresStoreSelectorStrategy = true;
+    requiresJsStrategy = false;
+    if (recommendedStrategy !== "store_selector_strategy_required") {
+      recommendedStrategy = "store_selector_strategy_required";
+      sourceStrategy = "store_selector_strategy_required";
+    }
+  }
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    source_family: resolvedSourceFamily,
+    source_domain: sourceDomain,
+    source_url: sourceUrl,
+    registry_classification: registryClassification,
+    recommended_strategy: recommendedStrategy,
+    parser_strategy: parserStrategy,
+    source_strategy: sourceStrategy,
+    source_status: sourceStatus,
+    allowed_for_simple_get_probe: allowedForSimpleGetProbe,
+    allowed_for_parser_attempt: allowedForParserAttempt,
+    allowed_for_live_probe_later: allowedForLiveProbeLater,
+    requires_js_strategy: requiresJsStrategy,
+    requires_store_selector_strategy: requiresStoreSelectorStrategy,
+    requires_api_endpoint_research: requiresApiEndpointResearch,
+    requires_pdf_or_ocr_strategy: requiresPdfOrOcrStrategy,
+    requires_iframe_resolution: requiresIframeResolution,
+    requires_manual_url_confirmation: requiresManualUrlConfirmation,
+    should_exclude_source: shouldExcludeSource,
+    block_reasons: Array.from(new Set(blockReasons)),
+    warnings: Array.from(new Set(warnings)),
+    required_before_next_probe: Array.from(new Set(requiredBeforeNextProbe)),
+    diagnostics: {
+      source_name: sourceName || null,
+      source_type: sourceType || null,
+      merchant_name: merchantName || null,
+      store_name: storeName || null,
+      item_intent_key: itemIntentKey || null,
+      location_name: locationName || null,
+      city: city || null,
+      state: state || null,
+      radius_miles: Number.isFinite(radiusMiles) ? radiusMiles : null,
+      readability_class: readabilityClass || null,
+      readability_score: Number.isFinite(readabilityScore) ? Number(readabilityScore) : null,
+      readability_recommended_next_action: readabilityRecommendedAction || null,
+      likely_static_html: likelyStaticHtml,
+      likely_js_shell: likelyJsShell,
+      likely_store_selector_required: likelyStoreSelectorRequired,
+      likely_login_or_account_required: likelyLoginOrAccountRequired,
+      likely_private_or_blocked: likelyPrivateOrBlocked,
+      likely_iframe_or_embedded_ad: likelyIframeOrEmbeddedAd,
+      likely_pdf_or_image_ad: likelyPdfOrImageAd,
+      likely_api_backed: likelyApiBacked,
+      likely_redirect_or_interstitial: likelyRedirectOrInterstitial,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_ai_called: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_public_cards_returned: true,
+      diagnostics_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_ai: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
