@@ -20,6 +20,16 @@ When the future migration step is opened, authoring should treat this document a
 
 Any future deviation from this contract must be explicitly documented and approved in a later docs step.
 
+## Explicit Cross-Links For Future Migration Drafting
+This reviews-table specification is coupled to the existing source-submissions artifacts:
+- Source-submissions SQL authoring specification: [docs/verified-source-submissions-source-submissions-sql-authoring-spec.md](docs/verified-source-submissions-source-submissions-sql-authoring-spec.md)
+- Existing source-submissions migration artifact: [supabase/migrations/20260605120000_create_source_submissions.sql](supabase/migrations/20260605120000_create_source_submissions.sql)
+
+Future migration drafting for `source_submission_reviews` should treat those artifacts as upstream references for:
+- foreign key assumptions and identity linkage to `source_submissions`
+- submission lifecycle status definitions used by review precondition enforcement
+- rollout ordering and migration phase continuity
+
 ## Future Table Purpose
 The future `source_submission_reviews` table exists to:
 - capture append-only reviewer and admin decision events for one source submission
@@ -39,6 +49,19 @@ Precondition intent:
 - the review table must never be used as an intake bypass
 - reviews should not be recorded for pre-review submission statuses
 - preconditions are enforced by validation checks and later SQL authoring
+
+### Future Enforcement Path Decision
+To prevent bypasses, this rule must be enforced by database-side write-time validation that reads the linked `source_submissions.submission_status`, not by RLS alone.
+
+Frozen enforcement path for future SQL drafting:
+- primary enforcement: before-insert validation trigger on `source_submission_reviews` that rejects rows when linked submission status is outside `queued_for_review`, `reviewer_resolved`, `closed`
+- accepted equivalent: constrained security-definer write function used as the only insert path, with the same status check and explicit rejection
+- companion control: RLS still restricts who can write, but RLS is not the sole enforcement for this cross-table precondition
+- failure behavior: reject write with explicit error code/message suitable for audit and operational debugging
+
+Rationale:
+- the rule depends on linked-table state in `source_submissions`
+- role filtering and state validation are separate controls and must both exist
 
 ## Resolved Future Table Shape
 ### `source_submission_reviews`
@@ -140,6 +163,26 @@ Ownership intent for future RLS and authoring:
 Non-ownership intent:
 - no public role may write review decisions
 - no role may use review writes to bypass output gating
+
+### Decision-By-Role Permission Matrix (Frozen For Future Drafting)
+This matrix defines the minimum decision authorization baseline for future migration/RLS authoring.
+
+| Decision | source_reviewer | senior_reviewer | admin | submitter | trusted_submitter | system_service_role (deferred) |
+|---|---|---|---|---|---|---|
+| `approve_for_future_diagnostics` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `reject_source_submission` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `hold_for_more_context` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `escalate_to_reviewer` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `resolve_duplicate` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `trust_review_required` | deny | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `manual_review_required` | deny | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `no_review_action_required` | allow | allow | allow | deny | deny | deny unless explicitly authorized later |
+| `unknown_review_decision` | allow (fallback only) | allow (fallback only) | allow (fallback only) | deny | deny | deny unless explicitly authorized later |
+
+Matrix notes:
+- `submitter` and `trusted_submitter` have no reviewer decision write authority.
+- `system_service_role` remains deferred for human-judgment decisions and is denied by default.
+- Admin override remains additive and must set `is_override = true` with required reason metadata.
 
 ## Decision Quality Requirements
 ### Confidence Requirements
