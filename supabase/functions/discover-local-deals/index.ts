@@ -7658,6 +7658,270 @@ function planShelfProofReviewerWorkflowStatusForContract(queueInput, moderationR
     no_review_persist_attempted: true,
   };
 }
+
+function buildShelfProofReviewerAuditTrailEventForContract(queueInput, reviewerWorkflowResult, context) {
+  const input = (queueInput && typeof queueInput === "object") ? queueInput : {};
+  const workflow = (reviewerWorkflowResult && typeof reviewerWorkflowResult === "object") ? reviewerWorkflowResult : {};
+  const ctx = (context && typeof context === "object") ? context : {};
+
+  const submittedSourceUrl = normalizePlannerLabel(
+    input.submitted_source_url || workflow.submitted_source_url || "",
+  ) || null;
+  const sourceDomain = normalizePlannerLabel(
+    input.source_domain || workflow.source_domain || "",
+  ).toLowerCase().replace(/^www\./, "") || null;
+  const sourceFamily = normalizePlannerLabel(
+    input.source_family || workflow.source_family || "unknown",
+  ).toLowerCase() || "unknown";
+
+  const reviewerWorkflowStatus = normalizePlannerLabel(
+    workflow.reviewer_workflow_status || input.reviewer_workflow_status || "unknown_review_state",
+  ).toLowerCase();
+  const reviewerDecision = normalizePlannerLabel(
+    workflow.reviewer_decision || input.reviewer_decision || "unknown_review_decision",
+  ).toLowerCase();
+  const reviewerAction = normalizePlannerLabel(
+    input.reviewer_action || workflow.reviewer_action || "",
+  ).toLowerCase();
+  const reviewerRole = normalizePlannerLabel(
+    input.reviewer_role || workflow.reviewer_role || "",
+  ).toLowerCase();
+  const reviewerId = normalizePlannerLabel(
+    input.reviewer_id || workflow.reviewer_id || "",
+  ) || null;
+  const reviewerNotes = normalizePlannerLabel(
+    input.reviewer_notes || workflow.reviewer_notes || "",
+  );
+  const reviewerConfidence = normalizePlannerLabel(
+    input.reviewer_confidence || workflow.reviewer_confidence || "",
+  ).toLowerCase();
+  const duplicateResolution = normalizePlannerLabel(
+    input.duplicate_resolution || workflow.duplicate_resolution || "",
+  );
+  const trustReviewOutcome = normalizePlannerLabel(
+    input.trust_review_outcome || workflow.trust_review_outcome || "",
+  );
+  const manualReviewOutcome = normalizePlannerLabel(
+    input.manual_review_outcome || workflow.manual_review_outcome || "",
+  );
+  const sourceFreshnessReviewOutcome = normalizePlannerLabel(
+    input.source_freshness_review_outcome || workflow.source_freshness_review_outcome || "",
+  );
+
+  const currentQueueStatus = normalizePlannerLabel(
+    workflow.current_queue_status || input.current_queue_status || input.queue_status || "unknown_queue_state",
+  ).toLowerCase();
+  const nextQueueStatus = normalizePlannerLabel(
+    workflow.next_queue_status || input.next_queue_status || currentQueueStatus,
+  ).toLowerCase();
+  const queueDecision = normalizePlannerLabel(
+    input.queue_decision || workflow.queue_decision || "no_queue_action",
+  ).toLowerCase();
+
+  const statusTransitionAllowed = workflow.status_transition_allowed === true || input.status_transition_allowed === true;
+  const reviewerActionValid = workflow.reviewer_action_valid === true || input.reviewer_action_valid === true;
+
+  const rejectionReasons = Array.from(new Set([
+    ...(Array.isArray(input.rejection_reasons) ? input.rejection_reasons : []),
+    ...(Array.isArray(workflow.rejection_reasons) ? workflow.rejection_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const holdReasons = Array.from(new Set([
+    ...(Array.isArray(input.hold_reasons) ? input.hold_reasons : []),
+    ...(Array.isArray(workflow.hold_reasons) ? workflow.hold_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const escalationReasons = Array.from(new Set([
+    ...(Array.isArray(input.escalation_reasons) ? input.escalation_reasons : []),
+    ...(Array.isArray(workflow.escalation_reasons) ? workflow.escalation_reasons : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const requiredBeforeStatusTransition = Array.from(new Set([
+    ...(Array.isArray(input.required_before_status_transition) ? input.required_before_status_transition : []),
+    ...(Array.isArray(workflow.required_before_status_transition) ? workflow.required_before_status_transition : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const priorAuditTrail = Array.from(new Set([
+    ...(Array.isArray(input.audit_events_to_record_later) ? input.audit_events_to_record_later : []),
+    ...(Array.isArray(workflow.audit_events_to_record_later) ? workflow.audit_events_to_record_later : []),
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  let auditEventType = "source_review_unknown_event";
+  if (reviewerDecision === "approve_for_future_diagnostics") {
+    auditEventType = "source_review_approved";
+  } else if (reviewerDecision === "reject_source_submission") {
+    auditEventType = "source_review_rejected";
+  } else if (reviewerDecision === "escalate_to_reviewer") {
+    auditEventType = "source_review_escalated";
+  } else if (reviewerDecision === "hold_for_more_context") {
+    auditEventType = "source_review_returned_for_context";
+  } else if (reviewerDecision === "resolve_duplicate") {
+    auditEventType = "source_duplicate_resolved";
+  } else if (reviewerDecision === "trust_review_required" || trustReviewOutcome) {
+    auditEventType = "source_trust_review_resolved";
+  } else if (reviewerDecision === "manual_review_required" || manualReviewOutcome) {
+    auditEventType = "source_manual_review_resolved";
+  } else if (reviewerDecision === "no_review_action_required" || reviewerWorkflowStatus === "review_not_required") {
+    auditEventType = "source_review_no_action";
+  }
+
+  const reviewerIdRequired = auditEventType !== "source_review_no_action";
+  const reviewerRoleRequired = auditEventType !== "source_review_no_action";
+  const reviewerNotesRequired = [
+    "source_review_approved",
+    "source_review_rejected",
+    "source_review_escalated",
+    "source_review_returned_for_context",
+    "source_duplicate_resolved",
+  ].includes(auditEventType);
+  const reviewerConfidenceRequired = [
+    "source_review_approved",
+    "source_review_rejected",
+    "source_review_escalated",
+    "source_trust_review_resolved",
+    "source_manual_review_resolved",
+  ].includes(auditEventType);
+
+  const missingAuditFields = [];
+  if (reviewerIdRequired && !reviewerId) missingAuditFields.push("reviewer_id");
+  if (reviewerRoleRequired && !reviewerRole) missingAuditFields.push("reviewer_role");
+  if (reviewerNotesRequired && !reviewerNotes) missingAuditFields.push("reviewer_notes");
+  if (reviewerConfidenceRequired && !reviewerConfidence) missingAuditFields.push("reviewer_confidence");
+  if (auditEventType === "source_duplicate_resolved" && !duplicateResolution) missingAuditFields.push("duplicate_resolution");
+  if (auditEventType === "source_trust_review_resolved" && !trustReviewOutcome) missingAuditFields.push("trust_review_outcome");
+  if (auditEventType === "source_manual_review_resolved" && !manualReviewOutcome) missingAuditFields.push("manual_review_outcome");
+  if (auditEventType === "source_review_returned_for_context" && requiredBeforeStatusTransition.length === 0) {
+    missingAuditFields.push("required_before_status_transition");
+  }
+
+  let auditEventStatus = "audit_unknown_state";
+  if (auditEventType === "source_review_no_action") {
+    auditEventStatus = "audit_no_action_required";
+  } else if (auditEventType === "source_review_unknown_event") {
+    auditEventStatus = "audit_unknown_state";
+  } else if (!reviewerActionValid) {
+    auditEventStatus = "audit_blocked_invalid_reviewer_action";
+  } else if (!statusTransitionAllowed) {
+    auditEventStatus = "audit_blocked_transition_not_allowed";
+  } else if (missingAuditFields.length > 0) {
+    auditEventStatus = "audit_missing_required_fields";
+  } else {
+    auditEventStatus = "audit_ready_later_but_not_persisted";
+  }
+
+  const auditEventAllowedLater = auditEventStatus === "audit_ready_later_but_not_persisted";
+
+  const immutableEventFields = [
+    "submitted_source_url",
+    "source_domain",
+    "source_family",
+    "audit_event_type",
+    "audit_event_status",
+    "current_queue_status",
+    "next_queue_status",
+    "reviewer_workflow_status",
+    "reviewer_decision",
+    "reviewer_id",
+    "reviewer_role",
+    "reviewer_action",
+    "reviewer_notes",
+    "reviewer_confidence",
+    "status_transition_allowed",
+    "reviewer_action_valid",
+    "rejection_reasons",
+    "hold_reasons",
+    "escalation_reasons",
+    "required_before_status_transition",
+  ];
+
+  const auditReasons = Array.from(new Set([
+    `audit_event_type:${auditEventType}`,
+    `audit_event_status:${auditEventStatus}`,
+    `queue_status:${currentQueueStatus}`,
+    `next_queue_status:${nextQueueStatus}`,
+    `queue_decision:${queueDecision || "no_queue_action"}`,
+    ...(sourceFreshnessReviewOutcome ? [`source_freshness_review_outcome:${sourceFreshnessReviewOutcome.toLowerCase()}`] : []),
+    ...priorAuditTrail,
+  ].map((entry) => normalizePlannerLabel(entry).toLowerCase()).filter(Boolean)));
+
+  const warnings = Array.from(new Set([
+    ...(auditEventStatus === "audit_unknown_state" ? ["audit_unknown_state_requires_manual_confirmation"] : []),
+    ...(auditEventStatus === "audit_blocked_transition_not_allowed" ? ["audit_transition_blocked_not_allowed"] : []),
+    ...(auditEventStatus === "audit_blocked_invalid_reviewer_action" ? ["audit_invalid_reviewer_action"] : []),
+    ...(missingAuditFields.length > 0 ? [`audit_missing_fields:${missingAuditFields.join(",")}`] : []),
+    "audit_trail_planning_only_no_persistence",
+  ]));
+
+  return {
+    schema_version: SHELFPROOF_FIRST_RUN_BASKET_SCHEMA_VERSION,
+    submitted_source_url: submittedSourceUrl,
+    source_domain: sourceDomain,
+    source_family: sourceFamily,
+    audit_event_type: auditEventType,
+    audit_event_status: auditEventStatus,
+    audit_event_allowed_later: auditEventAllowedLater,
+    audit_event_persisted: false,
+    current_queue_status: currentQueueStatus,
+    next_queue_status: nextQueueStatus,
+    reviewer_workflow_status: reviewerWorkflowStatus,
+    reviewer_decision: reviewerDecision,
+    reviewer_id_required: reviewerIdRequired,
+    reviewer_role_required: reviewerRoleRequired,
+    reviewer_notes_required: reviewerNotesRequired,
+    reviewer_confidence_required: reviewerConfidenceRequired,
+    reviewer_action_valid: reviewerActionValid,
+    status_transition_allowed: statusTransitionAllowed,
+    immutable_event_fields: immutableEventFields,
+    missing_audit_fields: missingAuditFields,
+    audit_reasons: auditReasons,
+    rejection_reasons: rejectionReasons,
+    hold_reasons: holdReasons,
+    escalation_reasons: escalationReasons,
+    warnings,
+    diagnostics: {
+      reviewer_id: reviewerId,
+      reviewer_role: reviewerRole || null,
+      reviewer_action: reviewerAction || null,
+      reviewer_notes: reviewerNotes || null,
+      reviewer_confidence: reviewerConfidence || null,
+      duplicate_resolution: duplicateResolution || null,
+      trust_review_outcome: trustReviewOutcome || null,
+      manual_review_outcome: manualReviewOutcome || null,
+      source_freshness_review_outcome: sourceFreshnessReviewOutcome || null,
+      city: normalizePlannerLabel(input.city || workflow.city || ctx.city || "") || null,
+      state: normalizePlannerLabel(input.state || workflow.state || ctx.state || "") || null,
+      store_name: normalizePlannerLabel(input.store_name || workflow.store_name || ctx.store_name || "") || null,
+      merchant_name: normalizePlannerLabel(input.merchant_name || workflow.merchant_name || ctx.merchant_name || "") || null,
+      item_intent_key: normalizePlannerLabel(input.item_intent_key || workflow.item_intent_key || ctx.item_intent_key || "") || null,
+      radius_miles: Number.isFinite(Number(input.radiusMiles))
+        ? Number(input.radiusMiles)
+        : Number.isFinite(Number(input.radius_miles))
+          ? Number(input.radius_miles)
+          : Number.isFinite(Number(ctx.radiusMiles))
+            ? Number(ctx.radiusMiles)
+            : null,
+      no_fetch_attempted: true,
+      no_network_called: true,
+      no_api_called: true,
+      no_ai_called: true,
+      no_cookie_set: true,
+      no_cache_write: true,
+      no_database_write: true,
+      no_audit_persist_attempted: true,
+      no_public_cards_returned: true,
+      planning_only: true,
+    },
+    safe_for_public_output: false,
+    would_fetch: false,
+    would_call_api: false,
+    would_call_ai: false,
+    would_set_cookies: false,
+    would_write_cache: false,
+    would_write_database: false,
+    would_persist_audit_event: false,
+    would_return_public_cards: false,
+  };
+}
 // SHELFPROOF_FIRST_RUN_BASKET_PLANNER_END
 
 function planDealBrainItemIntentStub(
