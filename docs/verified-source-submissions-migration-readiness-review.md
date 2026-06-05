@@ -17,11 +17,12 @@ This review does not authorize:
 Deal Intent remains closed after Step 102A and out of scope.
 
 ## Readiness Decision
-Decision status: conditionally_ready_for_sql_authoring
+Decision status: ready_for_docs_only_sql_sketch
 
 Interpretation:
-- Planning artifacts are sufficiently aligned to prepare a first migration authoring plan.
-- SQL authoring should not start until listed blockers are resolved or explicitly deferred with signed acceptance.
+- Planning artifacts are now sufficiently aligned to prepare a docs-only SQL sketch.
+- SQL authoring, migration-file creation, and schema changes remain prohibited in this step.
+- The remaining blocker decisions are frozen in the migration design draft for later authoring review.
 
 ## Go / No-Go Checklist
 - [x] schema plan exists
@@ -41,16 +42,13 @@ Interpretation:
 - [x] no migration file created yet
 
 ## Blockers Before SQL Authoring
-- Exact check-constraint value list per field and table is not finalized.
-- Exact RLS SQL policy text is not finalized.
-- Duplicate key null-handling is not finalized.
-- Source-family registry ownership and first-migration inclusion decision is unresolved.
-- URL canonicalization edge cases and query allow-list are not finalized.
-- Audit append-only enforcement mechanism choice is unresolved (RLS-only, triggers, or both).
-- Service-role exception policy and scope are unresolved.
-- Retention policy is unresolved.
-- Migration verification command plan is not yet frozen as a final runbook artifact.
-- Rollback and destructive-change policy boundaries are not fully frozen.
+All remaining SQL-authoring blockers are resolved or explicitly deferred in:
+- docs/verified-source-submissions-migration-design-draft.md under SQL Authoring Blocker Resolution
+
+Residual authoring constraints:
+- no SQL text is frozen in this review
+- no migration file is created in this step
+- exact policy expressions remain a later authoring task
 
 ## Deferrable Items
 Deferrable beyond first migration if explicitly documented and accepted:
@@ -121,11 +119,12 @@ Recommended handling:
 - no public-output behavior change checks
 
 ## Go / No-Go Recommendation
-Recommendation: author Phase 1 only later after blockers are resolved.
+Recommendation: proceed to a docs-only Phase 1 SQL sketch, with no migration file and no executable SQL.
 
 Operational guidance:
-- do not author SQL yet in this step
-- perform one additional docs-focused blocker resolution pass or docs-only SQL sketch pass before first migration authoring
+- do not author executable SQL yet in this step
+- keep migration-file creation and schema changes blocked until the docs-only sketch is reviewed
+- treat the design-draft blocker-resolution section as the frozen planning input for the sketch
 
 ## Relationship To Current Documents And Contracts
 This readiness review is based on and aligned with:
@@ -143,10 +142,9 @@ This readiness review is based on and aligned with:
 - live-network preflight safety
 
 ## Final Recommendation
-Next step: author a docs-only SQL sketch, with no migration file and no executable SQL, focused on:
-- final check-constraint value sets
-- final RLS policy text structure
-- audit append-only enforcement choice
-- duplicate/canonical URL edge-case resolution record
+Next step: author a docs-only Phase 1 SQL sketch, with no migration file and no executable SQL, focused on the frozen blocker-resolution decisions in:
+- docs/verified-source-submissions-migration-design-draft.md
+
+The sketch should remain planning-only and should not become a migration file, a schema change, or an executable SQL artifact.
 
 This sequence preserves safety while maximizing readiness for a later, explicitly approved migration authoring step.

@@ -338,11 +338,128 @@ Migration-readiness requires:
 - validation command suite passes
 - runtime writes remain disabled
 
+## SQL Authoring Blocker Resolution
+This section resolves or explicitly defers the remaining SQL-authoring blockers for future verified source submissions planning. It is documentation only and does not authorize SQL, migration files, or schema changes.
+
+### Check-Constraint Value Lists
+Frozen for first-migration planning scope:
+- submission_status: submitted, triage_completed, moderation_completed, queued_for_review, reviewer_resolved, closed
+- triage_decision: queue_for_future_readability_probe, reject_submission, hold_for_manual_confirmation, hold_for_store_context, hold_for_location_context, hold_for_source_family_mapping, hold_for_trust_review, unknown_triage_decision
+- moderation_status: moderation_pending, moderation_allowed, moderation_held, moderation_rejected, moderation_escalated, moderation_unknown
+- moderation_decision: allow_queue_admission, hold_for_manual_review, reject_submission, escalate_reviewer_attention, hold_duplicate_review, unknown_moderation_decision
+- queue_status: queued_for_future_diagnostics, held_for_manual_review, held_for_duplicate_review, escalated_for_reviewer_attention, removed_from_queue, unknown_queue_state
+- queue_decision: enqueue_future_diagnostics, hold_manual_review, hold_duplicate_review, escalate_reviewer_attention, reject_queue_entry, no_queue_action
+- manual_confirmation_status: manual_confirmation_pending, manual_confirmation_required, manual_confirmation_verified, manual_confirmation_failed, manual_confirmation_skipped, manual_confirmation_unknown
+- source_url_classification: official_source, official_store_page, official_weekly_ad, official_local_store_page, official_source_family_url, unsupported_domain, private_or_account_url, synthetic_fixture_url, malformed_or_missing_url, spam_or_abuse_risk, unknown_source_url_classification
+- reviewer_workflow_status: review_approved_for_future_diagnostics, review_rejected, review_returned_for_more_context, reviewer_escalation_pending, review_not_required, unknown_review_state
+- reviewer_decision: approve_for_future_diagnostics, reject_source_submission, hold_for_more_context, escalate_to_reviewer, resolve_duplicate, trust_review_required, manual_review_required, no_review_action_required, unknown_review_decision
+- audit_event_type: source_submission_created, source_submission_triaged, source_submission_moderated, source_submission_queued, source_review_approved, source_review_rejected, source_review_escalated, source_review_returned_for_context, source_duplicate_resolved, source_trust_review_resolved, source_manual_review_resolved, source_review_no_action, source_review_unknown_event
+- audit_event_status: audit_ready_later_but_not_persisted, audit_missing_required_fields, audit_blocked_invalid_reviewer_action, audit_blocked_transition_not_allowed, audit_no_action_required, audit_unknown_state
+
+Deferred until a later planning pass because they depend on the final SQL shape or post-migration runtime behavior:
+- no additional status families are introduced without contract coverage
+- no native enum adoption is planned for first migration
+- audit payload shape may still be narrowed once the first migration candidate is fixed
+
+### RLS Policy Decision Boundaries
+Frozen policy boundaries for first-migration planning:
+- submitter insert own submission
+- submitter read own submission
+- submitter cannot update review, audit, or status fields
+- reviewer read pending and reviewable submissions
+- senior reviewer and admin read escalated submissions
+- reviewer and admin review actions are role-scoped
+- public users cannot write review, audit, or status fields
+- service role access is limited, explicit, and auditable
+
+No SQL text is frozen in this document. Exact policy expressions remain a later authoring task after the decision boundaries above are accepted.
+
+### Duplicate Key Null-Handling
+Frozen duplicate-key behavior for planning:
+- missing store_id: defer strict duplicate enforcement until store identity is available or a documented sentinel is approved
+- missing item_intent_key: defer strict duplicate enforcement unless the record is explicitly marked as non-item-scoped
+- missing city/state: treat as unresolved locality context and keep duplicate tracking optional rather than coercing a false locality value
+- source_family unknown: treat as unresolved family mapping and hold duplicate tracking until family mapping is defined
+- normalized URL missing or malformed: reject from canonical duplicate tracking and route to triage or manual review
+- sentinel values such as unknown_store or unknown_intent are deferred until a later planning pass proves they do not weaken uniqueness guarantees
+
+### URL Canonicalization Edge Cases
+Frozen canonicalization rules:
+- lowercase host
+- normalized scheme to the canonical HTTPS form when a source is URL-normalized for identity
+- trailing slash normalization must be consistent within a source family
+- strip known tracking parameters
+- preserve meaningful retailer or store-selector query parameters when they are required to reach the canonical source surface
+- fragments are removed for identity purposes
+- percent encoding is normalized conservatively without changing meaning
+- item or location slugs remain intact unless the source-family contract says they are purely decorative
+- avoid over-normalizing retailer, store-selector, weekly-ad, or location pages
+
+### Source-Family Registry Ownership
+Frozen planning posture:
+- source_family_registry is deferred from Phase 1 unless a later planning pass proves it is required for intake safety
+- registry ownership is code-owned first for the initial migration planning scope
+- table-owned registry is deferred until source-family governance, edit permissions, and review workflow are frozen
+- hybrid strategy is not selected for Phase 1
+- later edits, if the table is ever introduced, must be limited to reviewer/admin or documented system-role paths with audit coverage
+
+### Audit Append-Only Enforcement
+Frozen planning posture:
+- append-only enforcement is required
+- RLS-only enforcement is insufficient by itself for final audit hardening
+- trigger-based update/delete blocking is preferred for audit-table hardening
+- RLS remains part of the control model for who may insert audit events
+- admin override must create a new audit event only
+- no existing audit event may be mutated after creation
+
+### Service-Role Exception Policy
+Frozen system-role boundaries:
+- allowed system transitions are narrowly limited to scripted queue, triage, or audit transitions that are already contract-authored
+- prohibited system transitions include public output bypass, source-fetch bypass, and unaudited status mutation
+- every system transition requires an audit event or equivalent immutable record
+- service role cannot bypass the public-output gate
+- service role cannot bypass fetch guards or live-probe restrictions
+
+### Retention Policy
+Initial retention posture:
+- submissions are retained unless a later policy defines explicit archival or anonymization behavior
+- review records are retained with their linked submission history
+- audit events are retained with higher protection than regular submission records
+- reviewer notes remain role-gated and are not publicly readable
+- deletion or anonymization may only be considered after audit obligations, legal constraints, and rollback policy are frozen
+- after audit data exists, destructive deletion is not the default behavior
+
+### Migration Verification Runbook
+Future no-SQL runbook expectations:
+- local migration dry run
+- table existence checks
+- column existence checks
+- check-constraint checks
+- RLS enabled/disabled checks
+- policy existence checks
+- insert/select permission checks
+- blocked update/delete checks
+- audit append-only checks
+- app build/tests
+- protected file diffs
+- runtime flags remain false
+
+### Rollback And Destructive-Change Policy
+Frozen rollback posture:
+- safe rollback is acceptable before production use
+- destructive rollback is prohibited after real data exists unless separately approved
+- audit events require extra protection before any later rollback discussion
+- feature flags and runtime writes must remain disabled during early migrations
+- a rollback plan must be reviewed before SQL authoring
+
+### Readiness Decision Update
+Updated decision status: ready_for_docs_only_sql_sketch
+
+Interpretation:
+- the blocker list is now explicit enough to support a docs-only SQL sketch
+- actual SQL authoring, migration-file creation, and schema changes are still prohibited in this step
+- unresolved items remain deferred rather than silently absorbed into migration code
+
 ## Open Questions
-- Final check-constraint value list by table and field.
-- Duplicate key null handling, including missing store_id and missing item_intent_key behavior.
-- source_family_registry ownership model and first-migration inclusion decision.
 - Exact RLS SQL policy text and role binding source of truth.
-- Audit append-only enforcement mechanism choice: RLS-only, trigger-based, or both.
-- Service-role exception policy, scope, and audit evidence requirements.
-- Retention policy for submissions, reviews, and audit events.
+- Exact final audit event payload field-level schema for the first migration.
