@@ -15,6 +15,12 @@ This document does not authorize:
 ## Scope
 These criteria apply to submission triage and manual source confirmation alignment before any future implementation of UI, queue, moderation, or storage layers.
 
+## Migration Readiness Acceptance Criteria Cross-Reference
+Canonical migration-readiness acceptance criteria are frozen in:
+- docs/verified-source-submissions-migration-design-draft.md under Migration Readiness Acceptance Criteria
+
+This document remains the source of truth for source URL intake and triage criteria, while migration-readiness freeze criteria for table naming, status/check values, RLS requirements, duplicate key and URL canonicalization rules, append-only audit requirements, and migration gates are maintained in the migration design draft.
+
 ## Submission Outcomes
 Use the following canonical submission status values:
 

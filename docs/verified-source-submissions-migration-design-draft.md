@@ -253,11 +253,96 @@ This migration design draft aligns with:
 - public output gate contract
 - live-network preflight safety contract
 
+## Migration Readiness Acceptance Criteria
+This section freezes migration-readiness acceptance criteria for verified source submissions planning.
+
+### Table Name Criteria
+Frozen table names unless explicitly marked unresolved in this document:
+- source_submissions
+- source_submission_reviews
+- source_submission_audit_events
+- optional source_submission_duplicates
+- optional source_family_registry
+
+### Required And Optional Table Criteria
+Required by migration phase:
+- Phase 1 required table: source_submissions
+- Phase 2 required review table: source_submission_reviews
+- Phase 3 required audit table: source_submission_audit_events
+
+Optional until explicitly frozen:
+- source_submission_duplicates remains optional until duplicate algorithm is frozen
+- source_family_registry remains optional until ownership model is frozen
+
+### Status And Check-Value Criteria
+Migration readiness requires:
+- contract-derived allowed values are listed for each status/decision field
+- status storage strategy is frozen as check constraints or text plus contract validation
+- no native enum is used unless explicitly accepted in a later step
+- no new status field is introduced without contract coverage
+
+### RLS Acceptance Criteria
+Future migration authoring requires policy decisions for:
+- submitter can insert own submission
+- submitter can read own submission
+- submitter cannot edit review, audit, or status fields
+- reviewer can read pending and reviewable submissions
+- senior reviewer and admin can read escalated submissions
+- service-role boundaries are documented and auditable
+- public cannot write review, audit, or status fields
+
+### Duplicate Key Acceptance Criteria
+Candidate formula frozen for readiness planning:
+- normalized_source_url + source_family + city + state + store_id + item_intent_key
+
+Unresolved items that must be answered before migration authoring:
+- null handling rules across all duplicate key components
+- store_id absence fallback behavior
+- item_intent_key absence fallback behavior
+- case normalization behavior before key construction
+- query stripping policy and parameter allow-list
+
+### URL Canonicalization Acceptance Criteria
+Required canonicalization rules:
+- lowercase host
+- preserve meaningful path
+- remove known tracking parameters
+- normalize trailing slash behavior
+- preserve retailer-required query parameters when meaningful
+- do not over-normalize store selector URLs
+
+### Audit Append-Only Acceptance Criteria
+Required audit criteria:
+- audit events cannot be updated or deleted by normal users
+- override actions create new audit events
+- service-role exceptions require explicit documentation
+- append-only enforcement mechanism must be chosen before migration
+- event payload includes actor, role, previous status, next status, reasons, and timestamp
+
+### Public-Output Safety Criteria
+Safety assertions frozen for migration readiness:
+- accepted source submission is not a public deal
+- queued source is not a public deal
+- reviewed or approved source is not a public deal
+- only the downstream public output gate can approve app-visible output later
+- GPS, radius, and locality verification rules remain required
+
+### Migration Readiness Gates
+Migration-readiness requires:
+- schema plan exists
+- reviewer and admin role model exists
+- migration phases plan exists
+- migration design draft exists
+- acceptance criteria are frozen in this section
+- open questions are resolved or explicitly deferred
+- validation command suite passes
+- runtime writes remain disabled
+
 ## Open Questions
-- What are the exact final table names?
-- What is the exact final RLS policy syntax?
-- Should source_family_registry be table-backed in the first migration?
-- What is the final duplicate key algorithm?
-- What is the final audit retention policy?
-- How should service-role exceptions be designed?
-- Should queue, review, and audit be split across multiple migrations?
+- Final check-constraint value list by table and field.
+- Duplicate key null handling, including missing store_id and missing item_intent_key behavior.
+- source_family_registry ownership model and first-migration inclusion decision.
+- Exact RLS SQL policy text and role binding source of truth.
+- Audit append-only enforcement mechanism choice: RLS-only, trigger-based, or both.
+- Service-role exception policy, scope, and audit evidence requirements.
+- Retention policy for submissions, reviews, and audit events.
