@@ -3785,12 +3785,20 @@ function collectShelfProofFirstRunCandidatesDiagnosticsOnly(input) {
     now: normalizedInput.now,
   };
 
-  const itemIntentCoverage = {};
-  const merchantSourceCoverage = {};
-  const rejectReasonCounts = {};
-  const warningCounts = {};
-  const successByItemIntent = {};
-  const successByMerchantSource = {};
+  const createPlainMap = () => Object.create(null);
+
+  /** @type {Record<string, { planned: boolean; adapted_count: number; normalization_pass_count: number; output_gate_pass_count: number }>} */
+  const itemIntentCoverage = createPlainMap();
+  /** @type {Record<string, { merchant_name: string | null; source_name: string | null; source_url: string | null; adapted_count: number; normalization_pass_count: number; output_gate_pass_count: number }>} */
+  const merchantSourceCoverage = createPlainMap();
+  /** @type {Record<string, number>} */
+  const rejectReasonCounts = createPlainMap();
+  /** @type {Record<string, number>} */
+  const warningCounts = createPlainMap();
+  /** @type {Record<string, number>} */
+  const successByItemIntent = createPlainMap();
+  /** @type {Record<string, number>} */
+  const successByMerchantSource = createPlainMap();
   const safePublicCandidatesPreview = [];
 
   let adaptedCandidateCount = 0;
@@ -3810,6 +3818,12 @@ function collectShelfProofFirstRunCandidatesDiagnosticsOnly(input) {
   const incrementCount = (bucket, key, amount = 1) => {
     if (!key) return;
     bucket[key] = (bucket[key] || 0) + amount;
+  };
+
+  const readCount = (bucket, key) => {
+    if (!bucket || !key) return 0;
+    const value = bucket[key];
+    return Number.isFinite(Number(value)) ? Number(value) : 0;
   };
 
   const incrementAll = (bucket, values) => {
@@ -3904,20 +3918,20 @@ function collectShelfProofFirstRunCandidatesDiagnosticsOnly(input) {
     }
   }
 
-  const sourceUrlRejectionCount = (rejectReasonCounts.missing_source_url_blocked || 0)
-    + (rejectReasonCounts.private_or_account_url_blocked || 0);
-  const genericPromoRejectionCount = (rejectReasonCounts.generic_coupon_source_blocked || 0)
-    + (rejectReasonCounts.promo_code_roundup_blocked || 0)
-    + (rejectReasonCounts.groupon_style_source_blocked || 0);
-  const lowConfidenceRejectionCount = rejectReasonCounts.low_extraction_confidence || 0;
-  const nonlocalRejectionCount = (rejectReasonCounts.nonlocal_source_blocked || 0)
-    + (rejectReasonCounts.national_only_source_blocked || 0);
-  const missingLocationRejectionCount = (rejectReasonCounts.missing_verified_location_blocked || 0)
-    + (rejectReasonCounts.verified_redeemable_location_required || 0);
-  const outOfRadiusRejectionCount = (rejectReasonCounts.out_of_radius_blocked || 0)
-    + (rejectReasonCounts.distance_miles_within_radius_required || 0);
-  const unknownItemIntentRejectionCount = (rejectReasonCounts.unknown_item_intent_key || 0)
-    + (rejectReasonCounts.item_intent_key_not_in_first_run_catalog || 0);
+  const sourceUrlRejectionCount = readCount(rejectReasonCounts, "missing_source_url_blocked")
+    + readCount(rejectReasonCounts, "private_or_account_url_blocked");
+  const genericPromoRejectionCount = readCount(rejectReasonCounts, "generic_coupon_source_blocked")
+    + readCount(rejectReasonCounts, "promo_code_roundup_blocked")
+    + readCount(rejectReasonCounts, "groupon_style_source_blocked");
+  const lowConfidenceRejectionCount = readCount(rejectReasonCounts, "low_extraction_confidence");
+  const nonlocalRejectionCount = readCount(rejectReasonCounts, "nonlocal_source_blocked")
+    + readCount(rejectReasonCounts, "national_only_source_blocked");
+  const missingLocationRejectionCount = readCount(rejectReasonCounts, "missing_verified_location_blocked")
+    + readCount(rejectReasonCounts, "verified_redeemable_location_required");
+  const outOfRadiusRejectionCount = readCount(rejectReasonCounts, "out_of_radius_blocked")
+    + readCount(rejectReasonCounts, "distance_miles_within_radius_required");
+  const unknownItemIntentRejectionCount = readCount(rejectReasonCounts, "unknown_item_intent_key")
+    + readCount(rejectReasonCounts, "item_intent_key_not_in_first_run_catalog");
 
   const sortedRejectReasons = Object.entries(rejectReasonCounts)
     .sort((left, right) => right[1] - left[1])
