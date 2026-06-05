@@ -34,6 +34,7 @@
                     "test:shelfproof-user-submitted-verified-source-contract":  "node scripts/test-shelfproof-user-submitted-verified-source-contract.mjs",
                     "test:shelfproof-source-moderation-abuse-contract":  "node scripts/test-shelfproof-source-moderation-abuse-contract.mjs",
                     "test:shelfproof-verified-source-queue-contract":  "node scripts/test-shelfproof-verified-source-queue-contract.mjs",
+                    "test:shelfproof-reviewer-workflow-status-contract": "node scripts/test-shelfproof-reviewer-workflow-status-contract.mjs",
                     "test:shelfproof-source-readability-classifier":  "node scripts/test-shelfproof-source-readability-classifier.mjs",
                     "test:shelfproof-source-parser-fixtures":  "node scripts/test-shelfproof-source-parser-fixtures.mjs",
                     "test:shelfproof-cache-revalidation-contract":  "node scripts/test-shelfproof-cache-revalidation-contract.mjs",
