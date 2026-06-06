@@ -42,6 +42,7 @@ const DEAL_BRAIN_SOURCE_FETCH_MAX_URLS_PER_SOURCE = 12;
 const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_CONTENT_LENGTH_BYTES = 500_000;
 const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_PREVIEW_BYTES = 50_000;
 const SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS = 1200;
+const DEAL_BRAIN_EMPTY_SHELL_RAW_HTML_MAX_CHARS = 280;
 const SHELFPROOF_DEAL_BRAIN_PROBE_OBSERVABILITY_SCHEMA_VERSION = "probe_observability_v1";
 const SHELFPROOF_DEAL_BRAIN_PROBE_SUMMARY_FINGERPRINT_COMPONENTS = [
   "probe_observability_schema_version",
@@ -620,9 +621,9 @@ const DEAL_BRAIN_GROCERY_SOURCE_FAMILY_REGISTRY = [
   { family_key: "target", display_name: "Target", store_name_patterns: ["target", "super target"], known_domains: ["target.com"], preferred_deal_paths: ["/c/weekly-ad/-/N-4sv13", "/c/deals/-/N-55e69", "/c/grocery-deals/-/N-5xt1a"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "supercenter", notes: "major national grocery + general merchandise" },
   { family_key: "costco", display_name: "Costco", store_name_patterns: ["costco", "costco wholesale"], known_domains: ["costco.com"], preferred_deal_paths: ["/warehouse-savings", "/coupon-book", "/hot-buys"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "club_store", notes: "club store" },
   { family_key: "sams_club", display_name: "Sam's Club", store_name_patterns: ["sam's club", "sams club", "sam club"], known_domains: ["samsclub.com"], preferred_deal_paths: ["/content/instant-savings", "/c/instant-savings", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "club_store", notes: "club store" },
-  { family_key: "kroger", display_name: "Kroger Family", store_name_patterns: ["kroger", "ralphs", "fred meyer", "fredmeyer", "king soopers", "smith's", "smiths", "dillons", "fry's", "qfc", "food 4 less", "pick n save", "metro market", "harris teeter", "mariano's", "city market"], known_domains: ["kroger.com", "ralphs.com", "fredmeyer.com", "kingsoopers.com", "smithsfoodanddrug.com", "dillons.com", "frysfood.com", "qfc.com", "food4less.com", "picknsave.com", "metromarket.net", "harristeeter.com", "marianos.com", "citymarket.com"], preferred_deal_paths: ["/savings/cl/coupons", "/pr/weeklyad", "/savings/events", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "multi-banner Kroger family" },
+  { family_key: "kroger", display_name: "Kroger Family", store_name_patterns: ["kroger", "ralphs", "fred meyer", "fredmeyer", "king soopers", "smith's", "smiths", "dillons", "fry's", "qfc", "food 4 less", "pick n save", "metro market", "harris teeter", "mariano's", "city market"], known_domains: ["kroger.com", "ralphs.com", "fredmeyer.com", "kingsoopers.com", "smithsfoodanddrug.com", "dillons.com", "frysfood.com", "qfc.com", "food4less.com", "picknsave.com", "metromarket.net", "harristeeter.com", "marianos.com", "citymarket.com"], preferred_deal_paths: ["/savings/cl/coupons", "/pr/weeklyad", "/savings/cl", "/savings", "/savings/events", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "multi-banner Kroger family" },
   { family_key: "albertsons_safeway", display_name: "Albertsons / Safeway Family", store_name_patterns: ["albertsons", "safeway", "vons", "randalls", "jewel", "jewel osco", "acme", "shaw's", "shaws", "tom thumb", "star market", "pavilions", "carrs"], known_domains: ["safeway.com", "albertsons.com", "vons.com", "randalls.com", "jewelosco.com", "acmemarkets.com", "shaws.com", "tomthumb.com", "starmarket.com", "pavilions.com", "carrsqc.com"], preferred_deal_paths: ["/shop/deals", "/foru/coupons-deals", "/weekly-ad", "/weeklyad"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Albertsons Companies banners" },
-  { family_key: "heb", display_name: "H-E-B", store_name_patterns: ["h-e-b", "heb", "h e b"], known_domains: ["heb.com"], preferred_deal_paths: ["/weekly-ads", "/savings-and-coupons", "/digital-coupon/coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Texas regional" },
+  { family_key: "heb", display_name: "H-E-B", store_name_patterns: ["h-e-b", "heb", "h e b"], known_domains: ["heb.com"], preferred_deal_paths: ["/weekly-ads", "/weekly-ad", "/savings-and-coupons", "/digital-coupon/coupons", "/savings", "/coupons", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Texas regional" },
   { family_key: "publix", display_name: "Publix", store_name_patterns: ["publix"], known_domains: ["publix.com"], preferred_deal_paths: ["/savings/weekly-ad", "/savings/digital-coupons", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Southeast regional" },
   { family_key: "aldi", display_name: "ALDI", store_name_patterns: ["aldi"], known_domains: ["aldi.us"], preferred_deal_paths: ["/weekly-specials", "/weekly-ads", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "discount grocer" },
   { family_key: "lidl", display_name: "Lidl", store_name_patterns: ["lidl"], known_domains: ["lidl.com", "lidl.us"], preferred_deal_paths: ["/weekly-ads", "/offers", "/specials"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "discount grocer" },
@@ -728,7 +729,14 @@ type ShelfProofDealBrainCandidate = {
   display_title?: string;
   display_subtitle?: string;
   status?: "needs_confirmation";
-  classification?: "likely_deal_candidate" | "possible_deal_candidate" | "no_product_match" | "source_fetch_failed" | "source_discovery_failed";
+  classification?:
+    | "likely_deal_candidate"
+    | "possible_deal_candidate"
+    | "no_product_match"
+    | "parser_input_empty"
+    | "js_shell_no_extractable_payload"
+    | "source_fetch_failed"
+    | "source_discovery_failed";
   deal_feed_source?: "app_identified";
   description?: string;
   raw_text?: string;
@@ -2595,6 +2603,57 @@ function incrementNestedCounterMap(
   map[normalizedKey][normalizedNestedKey] = (map[normalizedKey][normalizedNestedKey] || 0) + 1;
 }
 
+type DealBrainFetchStageOutcome =
+  | "connected"
+  | "tls"
+  | "request_sent"
+  | "response_received"
+  | "redirect_blocked"
+  | "blocked_shell_response"
+  | "empty_shell_response"
+  | "parsed_visible_text"
+  | "parsed_embedded_json"
+  | "parsed_json_ld"
+  | "parsed_structured_payload"
+  | "network_failure"
+  | "timeout"
+  | "unsupported_content_type";
+
+function incrementDomainPathFailureSummary(
+  map: Record<string, Record<string, { failure_status_counts: Record<string, number>; fetch_stage_outcome_counts: Record<string, number> }>>,
+  domain: string | null | undefined,
+  urlPath: string | null | undefined,
+  failureStatus: string | null | undefined,
+  fetchStageOutcome: DealBrainFetchStageOutcome,
+): void {
+  const normalizedDomain = normalizeText(domain) || "unknown_domain";
+  const normalizedPath = normalizeText(urlPath) || "/";
+  const normalizedFailureStatus = normalizeText(failureStatus);
+  const failureLikeOutcomes = [
+    "redirect_blocked",
+    "blocked_shell_response",
+    "empty_shell_response",
+    "network_failure",
+    "timeout",
+    "unsupported_content_type",
+  ];
+  const isFailureLikeOutcome = failureLikeOutcomes.includes(fetchStageOutcome);
+  if (!normalizedFailureStatus && !isFailureLikeOutcome) return;
+
+  if (!map[normalizedDomain]) {
+    map[normalizedDomain] = {};
+  }
+  if (!map[normalizedDomain][normalizedPath]) {
+    map[normalizedDomain][normalizedPath] = {
+      failure_status_counts: {},
+      fetch_stage_outcome_counts: {},
+    };
+  }
+
+  incrementCounterMap(map[normalizedDomain][normalizedPath].fetch_stage_outcome_counts, fetchStageOutcome);
+  incrementCounterMap(map[normalizedDomain][normalizedPath].failure_status_counts, normalizedFailureStatus || "none");
+}
+
 function normalizeDealBrainPlannedUrl(url: string | null | undefined): string | null {
   const normalizedUrl = normalizeText(url);
   if (!normalizedUrl) return null;
@@ -2617,15 +2676,23 @@ function normalizeDealBrainPlannedUrl(url: string | null | undefined): string | 
 }
 
 function classifyDealBrainFetchFailureStatus(responseStatus: number | null, error: unknown, context?: string): string {
-  if (Number.isFinite(Number(responseStatus))) {
-    return `http_${Number(responseStatus)}`;
-  }
-
   const normalizedContext = normalizeText(context).toLowerCase();
+  if (normalizedContext.includes("timeout")) return "timeout";
+  if (normalizedContext.includes("tls") || normalizedContext.includes("certificate")) return "tls_or_certificate_failure";
+  if (normalizedContext.includes("dns") || normalizedContext.includes("network")) return "dns_or_network_failure";
+  if (normalizedContext.includes("redirect")) return "redirect_block";
+  if (normalizedContext.includes("blocked") || normalizedContext.includes("private")) return "blocked_private_page_response";
+  if (normalizedContext.includes("unsupported_content_type")) return "unsupported_content_type";
   if (normalizedContext) return normalizedContext;
 
+  if (Number.isFinite(Number(responseStatus))) {
+    const normalizedStatus = Number(responseStatus);
+    if (normalizedStatus <= 0) return "blocked_private_page_response";
+    return `http_${normalizedStatus}`;
+  }
+
   const message = normalizeText(error instanceof Error ? error.message : String(error)).toLowerCase();
-  if (message.includes("timeout") || message.includes("aborted")) return "request_timeout";
+  if (message.includes("timeout") || message.includes("aborted")) return "timeout";
   if (
     message.includes("dns") ||
     message.includes("getaddrinfo") ||
@@ -2664,7 +2731,7 @@ function buildDealBrainFetchHeaders(): Record<string, string> {
 
 function shouldRetryDealBrainFailureStatus(failureStatus: string): boolean {
   return [
-    "request_timeout",
+    "timeout",
     "dns_or_network_failure",
     "tls_or_certificate_failure",
     "fetch_exception",
@@ -2689,6 +2756,12 @@ function isLikelyBlockedPrivatePageResponse(text: string): boolean {
 function isHebOrKrogerDomain(domain: string): boolean {
   const normalized = normalizeDomainLabel(domain);
   return isDomainFamilyMatch(normalized, "heb.com") || isDomainFamilyMatch(normalized, "kroger.com");
+}
+
+function hasLikelyBlockedShellMarkers(text: string): boolean {
+  const lower = normalizeText(text).toLowerCase();
+  if (!lower) return false;
+  return /(enable javascript|access denied|forbidden|captcha|bot detection|human verification|request blocked|unauthorized)/i.test(lower);
 }
 
 function collectDealBrainJsonStrings(value: unknown, target: string[], depth = 0): void {
@@ -2744,13 +2817,41 @@ function extractJsonLikePayloadCandidates(scriptBody: string): string[] {
   return Array.from(candidates).filter((candidate) => candidate.length <= 180_000);
 }
 
+function extractJsonLdPayloadText(rawHtml: string): string {
+  const collectedText: string[] = [];
+  const jsonLdMatches = rawHtml.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+  for (const match of jsonLdMatches) {
+    const scriptBody = String(match[1] || "");
+    if (!scriptBody || scriptBody.length > 220_000) continue;
+    const jsonCandidates = extractJsonLikePayloadCandidates(scriptBody);
+    for (const candidate of jsonCandidates) {
+      try {
+        const parsed = JSON.parse(candidate);
+        collectDealBrainJsonStrings(parsed, collectedText);
+      } catch {
+        // Ignore malformed JSON-LD snippets.
+      }
+      if (collectedText.length >= 400) break;
+    }
+    if (collectedText.length >= 400) break;
+  }
+
+  if (collectedText.length === 0) return "";
+  return sanitizeDealBrainProbePreview(collectedText.join(" "), SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS * 3);
+}
+
 function extractEmbeddedScriptPayloadText(rawHtml: string, domain: string): string {
-  if (!isHebOrKrogerDomain(domain)) return "";
+  const shouldInspect =
+    isHebOrKrogerDomain(domain) ||
+    /(__NEXT_DATA__|__NUXT__|__PRELOADED_STATE__|__APOLLO_STATE__|application\/json|hydration|hydrate)/i.test(rawHtml);
+  if (!shouldInspect) return "";
 
   const collectedText: string[] = [];
-  const scriptMatches = rawHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi);
+  const scriptMatches = rawHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi);
   for (const match of scriptMatches) {
-    const scriptBody = String(match[1] || "");
+    const scriptAttrs = normalizeText(match[1] || "").toLowerCase();
+    if (scriptAttrs.includes("application/ld+json")) continue;
+    const scriptBody = String(match[2] || "");
     if (!scriptBody || scriptBody.length > 220_000) continue;
     const jsonCandidates = extractJsonLikePayloadCandidates(scriptBody);
     for (const candidate of jsonCandidates) {
@@ -2786,29 +2887,53 @@ function buildDealBrainParserInput(rawBody: string, domain: string): {
   emptyPreviewReason: string | null;
   blockedPrivatePageStyle: boolean;
   jsShellPageDetected: boolean;
+  blockedShellResponseDetected: boolean;
+  emptyShellResponseDetected: boolean;
   extractedScriptTextLength: number;
+  extractedJsonLdTextLength: number;
+  extractedStructuredPayloadLength: number;
 } {
   const rawContentLength = String(rawBody || "").length;
   const visibleText = sanitizeDealBrainProbePreview(rawBody, SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS * 3);
   const visibleTextLength = visibleText.length;
   const extractedScriptText = extractEmbeddedScriptPayloadText(rawBody, domain);
+  const extractedJsonLdText = extractJsonLdPayloadText(rawBody);
   const extractedScriptTextLength = extractedScriptText.length;
-  const combined = `${visibleText} ${extractedScriptText}`.trim();
+  const extractedJsonLdTextLength = extractedJsonLdText.length;
+  const extractedStructuredPayloadLength = extractedScriptTextLength + extractedJsonLdTextLength;
+  const combined = `${visibleText} ${extractedScriptText} ${extractedJsonLdText}`.trim();
   const previewText = sanitizeDealBrainProbePreview(combined, SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_PREVIEW_CHARS);
   const sanitizedPreviewLength = previewText.length;
 
+  const veryShortHtmlShell =
+    rawContentLength > 0 &&
+    rawContentLength <= DEAL_BRAIN_EMPTY_SHELL_RAW_HTML_MAX_CHARS &&
+    /<(html|head|body|script)\b/i.test(rawBody);
   const jsShellPageDetected =
     visibleTextLength <= 60 &&
     /<script\b/i.test(rawBody) &&
     /(__next|__nuxt|webpack|hydrate|hydration|application\/json|preloaded_state|apollo)/i.test(rawBody);
-  const blockedPrivatePageStyle = isLikelyBlockedPrivatePageResponse(`${visibleText} ${extractedScriptText}`);
+  const blockedPrivatePageStyle = isLikelyBlockedPrivatePageResponse(`${visibleText} ${extractedScriptText} ${extractedJsonLdText}`);
+  const blockedShellResponseDetected =
+    sanitizedPreviewLength === 0 &&
+    veryShortHtmlShell &&
+    (blockedPrivatePageStyle || hasLikelyBlockedShellMarkers(rawBody));
+  const emptyShellResponseDetected =
+    sanitizedPreviewLength === 0 &&
+    veryShortHtmlShell &&
+    extractedStructuredPayloadLength === 0 &&
+    !blockedShellResponseDetected;
 
   let emptyPreviewReason: string | null = null;
   if (rawContentLength === 0) {
     emptyPreviewReason = "empty_response_body";
+  } else if (blockedShellResponseDetected) {
+    emptyPreviewReason = "blocked_shell_response";
+  } else if (emptyShellResponseDetected) {
+    emptyPreviewReason = "empty_shell_response";
   } else if (blockedPrivatePageStyle && sanitizedPreviewLength === 0) {
     emptyPreviewReason = "blocked_private_page_response";
-  } else if (jsShellPageDetected && extractedScriptTextLength === 0 && sanitizedPreviewLength === 0) {
+  } else if (jsShellPageDetected && extractedStructuredPayloadLength === 0 && sanitizedPreviewLength === 0) {
     emptyPreviewReason = "js_shell_without_extractable_payload";
   } else if (sanitizedPreviewLength === 0) {
     emptyPreviewReason = "empty_preview_after_sanitize";
@@ -2822,7 +2947,11 @@ function buildDealBrainParserInput(rawBody: string, domain: string): {
     emptyPreviewReason,
     blockedPrivatePageStyle,
     jsShellPageDetected,
+    blockedShellResponseDetected,
+    emptyShellResponseDetected,
     extractedScriptTextLength,
+    extractedJsonLdTextLength,
+    extractedStructuredPayloadLength,
   };
 }
 
@@ -9452,6 +9581,15 @@ async function collectShelfProofDealBrainCandidates(
   const visibleTextLengthByDomain: Record<string, number> = {};
   const sanitizedPreviewLengthByDomain: Record<string, number> = {};
   const emptyPreviewReasonByDomain: Record<string, Record<string, number>> = {};
+  const fetchStageOutcomeByDomain: Record<string, Record<string, number>> = {};
+  const parserEmptyCountByDomain: Record<string, number> = {};
+  const jsShellCountByDomain: Record<string, number> = {};
+  const structuredPayloadFoundByDomain: Record<string, number> = {};
+  const structuredPayloadEmptyByDomain: Record<string, number> = {};
+  const domainPathFailureSummary: Record<string, Record<string, {
+    failure_status_counts: Record<string, number>;
+    fetch_stage_outcome_counts: Record<string, number>;
+  }>> = {};
   const parserInputQualitySamples: Array<{
     domain: string;
     url_path: string;
@@ -9459,11 +9597,31 @@ async function collectShelfProofDealBrainCandidates(
     visible_text_length: number;
     sanitized_preview_length: number;
     empty_preview_reason: string | null;
+    fetch_stage_outcome: DealBrainFetchStageOutcome;
+    extracted_script_text_length: number;
+    extracted_json_ld_text_length: number;
+    extracted_structured_payload_length: number;
     content_type: string | null;
     status_code: number | null;
   }> = [];
   let retryAttemptCount = 0;
   const globallyAttemptedUrlSet = new Set<string>();
+  const recordFetchStageOutcome = (
+    domain: string | null | undefined,
+    urlPath: string | null | undefined,
+    outcome: DealBrainFetchStageOutcome,
+    failureStatus?: string | null,
+  ) => {
+    const domainKey = normalizeText(domain) || "unknown_domain";
+    incrementNestedCounterMap(fetchStageOutcomeByDomain, domainKey, outcome);
+    incrementDomainPathFailureSummary(
+      domainPathFailureSummary,
+      domainKey,
+      urlPath,
+      failureStatus || null,
+      outcome,
+    );
+  };
 
   if (prioritizedDiscoveredSources.length === 0) {
     return {
@@ -9597,10 +9755,18 @@ async function collectShelfProofDealBrainCandidates(
       summary.attempted_fetch_count += 1;
 
       const plannedDomain = normalizeDomainLabel(getHostnameFromUrlSafe(plannedUrl));
+      const plannedPath = getUrlPathSafe(plannedUrl);
       incrementCounterMap(attemptedUrlCountByDomain, plannedDomain || "unknown_domain");
       incrementCounterMap(attemptedUrlCountByFamily, plannedSource.sourceFamily);
+      recordFetchStageOutcome(plannedDomain || "unknown_domain", plannedPath, "connected", null);
       if (!isAllowedDealBrainFetchProbeDomain(plannedUrl)) {
         summary.blocked_count += 1;
+        recordFetchStageOutcome(
+          plannedDomain || "unknown_domain",
+          plannedPath,
+          "network_failure",
+          "unsafe_or_nonpublic_url",
+        );
         console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
           source_name: source.source_name,
           source_url: plannedUrl,
@@ -9613,6 +9779,12 @@ async function collectShelfProofDealBrainCandidates(
       if (expectedDomain && !isDomainFamilyMatch(plannedDomain, expectedDomain)) {
         summary.blocked_count += 1;
         summary.rejected_by_domain_mismatch_count += 1;
+        recordFetchStageOutcome(
+          plannedDomain || "unknown_domain",
+          plannedPath,
+          "redirect_blocked",
+          "source_domain_mismatch",
+        );
         console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
           source_name: source.source_name,
           source_url: plannedUrl,
@@ -9636,6 +9808,8 @@ async function collectShelfProofDealBrainCandidates(
           () => controller.abort("deal_brain_source_fetch_timeout"),
           DEAL_BRAIN_SOURCE_FETCH_TIMEOUT_MS,
         );
+        let fetchStageOutcome: DealBrainFetchStageOutcome = "request_sent";
+        recordFetchStageOutcome(plannedDomain || "unknown_domain", plannedPath, fetchStageOutcome, null);
 
         try {
           const response = await fetch(plannedUrl, {
@@ -9652,10 +9826,17 @@ async function collectShelfProofDealBrainCandidates(
           const contentLength = parseContentLengthSafe(response.headers.get("content-length"));
           const previewDomainKey = finalDomain || plannedDomain || "unknown_domain";
           const urlPath = getUrlPathSafe(finalUrl || plannedUrl);
+          fetchStageOutcome = "response_received";
+          recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, null);
+          fetchStageOutcome = "tls";
+          recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, null);
 
           if (!isAllowedDealBrainFetchProbeDomain(finalUrl)) {
             summary.blocked_count += 1;
             incrementCounterMap(failureByStatus, "redirect_block");
+            incrementCounterMap(failureByDomain, previewDomainKey);
+            fetchStageOutcome = "redirect_blocked";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, "redirect_block");
             console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
               source_name: source.source_name,
               source_url: plannedUrl,
@@ -9671,6 +9852,9 @@ async function collectShelfProofDealBrainCandidates(
             summary.blocked_count += 1;
             summary.rejected_by_domain_mismatch_count += 1;
             incrementCounterMap(failureByStatus, "redirect_block");
+            incrementCounterMap(failureByDomain, previewDomainKey);
+            fetchStageOutcome = "redirect_blocked";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, "redirect_block");
             console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
               source_name: source.source_name,
               source_url: plannedUrl,
@@ -9688,6 +9872,10 @@ async function collectShelfProofDealBrainCandidates(
             contentLength > SHELFPROOF_DEAL_BRAIN_FETCH_PROBE_MAX_CONTENT_LENGTH_BYTES
           ) {
             summary.blocked_count += 1;
+            incrementCounterMap(failureByDomain, previewDomainKey);
+            incrementCounterMap(failureByStatus, "content_length_exceeds_limit");
+            fetchStageOutcome = "unsupported_content_type";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, "content_length_exceeds_limit");
             console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
               source_name: source.source_name,
               source_url: plannedUrl,
@@ -9702,6 +9890,10 @@ async function collectShelfProofDealBrainCandidates(
 
           if (!isDealBrainFetchProbeAllowedContentType(contentType)) {
             summary.blocked_count += 1;
+            incrementCounterMap(failureByDomain, previewDomainKey);
+            incrementCounterMap(failureByStatus, "unsupported_content_type");
+            fetchStageOutcome = "unsupported_content_type";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, "unsupported_content_type");
             console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
               source_name: source.source_name,
               source_url: plannedUrl,
@@ -9725,10 +9917,17 @@ async function collectShelfProofDealBrainCandidates(
               continue;
             }
 
+            const failureStatus = classifyDealBrainFetchFailureStatus(
+              response.status,
+              null,
+              response.type === "opaque" ? "blocked_private_response" : "",
+            );
             summary.source_fetch_failed_count += 1;
             incrementCounterMap(failureByDomain, previewDomainKey);
-            incrementCounterMap(failureByStatus, classifyDealBrainFetchFailureStatus(response.status, null));
+            incrementCounterMap(failureByStatus, failureStatus);
             incrementCounterMap(failureByFamily, plannedSource.sourceFamily);
+            fetchStageOutcome = "network_failure";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, failureStatus);
             console.info("DEAL_BRAIN_SOURCE_FETCH_ERROR", {
               source_name: source.source_name,
               source_url: plannedUrl,
@@ -9736,6 +9935,7 @@ async function collectShelfProofDealBrainCandidates(
               source_domain: finalDomain || null,
               reason: "http_error",
               http_status: response.status,
+              failure_status: failureStatus,
             });
 
             candidates.push({
@@ -9757,10 +9957,13 @@ async function collectShelfProofDealBrainCandidates(
               deal_feed_source: "app_identified",
               confidence: 0,
               score: 0,
-              reject_reason: "source_fetch_failed",
+              reject_reason: failureStatus || "source_fetch_failed",
               preview_text: null,
               metadata: {
                 http_status: response.status,
+                fetch_stage_outcome: fetchStageOutcome,
+                failure_status: failureStatus,
+                url_path: urlPath,
                 source_family: plannedSource.sourceFamily,
                 discovery_origin: source.discovery_origin,
               },
@@ -9788,12 +9991,48 @@ async function collectShelfProofDealBrainCandidates(
             parserInput.sanitizedPreviewLength,
           );
 
+          if (parserInput.extractedStructuredPayloadLength > 0) {
+            incrementCounterMap(structuredPayloadFoundByDomain, previewDomainKey);
+          } else {
+            incrementCounterMap(structuredPayloadEmptyByDomain, previewDomainKey);
+          }
+
+          if (parserInput.emptyPreviewReason) {
+            incrementCounterMap(parserEmptyCountByDomain, previewDomainKey);
+          }
+
+          if (parserInput.jsShellPageDetected && parserInput.extractedStructuredPayloadLength === 0) {
+            incrementCounterMap(jsShellCountByDomain, previewDomainKey);
+          }
+
           if (parserInput.emptyPreviewReason) {
             incrementNestedCounterMap(emptyPreviewReasonByDomain, previewDomainKey, parserInput.emptyPreviewReason);
-            incrementCounterMap(
-              failureByStatus,
-              classifyDealBrainFetchFailureStatus(null, null, parserInput.emptyPreviewReason),
-            );
+            const parserFailureStatus = classifyDealBrainFetchFailureStatus(null, null, parserInput.emptyPreviewReason);
+            incrementCounterMap(failureByStatus, parserFailureStatus);
+
+            if (parserInput.blockedShellResponseDetected) {
+              fetchStageOutcome = "blocked_shell_response";
+            } else if (parserInput.emptyShellResponseDetected) {
+              fetchStageOutcome = "empty_shell_response";
+            } else if (parserInput.emptyPreviewReason === "empty_response_body") {
+              fetchStageOutcome = "empty_shell_response";
+            } else {
+              fetchStageOutcome = "parsed_visible_text";
+            }
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, parserFailureStatus);
+          } else if (parserInput.extractedStructuredPayloadLength > 0) {
+            fetchStageOutcome = "parsed_structured_payload";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, null);
+          } else {
+            fetchStageOutcome = "parsed_visible_text";
+            recordFetchStageOutcome(previewDomainKey, urlPath, fetchStageOutcome, null);
+          }
+
+          if (parserInput.extractedScriptTextLength > 0) {
+            recordFetchStageOutcome(previewDomainKey, urlPath, "parsed_embedded_json", null);
+          }
+          if (parserInput.extractedJsonLdTextLength > 0) {
+            recordFetchStageOutcome(previewDomainKey, urlPath, "parsed_json_ld", null);
           }
 
           parserInputQualitySamples.push({
@@ -9803,6 +10042,10 @@ async function collectShelfProofDealBrainCandidates(
             visible_text_length: parserInput.visibleTextLength,
             sanitized_preview_length: parserInput.sanitizedPreviewLength,
             empty_preview_reason: parserInput.emptyPreviewReason,
+            fetch_stage_outcome: fetchStageOutcome,
+            extracted_script_text_length: parserInput.extractedScriptTextLength,
+            extracted_json_ld_text_length: parserInput.extractedJsonLdTextLength,
+            extracted_structured_payload_length: parserInput.extractedStructuredPayloadLength,
             content_type: normalizeText(contentType) || null,
             status_code: Number.isFinite(Number(response.status)) ? Number(response.status) : null,
           });
@@ -9866,12 +10109,35 @@ async function collectShelfProofDealBrainCandidates(
           }
 
           if (matchedIntents.length === 0) {
-            summary.no_match_count += 1;
-            summary.no_product_match_count += 1;
-            incrementCounterMap(noMatchCountByDomain, previewDomainKey);
-            incrementCounterMap(noMatchCountByFamily, plannedSource.sourceFamily);
             const noMatchReason = parserInput.emptyPreviewReason ||
               (hasDealTerms ? "no_selected_intent_match" : "deal_language_not_found");
+            const parserInputIsEmpty = parserInput.sanitizedPreviewLength === 0;
+            const parserInputClassification =
+              parserInput.jsShellPageDetected && parserInput.extractedStructuredPayloadLength === 0
+                ? "js_shell_no_extractable_payload"
+                : "parser_input_empty";
+            const candidateClassification = parserInputIsEmpty
+              ? parserInputClassification
+              : "no_product_match";
+
+            if (candidateClassification === "no_product_match") {
+              summary.no_match_count += 1;
+              summary.no_product_match_count += 1;
+              incrementCounterMap(noMatchCountByDomain, previewDomainKey);
+              incrementCounterMap(noMatchCountByFamily, plannedSource.sourceFamily);
+            } else {
+              summary.source_fetch_failed_count += 1;
+              incrementCounterMap(failureByDomain, previewDomainKey);
+              incrementCounterMap(failureByFamily, plannedSource.sourceFamily);
+              incrementCounterMap(failureByStatus, noMatchReason || "parser_input_empty");
+              incrementDomainPathFailureSummary(
+                domainPathFailureSummary,
+                previewDomainKey,
+                urlPath,
+                noMatchReason || "parser_input_empty",
+                fetchStageOutcome,
+              );
+            }
 
             if (parserInput.blockedPrivatePageStyle) {
               incrementCounterMap(failureByStatus, "blocked_private_page_response");
@@ -9885,6 +10151,7 @@ async function collectShelfProofDealBrainCandidates(
               has_deal_terms: hasDealTerms,
               matched_intent_count: 0,
               reject_reason: noMatchReason,
+              classification: candidateClassification,
               parser_input_quality: {
                 raw_content_length: parserInput.rawContentLength,
                 visible_text_length: parserInput.visibleTextLength,
@@ -9895,13 +10162,17 @@ async function collectShelfProofDealBrainCandidates(
             });
 
             candidates.push({
-              id: `app-deal-${hashString(`${finalUrl}|no_product_match`)}`,
+              id: `app-deal-${hashString(`${finalUrl}|${candidateClassification}`)}`,
               intent_key: null,
               product_name: null,
-              display_title: `${source.source_name} has no selected product match`,
-              display_subtitle: hasDealTerms
-                ? "Deal language found but selected basket products were not matched"
-                : "No selected basket product terms or deal language found",
+              display_title: candidateClassification === "no_product_match"
+                ? `${source.source_name} has no selected product match`
+                : `${source.source_name} parser input unavailable`,
+              display_subtitle: candidateClassification === "no_product_match"
+                ? (hasDealTerms
+                  ? "Deal language found but selected basket products were not matched"
+                  : "No selected basket product terms or deal language found")
+                : `Parser input empty (${noMatchReason || "parser_input_empty"})`,
               source_name: source.source_name,
               store_name: source.store_name,
               source_url: finalUrl,
@@ -9911,7 +10182,7 @@ async function collectShelfProofDealBrainCandidates(
               radius_verified: source.radius_verified,
               distance_miles: source.distance_miles,
               status: "needs_confirmation",
-              classification: "no_product_match",
+              classification: candidateClassification,
               deal_feed_source: "app_identified",
               confidence: 0,
               score: 0,
@@ -9931,6 +10202,10 @@ async function collectShelfProofDealBrainCandidates(
                   url_path: urlPath,
                   content_type: normalizeText(contentType) || null,
                   status_code: Number(response.status),
+                  fetch_stage_outcome: fetchStageOutcome,
+                  extracted_script_text_length: parserInput.extractedScriptTextLength,
+                  extracted_json_ld_text_length: parserInput.extractedJsonLdTextLength,
+                  extracted_structured_payload_length: parserInput.extractedStructuredPayloadLength,
                 },
               },
             });
@@ -10020,6 +10295,10 @@ async function collectShelfProofDealBrainCandidates(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const failureStatus = classifyDealBrainFetchFailureStatus(null, error);
+          const normalizedMessage = normalizeText(message).toLowerCase();
+          const fetchExceptionStage: DealBrainFetchStageOutcome = failureStatus === "timeout" || normalizedMessage.includes("timeout")
+            ? "timeout"
+            : (failureStatus === "tls_or_certificate_failure" ? "tls" : "network_failure");
           const shouldRetry =
             retryIndex < DEAL_BRAIN_SOURCE_FETCH_MAX_RETRIES &&
             shouldRetryDealBrainFailureStatus(failureStatus);
@@ -10034,12 +10313,43 @@ async function collectShelfProofDealBrainCandidates(
           incrementCounterMap(failureByDomain, plannedDomain || "unknown_domain");
           incrementCounterMap(failureByStatus, failureStatus);
           incrementCounterMap(failureByFamily, plannedSource.sourceFamily);
+          recordFetchStageOutcome(plannedDomain || "unknown_domain", plannedPath, fetchExceptionStage, failureStatus);
           console.info("DEAL_BRAIN_SOURCE_FETCH_ERROR", {
             source_name: source.source_name,
             source_url: plannedUrl,
             reason: "request_failed",
             failure_status: failureStatus,
             error: message,
+          });
+
+          candidates.push({
+            id: `app-deal-${hashString(`${plannedUrl}|source_fetch_failed|${failureStatus}`)}`,
+            intent_key: null,
+            product_name: null,
+            display_title: `${source.source_name} source fetch failed`,
+            display_subtitle: `Fetch failed (${failureStatus}) while requesting source page`,
+            source_name: source.source_name,
+            store_name: source.store_name,
+            source_url: plannedUrl,
+            deal_url: plannedUrl,
+            source_domain: plannedDomain || null,
+            local_relevance_type: source.local_relevance_type,
+            radius_verified: source.radius_verified,
+            distance_miles: source.distance_miles,
+            status: "needs_confirmation",
+            classification: "source_fetch_failed",
+            deal_feed_source: "app_identified",
+            confidence: 0,
+            score: 0,
+            reject_reason: failureStatus || "source_fetch_failed",
+            preview_text: null,
+            metadata: {
+              failure_status: failureStatus,
+              fetch_stage_outcome: fetchExceptionStage,
+              url_path: plannedPath,
+              source_family: plannedSource.sourceFamily,
+              discovery_origin: source.discovery_origin,
+            },
           });
           break;
         } finally {
@@ -10099,6 +10409,12 @@ async function collectShelfProofDealBrainCandidates(
     visible_text_length_by_domain: visibleTextLengthByDomain,
     sanitized_preview_length_by_domain: sanitizedPreviewLengthByDomain,
     empty_preview_reason_by_domain: emptyPreviewReasonByDomain,
+    fetch_stage_outcome_by_domain: fetchStageOutcomeByDomain,
+    parser_empty_count_by_domain: parserEmptyCountByDomain,
+    js_shell_count_by_domain: jsShellCountByDomain,
+    structured_payload_found_by_domain: structuredPayloadFoundByDomain,
+    structured_payload_empty_by_domain: structuredPayloadEmptyByDomain,
+    domain_path_failure_summary: domainPathFailureSummary,
     parser_input_quality_samples: parserInputQualitySamples,
     retry_attempt_count: retryAttemptCount,
     max_source_count: DEAL_BRAIN_SOURCE_FETCH_MAX_SOURCE_COUNT,
