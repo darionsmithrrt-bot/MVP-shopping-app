@@ -577,6 +577,43 @@ const DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS = [
   "/sale",
 ];
 
+const DEAL_BRAIN_SOURCE_FAMILY_FUTURE_TYPES = [
+  "department_store",
+  "apparel",
+  "pharmacy",
+  "home_improvement",
+  "electronics",
+  "sporting_goods",
+  "general_retail",
+] as const;
+
+const DEAL_BRAIN_GROCERY_SOURCE_FAMILY_REGISTRY = [
+  { family_key: "walmart", display_name: "Walmart", store_name_patterns: ["walmart", "wal-mart"], known_domains: ["walmart.com"], preferred_deal_paths: ["/shop/deals", "/browse/deals", "/cp/grocery/976759"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "supercenter", notes: "major national grocery + general merchandise" },
+  { family_key: "target", display_name: "Target", store_name_patterns: ["target", "super target"], known_domains: ["target.com"], preferred_deal_paths: ["/c/weekly-ad/-/N-4sv13", "/c/deals/-/N-55e69", "/c/grocery-deals/-/N-5xt1a"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "supercenter", notes: "major national grocery + general merchandise" },
+  { family_key: "costco", display_name: "Costco", store_name_patterns: ["costco", "costco wholesale"], known_domains: ["costco.com"], preferred_deal_paths: ["/warehouse-savings", "/coupon-book", "/hot-buys"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "club_store", notes: "club store" },
+  { family_key: "sams_club", display_name: "Sam's Club", store_name_patterns: ["sam's club", "sams club", "sam club"], known_domains: ["samsclub.com"], preferred_deal_paths: ["/content/instant-savings", "/c/instant-savings", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "club_store", notes: "club store" },
+  { family_key: "kroger", display_name: "Kroger Family", store_name_patterns: ["kroger", "ralphs", "fred meyer", "fredmeyer", "king soopers", "smith's", "smiths", "dillons", "fry's", "qfc", "food 4 less", "pick n save", "metro market", "harris teeter", "mariano's", "city market"], known_domains: ["kroger.com", "ralphs.com", "fredmeyer.com", "kingsoopers.com", "smithsfoodanddrug.com", "dillons.com", "frysfood.com", "qfc.com", "food4less.com", "picknsave.com", "metromarket.net", "harristeeter.com", "marianos.com", "citymarket.com"], preferred_deal_paths: ["/savings/cl/coupons", "/pr/weeklyad", "/savings/events", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "multi-banner Kroger family" },
+  { family_key: "albertsons_safeway", display_name: "Albertsons / Safeway Family", store_name_patterns: ["albertsons", "safeway", "vons", "randalls", "jewel", "jewel osco", "acme", "shaw's", "shaws", "tom thumb", "star market", "pavilions", "carrs"], known_domains: ["safeway.com", "albertsons.com", "vons.com", "randalls.com", "jewelosco.com", "acmemarkets.com", "shaws.com", "tomthumb.com", "starmarket.com", "pavilions.com", "carrsqc.com"], preferred_deal_paths: ["/shop/deals", "/foru/coupons-deals", "/weekly-ad", "/weeklyad"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Albertsons Companies banners" },
+  { family_key: "heb", display_name: "H-E-B", store_name_patterns: ["h-e-b", "heb", "h e b"], known_domains: ["heb.com"], preferred_deal_paths: ["/weekly-ads", "/savings-and-coupons", "/digital-coupon/coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Texas regional" },
+  { family_key: "publix", display_name: "Publix", store_name_patterns: ["publix"], known_domains: ["publix.com"], preferred_deal_paths: ["/savings/weekly-ad", "/savings/digital-coupons", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Southeast regional" },
+  { family_key: "aldi", display_name: "ALDI", store_name_patterns: ["aldi"], known_domains: ["aldi.us"], preferred_deal_paths: ["/weekly-specials", "/weekly-ads", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "discount grocer" },
+  { family_key: "lidl", display_name: "Lidl", store_name_patterns: ["lidl"], known_domains: ["lidl.com", "lidl.us"], preferred_deal_paths: ["/weekly-ads", "/offers", "/specials"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "discount grocer" },
+  { family_key: "food_lion", display_name: "Food Lion", store_name_patterns: ["food lion"], known_domains: ["foodlion.com"], preferred_deal_paths: ["/weekly-ad", "/savings", "/coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Ahold Delhaize banner" },
+  { family_key: "giant", display_name: "Giant", store_name_patterns: ["giant", "giant food", "giant martin", "martin's"], known_domains: ["giantfood.com", "giantfoodstores.com"], preferred_deal_paths: ["/weekly-circular", "/savings", "/coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "multiple Giant banners" },
+  { family_key: "stop_and_shop", display_name: "Stop & Shop", store_name_patterns: ["stop & shop", "stop and shop"], known_domains: ["stopandshop.com"], preferred_deal_paths: ["/weekly-circular", "/savings", "/coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Ahold Delhaize banner" },
+  { family_key: "wegmans", display_name: "Wegmans", store_name_patterns: ["wegmans"], known_domains: ["wegmans.com"], preferred_deal_paths: ["/meals2go", "/deals", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "regional Northeast" },
+  { family_key: "shoprite", display_name: "ShopRite", store_name_patterns: ["shoprite", "shop rite"], known_domains: ["shoprite.com"], preferred_deal_paths: ["/weeklyad", "/deals", "/digital-coupons"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Wakefern cooperative" },
+  { family_key: "meijer", display_name: "Meijer", store_name_patterns: ["meijer"], known_domains: ["meijer.com"], preferred_deal_paths: ["/weeklyad", "/mperks", "/deals"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "supercenter", notes: "Midwest supercenter" },
+  { family_key: "hyvee", display_name: "Hy-Vee", store_name_patterns: ["hy-vee", "hyvee"], known_domains: ["hy-vee.com"], preferred_deal_paths: ["/deals", "/aisles-online", "/weeklyad"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Midwest regional" },
+  { family_key: "winco", display_name: "WinCo", store_name_patterns: ["winco", "winco foods"], known_domains: ["wincofoods.com"], preferred_deal_paths: ["/deals", "/weekly-ad", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "employee-owned regional" },
+  { family_key: "save_a_lot", display_name: "Save A Lot", store_name_patterns: ["save a lot", "save-a-lot"], known_domains: ["savealot.com"], preferred_deal_paths: ["/weekly-ad", "/deals", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "discount grocer" },
+  { family_key: "piggly_wiggly", display_name: "Piggly Wiggly", store_name_patterns: ["piggly wiggly", "piggly"], known_domains: ["pigglywiggly.com"], preferred_deal_paths: ["/weekly-ad", "/coupons", "/specials"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "franchise/regional banners" },
+  { family_key: "raleys", display_name: "Raley's", store_name_patterns: ["raley", "bel air", "nob hill", "food source"], known_domains: ["raleys.com"], preferred_deal_paths: ["/offers", "/weekly-ad", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Raley's family banners" },
+  { family_key: "foodland", display_name: "Foodland", store_name_patterns: ["foodland"], known_domains: ["foodland.com"], preferred_deal_paths: ["/weekly-specials", "/deals", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "regional banners" },
+  { family_key: "kta", display_name: "KTA", store_name_patterns: ["kta", "kta super stores", "ktasuperstores"], known_domains: ["ktasuperstores.com"], preferred_deal_paths: ["/weekly-ad", "/weekly-specials", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "grocery", notes: "Hawaii local grocer" },
+  { family_key: "commissary_deca", display_name: "Commissary / DeCA", store_name_patterns: ["commissary", "deca", "mycommissary", "defense commissary agency"], known_domains: ["commissaries.com", "shopmyexchange.com", "mynavyexchange.com"], preferred_deal_paths: ["/savings/featured-items", "/our-agency/shoppers-guide-to-savings", "/savings"], fallback_deal_paths: DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS, source_type: "commissary", notes: "military commissary network" },
+] as const;
+
 const SHELFPROOF_FIRST_RUN_BASKET_INTENT_LOOKUP = new Map(
   SHELFPROOF_FIRST_RUN_BASKET_INTENT_CATALOG.map((entry) => [entry.intent_key, entry]),
 );
@@ -2549,106 +2586,99 @@ function classifyDealBrainFetchFailureStatus(responseStatus: number | null, erro
   return "request_failed";
 }
 
-function resolveDealBrainSourceFamily(source: {
+function normalizeDealBrainStoreNameForFamilyMatch(value: unknown): string {
+  return normalizeText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function resolveDealBrainSourceFamilyMatch(source: {
   source_name?: string | null;
+  store_name?: string | null;
   source_domain?: string | null;
   source_url?: string | null;
   deal_url?: string | null;
-}): string {
-  const sourceName = normalizeText(source.source_name).toLowerCase();
+}): {
+  family_key: string;
+  display_name: string;
+  source_type: string;
+  notes: string | null;
+  matched: boolean;
+  matched_by: "domain" | "alias" | "none";
+  known_domains: string[];
+  preferred_deal_paths: string[];
+  fallback_deal_paths: string[];
+} {
+  const sourceName = normalizeDealBrainStoreNameForFamilyMatch(source.source_name);
+  const storeName = normalizeDealBrainStoreNameForFamilyMatch(source.store_name);
   const sourceDomain = normalizeDomainLabel(
     source.source_domain || getHostnameFromUrlSafe(source.source_url || source.deal_url),
   );
-  const sourceText = `${sourceName} ${sourceDomain}`;
+  for (const family of DEAL_BRAIN_GROCERY_SOURCE_FAMILY_REGISTRY) {
+    const domainMatched = family.known_domains.some((knownDomain) =>
+      sourceDomain && isDomainFamilyMatch(sourceDomain, knownDomain)
+    );
+    if (domainMatched) {
+      return {
+        family_key: family.family_key,
+        display_name: family.display_name,
+        source_type: family.source_type,
+        notes: family.notes || null,
+        matched: true,
+        matched_by: "domain",
+        known_domains: [...family.known_domains],
+        preferred_deal_paths: [...family.preferred_deal_paths],
+        fallback_deal_paths: [...family.fallback_deal_paths],
+      };
+    }
 
-  if (/\bheb\b|h-e-b|heb\.com/.test(sourceText)) return "heb";
-  if (/\bkroger\b|kroger\.com|ralphs|fredmeyer|kingsoopers|smithsfoodanddrug/.test(sourceText)) return "kroger";
-  if (/\bwalmart\b|walmart\.com/.test(sourceText)) return "walmart";
-  if (/\bsafeway\b|safeway\.com|albertsons|randalls|vons|jewelosco|acmemarkets|shaws/.test(sourceText)) return "safeway";
-  if (/\btarget\b|target\.com/.test(sourceText)) return "target";
-  if (/\bcostco\b|costco\.com/.test(sourceText)) return "costco";
-  if (/\bdeca\b|\bcommissary\b|commissaries\.com|mycom/.test(sourceText)) return "commissary";
-  if (/\bkta\b|ktasuperstores/.test(sourceText)) return "kta";
-  return "unknown";
-}
-
-function getDealBrainFamilyInferredPaths(sourceFamily: string): string[] {
-  if (sourceFamily === "heb") {
-    return [
-      "/weekly-ads",
-      "/savings-and-coupons",
-      "/digital-coupon/coupons",
-    ];
+    const aliasMatched = family.store_name_patterns.some((pattern) => {
+      const normalizedPattern = normalizeDealBrainStoreNameForFamilyMatch(pattern);
+      if (!normalizedPattern) return false;
+      return sourceName.includes(normalizedPattern) || storeName.includes(normalizedPattern);
+    });
+    if (aliasMatched) {
+      return {
+        family_key: family.family_key,
+        display_name: family.display_name,
+        source_type: family.source_type,
+        notes: family.notes || null,
+        matched: true,
+        matched_by: "alias",
+        known_domains: [...family.known_domains],
+        preferred_deal_paths: [...family.preferred_deal_paths],
+        fallback_deal_paths: [...family.fallback_deal_paths],
+      };
+    }
   }
 
-  if (sourceFamily === "kroger") {
-    return [
-      "/savings/cl/coupons",
-      "/pr/weeklyad",
-      "/savings/events",
-    ];
-  }
-
-  if (sourceFamily === "walmart") {
-    return [
-      "/shop/deals",
-      "/browse/deals",
-      "/cp/grocery/976759",
-    ];
-  }
-
-  if (sourceFamily === "safeway") {
-    return [
-      "/shop/deals",
-      "/foru/coupons-deals",
-      "/weekly-ad",
-    ];
-  }
-
-  if (sourceFamily === "target") {
-    return [
-      "/c/weekly-ad/-/N-4sv13",
-      "/c/deals/-/N-55e69",
-      "/c/grocery-deals/-/N-5xt1a",
-    ];
-  }
-
-  if (sourceFamily === "costco") {
-    return [
-      "/warehouse-savings",
-      "/coupon-book",
-      "/hot-buys",
-    ];
-  }
-
-  if (sourceFamily === "commissary") {
-    return [
-      "/our-agency/stores-locations",
-      "/savings/featured-items",
-      "/our-agency/shoppers-guide-to-savings",
-    ];
-  }
-
-  if (sourceFamily === "kta") {
-    return [
-      "/weekly-ad",
-      "/weekly-specials",
-      "/savings",
-    ];
-  }
-
-  return [];
+  return {
+    family_key: "local_independent_or_unknown",
+    display_name: "Local Independent / Unknown Grocery",
+    source_type: "grocery",
+    notes: "unmatched family; attempt only known provided website/origin",
+    matched: false,
+    matched_by: "none",
+    known_domains: [],
+    preferred_deal_paths: [],
+    fallback_deal_paths: [...DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS],
+  };
 }
 
 function buildDealBrainPlannedUrlsForSource(source: DealBrainLocalSourceCandidate): {
   sourceFamily: string;
+  sourceFamilyDisplayName: string;
+  sourceFamilyMatched: boolean;
+  sourceType: string;
+  familyMatchMethod: "domain" | "alias" | "none";
+  hasKnownWebsite: boolean;
+  missingWebsite: boolean;
   plannedUrls: string[];
 } {
   const knownSourceUrl = normalizeDealBrainPlannedUrl(safeUrlFromUnknown(source.source_url));
   const knownDealUrl = normalizeDealBrainPlannedUrl(safeUrlFromUnknown(source.deal_url));
   const expectedDomain = normalizeDomainLabel(source.source_domain || getHostnameFromUrlSafe(knownSourceUrl || knownDealUrl));
-  const sourceFamily = resolveDealBrainSourceFamily({
+  const familyMatch = resolveDealBrainSourceFamilyMatch({
     source_name: source.source_name,
+    store_name: source.store_name,
     source_domain: expectedDomain,
     source_url: knownSourceUrl,
     deal_url: knownDealUrl,
@@ -2672,7 +2702,11 @@ function buildDealBrainPlannedUrlsForSource(source: DealBrainLocalSourceCandidat
 
   pushSeedOrigin(knownSourceUrl);
   pushSeedOrigin(knownDealUrl);
-  if (expectedDomain) pushSeedOrigin(`https://${expectedDomain}`);
+  if (expectedDomain) {
+    pushSeedOrigin(`https://${expectedDomain}`);
+  } else if (familyMatch.matched && familyMatch.known_domains.length > 0) {
+    pushSeedOrigin(`https://${familyMatch.known_domains[0]}`);
+  }
 
   const plannedUrls: string[] = [];
   const plannedUrlSet = new Set<string>();
@@ -2688,9 +2722,15 @@ function buildDealBrainPlannedUrlsForSource(source: DealBrainLocalSourceCandidat
   pushPlannedUrl(knownSourceUrl);
   pushPlannedUrl(knownDealUrl);
 
-  const familyPaths = getDealBrainFamilyInferredPaths(sourceFamily);
+  const familyPaths = familyMatch.preferred_deal_paths;
   for (const origin of seedOrigins) {
     for (const path of familyPaths) {
+      pushPlannedUrl(`${origin}${path}`);
+    }
+  }
+
+  for (const origin of seedOrigins) {
+    for (const path of familyMatch.fallback_deal_paths) {
       pushPlannedUrl(`${origin}${path}`);
     }
   }
@@ -2701,9 +2741,45 @@ function buildDealBrainPlannedUrlsForSource(source: DealBrainLocalSourceCandidat
     }
   }
 
+  const hasKnownWebsite = Boolean(knownSourceUrl || knownDealUrl || expectedDomain || seedOrigins.length > 0);
+  const missingWebsite = !hasKnownWebsite;
+
   return {
-    sourceFamily,
+    sourceFamily: familyMatch.family_key,
+    sourceFamilyDisplayName: familyMatch.display_name,
+    sourceFamilyMatched: familyMatch.matched,
+    sourceType: familyMatch.source_type,
+    familyMatchMethod: familyMatch.matched_by,
+    hasKnownWebsite,
+    missingWebsite,
     plannedUrls: plannedUrls.slice(0, DEAL_BRAIN_SOURCE_FETCH_MAX_URLS_PER_SOURCE),
+  };
+}
+
+function inferDealBrainSourceCandidateFromStoreHint(storeName: string): DealBrainLocalSourceCandidate {
+  const normalizedStoreName = normalizeText(storeName);
+  const familyMatch = resolveDealBrainSourceFamilyMatch({
+    source_name: normalizedStoreName,
+    store_name: normalizedStoreName,
+    source_domain: null,
+    source_url: null,
+    deal_url: null,
+  });
+  const preferredDomain = familyMatch.known_domains.length > 0 ? familyMatch.known_domains[0] : "";
+  const inferredSourceUrl = preferredDomain ? safeUrlFromUnknown(`https://${preferredDomain}`) : null;
+
+  return {
+    source_name: normalizedStoreName,
+    store_name: normalizedStoreName,
+    source_url: inferredSourceUrl,
+    deal_url: null,
+    source_domain: preferredDomain || null,
+    city: null,
+    state: null,
+    distance_miles: null,
+    radius_verified: false,
+    local_relevance_type: "online_but_locally_usable",
+    discovery_origin: familyMatch.matched ? "family_inferred_store_hint" : "store_hint_unmatched",
   };
 }
 
@@ -8817,6 +8893,13 @@ async function collectShelfProofDealBrainCandidates(
     "followedStores",
     "followed_stores",
   ];
+  const storeHintKeys = [
+    "stores",
+    "nearbyStores",
+    "nearby_stores",
+    "followedStores",
+    "followed_stores",
+  ];
 
   console.info("DEAL_BRAIN_LOCAL_SOURCE_DISCOVERY_START", {
     trusted_source_count: Array.isArray(params.trustedSources) ? params.trustedSources.length : 0,
@@ -8825,6 +8908,8 @@ async function collectShelfProofDealBrainCandidates(
 
   const discoveredSources: DealBrainLocalSourceCandidate[] = [];
   const sourceKeySet = new Set<string>();
+  const storeNameHints = new Set<string>();
+  let requestHintCount = 0;
 
   const pushDiscoveredSource = (candidate: DealBrainLocalSourceCandidate) => {
     const sourceName = normalizeText(candidate.source_name || candidate.store_name || "").toLowerCase();
@@ -8864,11 +8949,15 @@ async function collectShelfProofDealBrainCandidates(
   for (const key of requestSourceArrays) {
     const rawArray = requestRecord[key];
     if (!Array.isArray(rawArray)) continue;
+    requestHintCount += rawArray.length;
 
     for (const row of rawArray) {
       if (typeof row === "string") {
         const sourceName = normalizeText(row);
         if (!sourceName) continue;
+        if (storeHintKeys.includes(key)) {
+          storeNameHints.add(sourceName);
+        }
         pushDiscoveredSource({
           source_name: sourceName,
           store_name: sourceName,
@@ -8891,6 +8980,7 @@ async function collectShelfProofDealBrainCandidates(
       const sourceName = normalizeText(
         rowRecord.source_name || rowRecord.store_name || rowRecord.merchant_name || rowRecord.business_name || rowRecord.name,
       );
+      const storeName = normalizeText(rowRecord.store_name || sourceName);
       const sourceUrl = safeUrlFromUnknown(rowRecord.source_url || rowRecord.website_url || rowRecord.store_url || rowRecord.url);
       const dealUrl = safeUrlFromUnknown(rowRecord.deal_url || rowRecord.weekly_ad_url || rowRecord.promo_url || rowRecord.promotions_url || rowRecord.coupons_url);
       const sourceDomain = normalizeDomainLabel(
@@ -8901,9 +8991,14 @@ async function collectShelfProofDealBrainCandidates(
 
       if (!sourceName && !sourceDomain && !sourceUrl && !dealUrl) continue;
 
+      if (storeHintKeys.includes(key)) {
+        if (storeName) storeNameHints.add(storeName);
+        else if (sourceName) storeNameHints.add(sourceName);
+      }
+
       pushDiscoveredSource({
         source_name: sourceName || normalizeText(sourceDomain || "Local store"),
-        store_name: normalizeText(rowRecord.store_name || sourceName || sourceDomain || "Store"),
+        store_name: normalizeText(storeName || sourceName || sourceDomain || "Store"),
         source_url: sourceUrl,
         deal_url: dealUrl,
         source_domain: sourceDomain || null,
@@ -8917,19 +9012,25 @@ async function collectShelfProofDealBrainCandidates(
     }
   }
 
+  for (const storeNameHint of storeNameHints) {
+    const inferredCandidate = inferDealBrainSourceCandidateFromStoreHint(storeNameHint);
+    pushDiscoveredSource(inferredCandidate);
+  }
+
   const normalizedLocationName = normalizeText(params.locationName);
   const locationContextLabel = normalizedLocationName || `${params.latitude.toFixed(3)}, ${params.longitude.toFixed(3)}`;
   const hasExplicitLocationContext = Boolean(
     normalizedLocationName ||
       (Number.isFinite(params.latitude) && Number.isFinite(params.longitude) && Number.isFinite(params.radiusMiles) && params.radiusMiles > 0),
   );
+  const hasRequestSourceHints = requestHintCount > 0;
 
   const prioritizedDiscoveredSources = [...discoveredSources]
     .sort((left, right) => {
       const leftIsRequest = left.discovery_origin.startsWith("request:");
       const rightIsRequest = right.discovery_origin.startsWith("request:");
 
-      if (hasExplicitLocationContext && leftIsRequest !== rightIsRequest) {
+      if (hasRequestSourceHints && leftIsRequest !== rightIsRequest) {
         return leftIsRequest ? -1 : 1;
       }
 
@@ -8953,7 +9054,9 @@ async function collectShelfProofDealBrainCandidates(
     discovered_source_count: prioritizedDiscoveredSources.length,
     discovered_source_total_count: discoveredSources.length,
     has_explicit_location_context: hasExplicitLocationContext,
-    request_priority_enabled: hasExplicitLocationContext,
+    request_priority_enabled: hasRequestSourceHints,
+    request_hint_count: requestHintCount,
+    store_hint_count: storeNameHints.size,
     source_names: prioritizedDiscoveredSources.map((source) => source.source_name).filter(Boolean).slice(0, 20),
   });
 
@@ -8978,6 +9081,16 @@ async function collectShelfProofDealBrainCandidates(
   const noMatchCountByDomain: Record<string, number> = {};
   const failureByDomain: Record<string, number> = {};
   const failureByStatus: Record<string, number> = {};
+  const sourceFamilyCounts: Record<string, number> = {};
+  const plannedUrlCountByFamily: Record<string, number> = {};
+  const attemptedUrlCountByFamily: Record<string, number> = {};
+  const successfulUrlCountByFamily: Record<string, number> = {};
+  const noMatchCountByFamily: Record<string, number> = {};
+  const failureByFamily: Record<string, number> = {};
+  const unknownStoreCandidates = new Set<string>();
+  const missingWebsiteSourceCandidates = new Set<string>();
+  let sourceFamilyMatchCount = 0;
+  let sourceFamilyUnmatchedCount = 0;
   const globallyAttemptedUrlSet = new Set<string>();
 
   if (prioritizedDiscoveredSources.length === 0) {
@@ -9026,6 +9139,16 @@ async function collectShelfProofDealBrainCandidates(
     }
 
     const plannedSource = buildDealBrainPlannedUrlsForSource(source);
+    incrementCounterMap(sourceFamilyCounts, plannedSource.sourceFamily);
+    if (plannedSource.sourceFamilyMatched) {
+      sourceFamilyMatchCount += 1;
+    } else {
+      sourceFamilyUnmatchedCount += 1;
+      if (normalizeText(source.store_name || source.source_name)) {
+        unknownStoreCandidates.add(normalizeText(source.store_name || source.source_name));
+      }
+    }
+
     const expectedDomain = normalizeDomainLabel(
       source.source_domain || getHostnameFromUrlSafe(source.source_url || source.deal_url),
     );
@@ -9035,11 +9158,18 @@ async function collectShelfProofDealBrainCandidates(
       globallyAttemptedUrlSet.add(dedupeKey);
       return true;
     });
+    for (const _plannedUrl of plannedUrls) {
+      incrementCounterMap(plannedUrlCountByFamily, plannedSource.sourceFamily);
+    }
 
     console.info("DEAL_BRAIN_SOURCE_URL_PLAN", {
       source_name: source.source_name,
       source_domain: expectedDomain || null,
       source_family: plannedSource.sourceFamily,
+      source_family_display_name: plannedSource.sourceFamilyDisplayName,
+      source_family_matched: plannedSource.sourceFamilyMatched,
+      source_type: plannedSource.sourceType,
+      source_family_match_method: plannedSource.familyMatchMethod,
       planned_url_count: plannedUrls.length,
       planned_urls: plannedUrls.slice(0, 12),
       discovery_origin: source.discovery_origin,
@@ -9047,12 +9177,21 @@ async function collectShelfProofDealBrainCandidates(
 
     if (plannedUrls.length === 0) {
       summary.source_discovery_failed_count += 1;
+      if (plannedSource.missingWebsite) {
+        missingWebsiteSourceCandidates.add(normalizeText(source.store_name || source.source_name));
+      }
+
+      const sourceDiscoveryRejectReason = plannedSource.missingWebsite
+        ? "source_discovery_failed_missing_website"
+        : "source_discovery_failed";
       candidates.push({
         id: `app-deal-${hashString(`${source.source_name}|source_discovery_failed`)}`,
         intent_key: null,
         product_name: null,
         display_title: `${source.source_name} source discovery failed`,
-        display_subtitle: "No website or deal URL available to build source fetch plan",
+        display_subtitle: plannedSource.missingWebsite
+          ? "Missing website/source URL for source discovery"
+          : "No website or deal URL available to build source fetch plan",
         source_name: source.source_name,
         store_name: source.store_name,
         source_url: undefined,
@@ -9066,9 +9205,12 @@ async function collectShelfProofDealBrainCandidates(
         deal_feed_source: "app_identified",
         confidence: 0,
         score: 0,
-        reject_reason: "source_discovery_failed",
+        reject_reason: sourceDiscoveryRejectReason,
         preview_text: null,
         metadata: {
+          source_family: plannedSource.sourceFamily,
+          source_family_display_name: plannedSource.sourceFamilyDisplayName,
+          source_family_matched: plannedSource.sourceFamilyMatched,
           discovery_origin: source.discovery_origin,
           location_context: locationContextLabel,
         },
@@ -9084,6 +9226,7 @@ async function collectShelfProofDealBrainCandidates(
 
       const plannedDomain = normalizeDomainLabel(getHostnameFromUrlSafe(plannedUrl));
       incrementCounterMap(attemptedUrlCountByDomain, plannedDomain || "unknown_domain");
+      incrementCounterMap(attemptedUrlCountByFamily, plannedSource.sourceFamily);
       if (!isAllowedDealBrainFetchProbeDomain(plannedUrl)) {
         summary.blocked_count += 1;
         console.info("DEAL_BRAIN_SOURCE_FETCH_BLOCKED", {
@@ -9196,6 +9339,7 @@ async function collectShelfProofDealBrainCandidates(
           summary.source_fetch_failed_count += 1;
           incrementCounterMap(failureByDomain, finalDomain || plannedDomain || "unknown_domain");
           incrementCounterMap(failureByStatus, classifyDealBrainFetchFailureStatus(response.status, null));
+          incrementCounterMap(failureByFamily, plannedSource.sourceFamily);
           console.info("DEAL_BRAIN_SOURCE_FETCH_ERROR", {
             source_name: source.source_name,
             source_url: plannedUrl,
@@ -9228,6 +9372,7 @@ async function collectShelfProofDealBrainCandidates(
             preview_text: null,
             metadata: {
               http_status: response.status,
+              source_family: plannedSource.sourceFamily,
               discovery_origin: source.discovery_origin,
             },
           });
@@ -9262,6 +9407,7 @@ async function collectShelfProofDealBrainCandidates(
           summary.no_match_count += 1;
           summary.no_product_match_count += 1;
           incrementCounterMap(noMatchCountByDomain, finalDomain || plannedDomain || "unknown_domain");
+          incrementCounterMap(noMatchCountByFamily, plannedSource.sourceFamily);
           console.info("DEAL_BRAIN_SOURCE_FETCH_NO_MATCH", {
             source_name: source.source_name,
             source_url: plannedUrl,
@@ -9298,6 +9444,7 @@ async function collectShelfProofDealBrainCandidates(
             metadata: {
               has_deal_language: hasDealTerms,
               matched_intent_count: 0,
+              source_family: plannedSource.sourceFamily,
               discovery_origin: source.discovery_origin,
             },
           });
@@ -9351,6 +9498,10 @@ async function collectShelfProofDealBrainCandidates(
               ai_extraction_enabled: false,
               database_write_enabled: false,
               public_verified_output_enabled: false,
+              source_family: plannedSource.sourceFamily,
+              source_family_display_name: plannedSource.sourceFamilyDisplayName,
+              source_family_match_method: plannedSource.familyMatchMethod,
+              source_type: plannedSource.sourceType,
               discovery_origin: source.discovery_origin,
             },
           });
@@ -9359,6 +9510,7 @@ async function collectShelfProofDealBrainCandidates(
         sourceSucceeded = true;
         summary.success_count += 1;
         incrementCounterMap(successfulUrlCountByDomain, finalDomain || plannedDomain || "unknown_domain");
+        incrementCounterMap(successfulUrlCountByFamily, plannedSource.sourceFamily);
         console.info("DEAL_BRAIN_SOURCE_FETCH_SUCCESS", {
           source_name: source.source_name,
           source_url: plannedUrl,
@@ -9375,6 +9527,7 @@ async function collectShelfProofDealBrainCandidates(
         const message = error instanceof Error ? error.message : String(error);
         incrementCounterMap(failureByDomain, plannedDomain || "unknown_domain");
         incrementCounterMap(failureByStatus, classifyDealBrainFetchFailureStatus(null, error));
+        incrementCounterMap(failureByFamily, plannedSource.sourceFamily);
         console.info("DEAL_BRAIN_SOURCE_FETCH_ERROR", {
           source_name: source.source_name,
           source_url: plannedUrl,
@@ -9393,6 +9546,9 @@ async function collectShelfProofDealBrainCandidates(
     ...summary,
     selected_intent_count: selectedIntents.length,
     selected_intent_keys: selectedIntents.map((intent) => intent.intent_key),
+    request_sources_optional_hints: true,
+    request_source_hints_present: hasRequestSourceHints,
+    request_source_hint_count: requestHintCount,
     no_nearby_source_candidates: summary.discovered_source_count === 0,
     no_source_urls_discovered: summary.source_discovery_failed_count >= summary.discovered_source_count && summary.discovered_source_count > 0,
     source_fetch_failed: summary.source_fetch_failed_count > 0,
@@ -9402,6 +9558,16 @@ async function collectShelfProofDealBrainCandidates(
     attempted_url_count_by_domain: attemptedUrlCountByDomain,
     successful_url_count_by_domain: successfulUrlCountByDomain,
     no_match_count_by_domain: noMatchCountByDomain,
+    source_family_match_count: sourceFamilyMatchCount,
+    source_family_unmatched_count: sourceFamilyUnmatchedCount,
+    source_family_counts: sourceFamilyCounts,
+    unknown_store_candidates: Array.from(unknownStoreCandidates).slice(0, 50),
+    missing_website_source_candidates: Array.from(missingWebsiteSourceCandidates).slice(0, 50),
+    planned_url_count_by_family: plannedUrlCountByFamily,
+    attempted_url_count_by_family: attemptedUrlCountByFamily,
+    successful_url_count_by_family: successfulUrlCountByFamily,
+    no_match_count_by_family: noMatchCountByFamily,
+    failure_by_family: failureByFamily,
     failure_by_domain: failureByDomain,
     failure_by_status: failureByStatus,
     max_source_count: DEAL_BRAIN_SOURCE_FETCH_MAX_SOURCE_COUNT,
