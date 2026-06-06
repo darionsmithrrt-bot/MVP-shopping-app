@@ -8427,6 +8427,51 @@ body {
     productContext,
     source = "unknown",
   } = {}) => {
+    const evaluateSecondGateRpcRow = (row, attemptedStoreIdCandidates = []) => {
+      const normalizedStoreCandidates = (Array.isArray(attemptedStoreIdCandidates) ? attemptedStoreIdCandidates : [])
+        .map((value) => String(value || "").trim())
+        .filter(Boolean);
+      const found = row?.found === true;
+      const productLocationId = row?.product_location_id || row?.id || null;
+      const rowStoreId = String(row?.store_id || "").trim();
+      const storeIdMatchesAttempt = Boolean(rowStoreId) && normalizedStoreCandidates.includes(rowStoreId);
+      const hasLocationOrPriceSignal = [
+        row?.aisle,
+        row?.section,
+        row?.shelf,
+        row?.price,
+        row?.avg_price,
+      ].some((value) => {
+        if (value === null || value === undefined) return false;
+        if (typeof value === "number") return Number.isFinite(value);
+        return String(value).trim().length > 0;
+      });
+      const hasStrongFallbackSignals =
+        Boolean(productLocationId) &&
+        storeIdMatchesAttempt &&
+        hasLocationOrPriceSignal;
+      const usable = found || hasStrongFallbackSignals;
+
+      if (import.meta.env.DEV && !found && hasStrongFallbackSignals) {
+        console.info("SECOND_GATE_RPC_FOUND_ANOMALY", {
+          source,
+          attempted_store_ids: normalizedStoreCandidates,
+          row_store_id: rowStoreId || null,
+          product_location_id: productLocationId,
+          aisle: row?.aisle || null,
+          section: row?.section || null,
+          shelf: row?.shelf || null,
+          price: row?.price ?? row?.avg_price ?? null,
+          found: row?.found ?? null,
+        });
+      }
+
+      return {
+        found,
+        usable,
+      };
+    };
+
     const normalizedBarcode = [
       barcodeValue,
       productContext?.barcode,
@@ -8508,17 +8553,19 @@ body {
           { p_barcode: normalizedBarcode, p_store_id: selectedStoreId }
         );
         const directRow = Array.isArray(directData) ? (directData[0] || null) : (directData || null);
-        const directFound = Boolean(directRow?.found);
+        const directEvaluation = evaluateSecondGateRpcRow(directRow, [selectedStoreId]);
+        const directFound = directEvaluation.found;
         console.info(
           "SECOND_GATE_DIRECT_RPC" +
           " barcode=" + normalizedBarcode +
           " storeId=" + selectedStoreId +
           " found=" + directFound +
+          " usable=" + directEvaluation.usable +
           " error=" + (directError?.message || "none") +
           " aisle=" + (directRow?.aisle || "null") +
           " price=" + (directRow?.price ?? directRow?.avg_price ?? "null")
         );
-        if (directFound) {
+        if (directEvaluation.usable) {
           rpcRow = directRow;
           matchedStoreId = selectedStoreId;
           matchedBarcode = normalizedBarcode;
@@ -8539,15 +8586,17 @@ body {
               p_store_id: candidateStoreId,
             });
             const candidateRow = Array.isArray(data) ? (data[0] || null) : (data || null);
+            const candidateEvaluation = evaluateSecondGateRpcRow(candidateRow, [candidateStoreId]);
             console.info(
               "SECOND_GATE_CANDIDATE_RPC" +
               " barcode=" + candidateBarcode +
               " storeId=" + candidateStoreId +
-              " found=" + Boolean(candidateRow?.found) +
+              " found=" + candidateEvaluation.found +
+              " usable=" + candidateEvaluation.usable +
               " error=" + (error?.message || "none")
             );
             if (error && !rpcError) rpcError = error;
-            if (candidateRow?.found) {
+            if (candidateEvaluation.usable) {
               rpcRow = candidateRow;
               matchedStoreId = candidateStoreId;
               matchedBarcode = candidateBarcode;
@@ -8560,6 +8609,7 @@ body {
       }
 
       const found = Boolean(rpcRow?.found);
+      const usableMatch = evaluateSecondGateRpcRow(rpcRow, [matchedStoreId || selectedStoreId]);
 
       setSecondGateRpcDebug({
         marker: "second-gate-pre-location-check",
@@ -8581,6 +8631,7 @@ body {
       console.info(
         "SECOND_GATE_RPC_SUMMARY" +
         " found=" + found +
+        " usable=" + usableMatch.usable +
         " matchedBarcode=" + (matchedBarcode || "none") +
         " matchedStore=" + (matchedStoreId || "none") +
         " error=" + (rpcError?.message || "none")
@@ -8595,6 +8646,7 @@ body {
         matched_store_id: matchedStoreId,
         matched_barcode: matchedBarcode,
         found,
+        usable_match: usableMatch.usable,
         rpcError: rpcError
           ? {
               message: rpcError?.message || null,
@@ -8611,7 +8663,7 @@ body {
         price: rpcRow?.price ?? rpcRow?.avg_price ?? null,
       });
 
-      if (!found) {
+      if (!usableMatch.usable) {
         console.info("SECOND_GATE_PRE_LOCATION_NOT_FOUND", {
           source,
           selected_store_id: selectedStoreId,
@@ -8620,6 +8672,7 @@ body {
           barcode_candidates: barcodeCandidates,
           store_id_candidates: storeIdCandidates,
           found,
+          usable_match: usableMatch.usable,
           error_message: rpcError?.message || null,
         });
         return false;
