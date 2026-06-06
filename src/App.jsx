@@ -6014,6 +6014,49 @@ body {
     identifyMode === "barcode" &&
     !shouldRenderIdentifyMediaArea;
 
+  const buildBarcodeReviewDisplayModel = useCallback((review) => {
+    if (!review) return null;
+
+    const hasProduct = Boolean(review.product);
+    const isUnreliable = review.reason === "restaurant_chain_false_positive";
+
+    if (hasProduct) {
+      return {
+        title: "Is this the right item?",
+        headline: "Confirm the scanned product before adding location or price.",
+        primaryActionLabel: "Yes, this is correct",
+        secondaryActionLabel: "No, scan again",
+        photoActionLabel: "Use photos instead.",
+        productLabel: review.product?.name || review.product?.product_name || "Unknown product",
+        brandLabel: review.product?.brand || "Unknown brand",
+        barcodeLabel: review.barcode || "",
+        detailLabel:
+          review.product?.display_size ||
+          review.product?.size_value ||
+          review.product?.size_unit ||
+          "",
+        helperCopy: "",
+      };
+    }
+
+    return {
+      title: isUnreliable ? "Barcode looks unreliable" : "Barcode not recognized",
+      headline: isUnreliable
+        ? "This barcode result looks unreliable. Scan again or use photos."
+        : "We scanned this barcode, but could not match it to a product yet.",
+      primaryActionLabel: "Scan again",
+      secondaryActionLabel: null,
+      photoActionLabel: "Use photos instead.",
+      productLabel: null,
+      brandLabel: null,
+      barcodeLabel: review.barcode || "",
+      detailLabel: review.candidates && review.candidates.length > 1
+        ? `Also trying: ${review.candidates.slice(1).join(", ")}`
+        : "",
+      helperCopy: isUnreliable ? "False-positive candidate blocked from confirmation." : "",
+    };
+  }, []);
+
   const shouldRenderIdentifySecondaryCard =
     !storeVerificationReview &&
     !showLocationConfirmedScreen &&
@@ -6036,6 +6079,8 @@ body {
   const isDebugMode = shouldShowDevOnlyUi;
   const shouldShowPhase1SmokeTest = shouldShowDevOnlyUi;
   const shouldShowSecondGateCard = Boolean(storeVerificationReview);
+  const barcodeReviewCopy = buildBarcodeReviewDisplayModel(barcodeReview);
+  const unknownBarcodeReviewCopy = buildBarcodeReviewDisplayModel(unknownBarcodeReview);
 
   useEffect(() => {
     if (!storeVerificationReview) return;
@@ -28462,7 +28507,7 @@ body {
               </button>
             </div>
           ) : null}
-          {barcodeReview && (
+          {barcodeReview && barcodeReviewCopy ? (
             <div
               style={{
                 border: "2px solid #bfdbfe",
@@ -28474,11 +28519,11 @@ body {
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 900, color: "#2563eb", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                Is this the right item?
+                {barcodeReviewCopy.title}
               </div>
 
               <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
-                Confirm the barcode result before adding location or price.
+                {barcodeReviewCopy.headline}
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "72px 1fr", gap: 12, alignItems: "center", marginTop: 14 }}>
@@ -28492,16 +28537,16 @@ body {
                 />
                 <div>
                   <div style={{ fontSize: 17, fontWeight: 900, color: "#0f172a" }}>
-                    {barcodeReview.product?.name || barcodeReview.product?.product_name || "Unknown product"}
+                    {barcodeReviewCopy.productLabel}
                   </div>
                   <div style={{ fontSize: 14, color: "#475569", marginTop: 4 }}>
-                    {barcodeReview.product?.brand || "Unknown brand"}
-                    {(barcodeReview.product?.display_size || barcodeReview.product?.size_value || barcodeReview.product?.size_unit)
-                      ? ` • ${barcodeReview.product?.display_size || `${barcodeReview.product?.size_value || ""}${barcodeReview.product?.size_unit ? ` ${barcodeReview.product.size_unit}` : ""}`.trim()}`
+                    {barcodeReviewCopy.brandLabel}
+                    {barcodeReviewCopy.detailLabel
+                      ? ` • ${barcodeReviewCopy.detailLabel}`
                       : ""}
                   </div>
                   <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
-                    Barcode: {barcodeReview.barcode}
+                    Barcode: {barcodeReviewCopy.barcodeLabel}
                   </div>
                   {shouldShowDevOnlyUi ? (
                     <div style={{ fontSize: 11, color: "#334155", marginTop: 6, lineHeight: 1.35 }}>
@@ -28526,7 +28571,7 @@ body {
                   onClick={handleAcceptBarcodeReview}
                   style={{ ...styles.scanButton, width: "100%", minHeight: 52 }}
                 >
-                  Yes, this is correct
+                  {barcodeReviewCopy.primaryActionLabel}
                 </button>
 
                 <button
@@ -28534,20 +28579,20 @@ body {
                   onClick={handleBarcodeReviewScanAgain}
                   style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
                 >
-                  No, scan again
+                  {barcodeReviewCopy.secondaryActionLabel}
                 </button>
                 <button
                   type="button"
                   onClick={handleBarcodeReviewUsePhotos}
                   style={{ ...styles.libraryButton, width: "100%", minHeight: 50 }}
                 >
-                  No, use photos
+                  {barcodeReviewCopy.photoActionLabel}
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
 
-          {unknownBarcodeReview && (
+          {unknownBarcodeReview && unknownBarcodeReviewCopy ? (
             <div
               style={{
                 border: "2px solid #fca5a5",
@@ -28559,11 +28604,11 @@ body {
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 900, color: "#dc2626", textTransform: "uppercase", letterSpacing: 0.5 }}>
-                Barcode not recognized
+                {unknownBarcodeReviewCopy.title}
               </div>
 
               <div style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
-                We scanned this barcode, but could not match it to a product yet.
+                {unknownBarcodeReviewCopy.headline}
               </div>
 
               <div style={{ marginTop: 14, padding: 12, background: "#fff", borderRadius: 12, border: "1px solid #fed7aa" }}>
@@ -28571,13 +28616,18 @@ body {
                   Barcode:
                 </div>
                 <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", fontFamily: "monospace" }}>
-                  {unknownBarcodeReview.barcode}
+                  {unknownBarcodeReviewCopy.barcodeLabel}
                 </div>
-                {unknownBarcodeReview.candidates && unknownBarcodeReview.candidates.length > 1 && (
+                {unknownBarcodeReviewCopy.detailLabel ? (
                   <div style={{ marginTop: 8, fontSize: 12, color: "#64748b" }}>
-                    Also trying: {unknownBarcodeReview.candidates.slice(1).join(", ")}
+                    {unknownBarcodeReviewCopy.detailLabel}
                   </div>
-                )}
+                ) : null}
+                {unknownBarcodeReviewCopy.helperCopy ? (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#991b1b" }}>
+                    {unknownBarcodeReviewCopy.helperCopy}
+                  </div>
+                ) : null}
               </div>
 
               <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
@@ -28586,7 +28636,7 @@ body {
                   onClick={handleUnknownBarcodeScanAgain}
                   style={{ ...styles.secondaryButton, width: "100%", minHeight: 50 }}
                 >
-                  Scan again
+                  {unknownBarcodeReviewCopy.primaryActionLabel}
                 </button>
 
                 <button
@@ -28594,11 +28644,11 @@ body {
                   onClick={handleUnknownBarcodeUsePhotos}
                   style={{ ...styles.libraryButton, width: "100%", minHeight: 50 }}
                 >
-                  Use photos to identify item
+                  {unknownBarcodeReviewCopy.photoActionLabel}
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
 
           {showLocationConfirmedScreen && (
             <div
