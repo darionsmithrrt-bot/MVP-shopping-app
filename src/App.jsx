@@ -8922,6 +8922,25 @@ body {
 
     if (showedSecondGate) return;
 
+    const secondGateMissMessage = "No saved location/price match was found for this store. Add location and price.";
+
+    console.info("SECOND_GATE_FALLBACK_TO_LOCATION_ENTRY", {
+      confirmedBarcode,
+      selected_store_id: selectedStore?.id || null,
+      selected_store_name: selectedStore?.name || null,
+      selected_store_address: selectedStore?.address || null,
+      selectedPhysicalStoreIds: selectedPhysicalStoreIdCandidates || [],
+      reason: "no_selected_store_location_price_match",
+    });
+
+    setStatus(secondGateMissMessage);
+    if (window.localStorage.getItem("mvpDebug") === "true") {
+      setToast({
+        message: "No saved selected-store location/price match found. Opening location entry.",
+        type: "info",
+      });
+    }
+
     const catalogId = await upsertVerifiedBarcodeCatalogProduct(
       confirmedProduct,
       confirmedBarcode,
@@ -8978,7 +8997,7 @@ body {
       allowConfirmedBarcodeReview: barcodeWasConfirmed,
     });
     if (!didOpenLocationWizard) return;
-    setStatus("No saved location found for this store. Add location and price.");
+    setStatus(secondGateMissMessage);
 
     console.info("BARCODE_ACCEPT_SECOND_GATE_MISSING_OPEN_LOCATION", {
       selected_store_id: selectedStore?.id || null,
