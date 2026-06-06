@@ -15833,7 +15833,36 @@ body {
     return false;
   };
 
-  const isDealAllowedForLocalPublicHomeFeed = (
+  const requiresExternalLinkSafetyForPublicHome = (deal) => {
+    const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
+    const dealTableSource = String(deal?.deal_table_source || "").trim().toLowerCase();
+
+    if (feedSource === "user_submitted_online" || feedSource === "app_identified") {
+      return true;
+    }
+
+    if (
+      dealTableSource === String(DEAL_TABLE_SOURCE_ONLINE || "").trim().toLowerCase() ||
+      dealTableSource === String(DEAL_TABLE_SOURCE_APP_IDENTIFIED || "").trim().toLowerCase()
+    ) {
+      return true;
+    }
+
+    return false;
+  };
+
+  const summarizePublicHomeGateRows = (rows) => {
+    const summary = {};
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const dealTableSource = String(row?.deal_table_source || "unknown").trim() || "unknown";
+      const dealFeedSource = String(row?.deal_feed_source || "unknown").trim() || "unknown";
+      const key = `${dealTableSource}|${dealFeedSource}`;
+      summary[key] = (summary[key] || 0) + 1;
+    }
+    return summary;
+  };
+
+  const evaluateDealForLocalPublicHomeFeed = (
     deal,
     {
       viewerLatitude,
@@ -15843,26 +15872,31 @@ body {
       feedContext = "public_home",
     } = {}
   ) => {
-    if (feedContext !== "public_home") return true;
-
-    const sourceUrl = getPublicHomeDealSourceUrl(deal);
-    if (!sourceUrl) {
-      return false;
+    if (feedContext !== "public_home") {
+      return { allowed: true, reason: "non_public_home_context" };
     }
 
-    const merchantAnchor = getPublicHomeDealMerchantAnchor(deal);
-    if (!merchantAnchor) {
-      return false;
+    const needsExternalLinkSafety = requiresExternalLinkSafetyForPublicHome(deal);
+    const sourceUrl = getPublicHomeDealSourceUrl(deal);
+    if (needsExternalLinkSafety && !sourceUrl) {
+      return { allowed: false, reason: "missing_source_url_external" };
+    }
+
+    if (needsExternalLinkSafety) {
+      const merchantAnchor = getPublicHomeDealMerchantAnchor(deal);
+      if (!merchantAnchor) {
+        return { allowed: false, reason: "missing_merchant_anchor_external" };
+      }
     }
 
     const visibilityType = String(deal?.deal_visibility_type || "").trim().toLowerCase();
 
     if (visibilityType === "needs_location_review") {
-      return false;
+      return { allowed: false, reason: "needs_location_review" };
     }
 
     if (visibilityType === "national_online") {
-      return false;
+      return { allowed: false, reason: "national_online" };
     }
 
     const radiusMilesNum = Number(radiusMiles);
@@ -15878,21 +15912,40 @@ body {
       distanceMiles <= safeRadiusMiles;
 
     if (isLocalSignalDealForPublicHome(deal) && !withinRadius) {
-      return false;
+      return { allowed: false, reason: "outside_local_radius" };
     }
 
     const sourceName = String(deal?.source_name || deal?.business_name || deal?.store_name || "").trim().toLowerCase();
     const sourceUrlLower = sourceUrl.toLowerCase();
     const looksLikeKta = sourceName.includes("kta") || sourceUrlLower.includes("ktasuperstores.com");
     if (looksLikeKta && !withinRadius) {
-      return false;
+      return { allowed: false, reason: "kta_outside_radius" };
     }
 
     if (!hasGpsContext && isLocalSignalDealForPublicHome(deal)) {
-      return false;
+      return { allowed: false, reason: "missing_gps_for_local_signal" };
     }
 
-    return true;
+    return { allowed: true, reason: "passed" };
+  };
+
+  const isDealAllowedForLocalPublicHomeFeed = (
+    deal,
+    {
+      viewerLatitude,
+      viewerLongitude,
+      radiusMiles,
+      homeAreaLabel: areaLabel,
+      feedContext = "public_home",
+    } = {}
+  ) => {
+    return evaluateDealForLocalPublicHomeFeed(deal, {
+      viewerLatitude,
+      viewerLongitude,
+      radiusMiles,
+      homeAreaLabel: areaLabel,
+      feedContext,
+    }).allowed;
   };
 
   const runPublicHomeGateSelfCheck = () => {
@@ -16750,15 +16803,40 @@ body {
       }
 
       const mergedRows = [...userPostedRows, ...onlineDealRows, ...discoveredRows];
-      const publicHomeRows = mergedRows.filter((deal) =>
-        isDealAllowedForLocalPublicHomeFeed(deal, {
+      const gateInputBySource = summarizePublicHomeGateRows(mergedRows);
+      const gateRejectionsByReason = {};
+      const rejectedRows = [];
+      const publicHomeRows = [];
+
+      for (const deal of mergedRows) {
+        const decision = evaluateDealForLocalPublicHomeFeed(deal, {
           viewerLatitude: latitude,
           viewerLongitude: longitude,
           radiusMiles: homeRadiusMiles,
           homeAreaLabel,
           feedContext: "public_home",
-        })
-      );
+        });
+
+        if (decision.allowed) {
+          publicHomeRows.push(deal);
+          continue;
+        }
+
+        const rejectionReason = String(decision.reason || "unknown_rejection");
+        gateRejectionsByReason[rejectionReason] = (gateRejectionsByReason[rejectionReason] || 0) + 1;
+        rejectedRows.push({
+          deal_table_source: String(deal?.deal_table_source || "unknown").trim() || "unknown",
+          deal_feed_source: String(deal?.deal_feed_source || "unknown").trim() || "unknown",
+          reason: rejectionReason,
+        });
+      }
+
+      const gateOutputBySource = summarizePublicHomeGateRows(publicHomeRows);
+      const gateRejectionBySourceAndReason = {};
+      for (const row of rejectedRows) {
+        const key = `${row.deal_table_source}|${row.deal_feed_source}|${row.reason}`;
+        gateRejectionBySourceAndReason[key] = (gateRejectionBySourceAndReason[key] || 0) + 1;
+      }
 
       setHomeDeals(publicHomeRows);
 
@@ -16769,6 +16847,10 @@ body {
         total_merged: mergedRows.length,
         public_home_passed: publicHomeRows.length,
         public_home_rejected: Math.max(0, mergedRows.length - publicHomeRows.length),
+        public_home_gate_input_by_source: gateInputBySource,
+        public_home_gate_output_by_source: gateOutputBySource,
+        public_home_gate_rejections_by_reason: gateRejectionsByReason,
+        public_home_gate_rejection_by_source_reason: gateRejectionBySourceAndReason,
       });
 
       console.info("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
