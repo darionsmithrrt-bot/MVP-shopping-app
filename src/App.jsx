@@ -5458,7 +5458,7 @@ body {
   }, []);
 
   const handleOpenHomeDealSource = useCallback((deal) => {
-    const sourceUrl = getDealSourceUrl(deal);
+    const sourceUrl = getPublicHomeDealSourceUrl(deal) || getDealSourceUrl(deal);
     const dealId = String(deal?.id || "").trim() || null;
     const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
 
@@ -5506,6 +5506,15 @@ body {
     const sourceText = [deal?.source, deal?.origin, deal?.deal_scope]
       .map((value) => String(value || "").toLowerCase())
       .join(" ");
+
+    if (feedSource === "deal_link" || feedSource === "local_deal_link" || feedSource === "source_link" || feedSource === "onboarding_deal_link") {
+      return {
+        label: "Deal link",
+        color: "#0f766e",
+        background: "#f0fdfa",
+        border: "#99f6e4",
+      };
+    }
 
     if (feedSource === "app_identified") {
       if (relevanceType === "online_but_locally_usable") {
@@ -16453,7 +16462,7 @@ body {
           if (!followedIds.length && selectedStoreId) {
             setDealFeedMessage("Follow this store to see deal updates from it.");
           } else {
-            setDealFeedMessage("No photo-verified deals yet. Be the first to post one.");
+            setDealFeedMessage("No verified deals near you yet. Be the first to post one.");
           }
         } else if (!followedIds.length && selectedStoreId) {
           setDealFeedMessage("Previewing selected store. Follow this store to receive deal updates.");
@@ -16796,8 +16805,10 @@ body {
               price_confidence: String(deal?.price_confidence || "").trim() || null,
               found_at: String(deal?.found_at || createdAt),
               created_at: createdAt,
-              deal_feed_source: "app_identified",
-              status: "needs_confirmation",
+              deal_feed_source: ["deal_link", "local_deal_link", "source_link", "onboarding_deal_link"].includes(feedSource)
+                ? feedSource
+                : "app_identified",
+              status: feedSource === "deal_link" || feedSource === "local_deal_link" ? "active" : "needs_confirmation",
             };
           });
 
@@ -21771,9 +21782,17 @@ body {
     return (homeDealsToRender || []).filter((deal) => {
       const dealTableSource = String(deal?.deal_table_source || "").trim().toLowerCase();
       const feedSource = String(deal?.deal_feed_source || "").trim().toLowerCase();
-      return feedSource === "app_identified" || dealTableSource === DEAL_TABLE_SOURCE_APP_IDENTIFIED;
+      return feedSource === "app_identified" || feedSource === "deal_link" || feedSource === "local_deal_link" || feedSource === "source_link" || feedSource === "onboarding_deal_link" || dealTableSource === DEAL_TABLE_SOURCE_APP_IDENTIFIED;
     });
   }, [homeDealsToRender]);
+
+  const dealLinksHomeDeals = useMemo(() => {
+    return dedupeDealsById([
+      ...onlineHomeDeals,
+      ...appFoundHomeDeals,
+    ]).filter((deal) => Boolean(getPublicHomeDealSourceUrl(deal) || getDealSourceUrl(deal)));
+  }, [onlineHomeDeals, appFoundHomeDeals]);
+
   const homeSummaryMonthLabel = monthStart.toLocaleString("en-US", { month: "short", year: "numeric" });
   const getHomeDealBusinessLabel = (deal) => {
     const dealBusinessName = String(deal?.business_name || "").trim();
@@ -21785,6 +21804,30 @@ body {
     const relationalStoreName = String(deal?.stores?.name || "").trim();
     if (relationalStoreName) return relationalStoreName;
     return "Store";
+  };
+
+  const getHomeDealSourceDomainLabel = (deal) => {
+    const sourceUrl = getPublicHomeDealSourceUrl(deal) || getDealSourceUrl(deal);
+    return getReadableDomainFromSourceUrl(sourceUrl);
+  };
+
+  const getHomeDealLocationCue = (deal) => {
+    const distanceLabel = getHomeDealDistanceLabel(deal);
+    if (distanceLabel) return distanceLabel;
+
+    const locationCandidates = [
+      normalizeDraftText(deal?.verified_place_name),
+      normalizeDraftText(deal?.nearest_place_name),
+      normalizeDraftText(deal?.verified_address),
+      [normalizeDraftText(deal?.detected_city), normalizeDraftText(deal?.detected_state_abbr) || normalizeDraftText(deal?.detected_state_name)]
+        .filter(Boolean)
+        .join(", "),
+      getLocalRelevanceLabel(deal),
+    ]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+
+    return locationCandidates[0] || "";
   };
   const defaultPrimaryHomeDealAction = HOME_DEAL_CARD_ACTIONS.find((action) => action?.key === "used_this_deal") || HOME_DEAL_CARD_ACTIONS[0] || null;
   const primaryHomeDealAction = defaultPrimaryHomeDealAction
@@ -24102,6 +24145,7 @@ body {
                 const storeName = getHomeDealBusinessLabel(deal);
                 const badge = getHomeDealBadge(deal);
                 const distanceLabel = getHomeDealDistanceLabel(deal);
+                const isDealLinksRail = sectionKey === "deal-links";
                 const explicitDiscount = Number(deal?.discount_amount || 0);
                 const saleValue = Number(deal?.sale_price);
                 const regularValue = Number(deal?.regular_price);
@@ -24114,7 +24158,9 @@ body {
                     : 0);
                 const feedSource = String(deal?.deal_feed_source || "");
                 const isUserSubmittedOnline = feedSource === "user_submitted_online";
-                const sourceUrl = getDealSourceUrl(deal);
+                const sourceUrl = getPublicHomeDealSourceUrl(deal) || getDealSourceUrl(deal);
+                const sourceDomain = getHomeDealSourceDomainLabel(deal);
+                const locationCue = getHomeDealLocationCue(deal);
                 const localRelevanceLabel = getLocalRelevanceLabel(deal);
                 const hasKnownDisplayPrice = Boolean(salePriceText || regularPriceText || discountText);
                 const defaultPriceText = salePriceText || fallbackLabel || "Deal details available";
@@ -24149,17 +24195,22 @@ body {
                 const dealTableSource = String(deal?.deal_table_source || DEAL_TABLE_SOURCE_PHOTO).trim();
                 const isOnlineDealPost = dealTableSource === DEAL_TABLE_SOURCE_ONLINE;
                 const isInStoreDealPost = !isOnlineDealPost;
-                const isInStoreRail = sectionKey === "in-store";
+                const isInStoreRail = sectionKey === "verified-deals";
                 const isUserPostedDeal = feedSource === "user_posted" || feedSource === "user_submitted_online";
                 const isRealHomeDealPost = Boolean(dealPostId) && !deal?.is_temporary_placeholder && isUserPostedDeal;
                 const actionConfigs = isRealHomeDealPost
                   ? (isOnlineDealPost ? ONLINE_HOME_DEAL_CARD_ACTIONS : [primaryHomeDealAction].filter(Boolean))
                   : [];
                 const isActionBusy = isRealHomeDealPost ? Boolean(dealConfirmationInFlightById[dealPostId]) : false;
-                const cardIsInteractive = Boolean(isInStoreDealPost || sourceUrl);
+                const cardIsInteractive = Boolean(isDealLinksRail ? sourceUrl : (isInStoreDealPost || sourceUrl));
                 const canPreviewCardPhoto = Boolean(isInStoreRail && imageUrl);
 
                 const handleHomeDealCardTap = () => {
+                  if (isDealLinksRail && sourceUrl) {
+                    handleOpenHomeDealSource(deal);
+                    return;
+                  }
+
                   if (isInStoreDealPost) {
                     console.info("HOME_INSTORE_DEAL_CARD_TAP", {
                       deal_post_id: dealPostId || null,
@@ -24197,24 +24248,25 @@ body {
                       maxWidth: 280,
                       minWidth: 0,
                       background: "#ffffff",
-                      border: "1px solid #dbe5df",
-                      borderRadius: 14,
-                      boxShadow: "0 10px 22px rgba(15, 23, 42, 0.08)",
-                      padding: 10,
+                      border: isDealLinksRail ? "1px solid #d7e0da" : "1px solid #dbe5df",
+                      borderRadius: 18,
+                      boxShadow: isDealLinksRail ? "0 14px 30px rgba(15, 23, 42, 0.09)" : "0 10px 22px rgba(15, 23, 42, 0.08)",
+                      padding: 0,
                       cursor: cardIsInteractive ? "pointer" : "default",
                       scrollSnapAlign: "start",
                       boxSizing: "border-box",
+                      overflow: "hidden",
                     }}
                   >
                     <div
                       style={{
                         width: "100%",
-                        height: 108,
-                        borderRadius: 11,
+                        height: isDealLinksRail ? 122 : 108,
                         overflow: "hidden",
-                        border: "1px solid #e2e8f0",
-                        background: "#f1f5f9",
-                        marginBottom: 8,
+                        borderBottom: "1px solid #e2e8f0",
+                        background: isDealLinksRail ? "linear-gradient(180deg, #f8fafc 0%, #eef4f0 100%)" : "#f1f5f9",
+                        marginBottom: 0,
+                        position: "relative",
                       }}
                     >
                       {imageUrl ? (
@@ -24248,17 +24300,42 @@ body {
                           {imageHintLabel}
                         </div>
                       )}
+                      {isDealLinksRail ? (
+                        <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 10, fontWeight: 900, color: "#111827", background: "rgba(255,255,255,0.95)", border: "1px solid #111827", borderRadius: 999, padding: "3px 8px", textTransform: "uppercase" }}>
+                            {sourceDomain || "Local source"}
+                          </span>
+                          {locationCue ? (
+                            <span style={{ fontSize: 10, fontWeight: 900, color: "#166534", background: "rgba(236,253,245,0.96)", border: "1px solid #bbf7d0", borderRadius: 999, padding: "3px 8px", textTransform: "uppercase" }}>
+                              {locationCue}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
 
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ minWidth: 0, padding: 10 }}>
+                      {isDealLinksRail ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 10, fontWeight: 900, color: "#166534", textTransform: "uppercase", letterSpacing: 0.4 }}>
+                            {storeName}
+                          </span>
+                          {sourceDomain ? (
+                            <span style={{ fontSize: 10, color: "#64748b", fontWeight: 700 }}>
+                              {sourceDomain}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+
                       <div
                         style={{
-                          fontSize: 13,
-                          fontWeight: 800,
+                          fontSize: isDealLinksRail ? 15 : 13,
+                          fontWeight: 900,
                           color: "#0f172a",
                           lineHeight: 1.25,
                           marginBottom: 2,
-                          minHeight: 32,
+                          minHeight: isDealLinksRail ? 40 : 32,
                           display: "-webkit-box",
                           WebkitLineClamp: 2,
                           WebkitBoxOrient: "vertical",
@@ -24267,12 +24344,12 @@ body {
                       >
                         {dealTitle}
                       </div>
-                      <div style={{ fontSize: 11, color: "#64748b", marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      <div style={{ fontSize: 11, color: "#64748b", marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontWeight: 700 }}>
                         {storeName}
                       </div>
 
-                      <div style={{ display: "flex", gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
-                        <span style={{ fontSize: hasKnownDisplayPrice ? 18 : 13, fontWeight: 900, color: "#16a34a", lineHeight: 1.2 }}>
+                      <div style={{ display: "flex", gap: 6, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
+                        <span style={{ fontSize: isDealLinksRail ? (hasKnownDisplayPrice ? 19 : 14) : (hasKnownDisplayPrice ? 18 : 13), fontWeight: 900, color: "#16a34a", lineHeight: 1.2 }}>
                           {primaryPriceText}
                         </span>
                         {regularPriceText ? (
@@ -24282,19 +24359,42 @@ body {
                         ) : null}
                       </div>
 
-                      <div style={{ marginTop: 5, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        {discountText ? (
-                          <span style={{ fontSize: 10, fontWeight: 800, color: "#166534" }}>{discountText}</span>
-                        ) : savingsAmount > 0 ? (
-                          <span style={{ fontSize: 10, fontWeight: 800, color: "#166534" }}>Save {formatCurrencyValue(savingsAmount)}</span>
-                        ) : null}
-                        {distanceLabel ? (
-                          <span style={{ fontSize: 10, color: "#64748b" }}>{distanceLabel}</span>
-                        ) : null}
-                        {localRelevanceLabel ? (
-                          <span style={{ fontSize: 10, color: "#94a3b8" }}>{localRelevanceLabel}</span>
-                        ) : null}
-                      </div>
+                      {isDealLinksRail ? (
+                        <div style={{ display: "grid", gap: 5, marginTop: 6 }}>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            {discountText ? (
+                              <span style={{ fontSize: 10, fontWeight: 900, color: "#166534", background: "#ecfdf5", border: "1px solid #bbf7d0", borderRadius: 999, padding: "3px 8px" }}>{discountText}</span>
+                            ) : savingsAmount > 0 ? (
+                              <span style={{ fontSize: 10, fontWeight: 900, color: "#166534", background: "#ecfdf5", border: "1px solid #bbf7d0", borderRadius: 999, padding: "3px 8px" }}>Save {formatCurrencyValue(savingsAmount)}</span>
+                            ) : null}
+                            {distanceLabel ? (
+                              <span style={{ fontSize: 10, color: "#475569", fontWeight: 700 }}>{distanceLabel}</span>
+                            ) : null}
+                            {localRelevanceLabel ? (
+                              <span style={{ fontSize: 10, color: "#64748b", fontWeight: 700 }}>{localRelevanceLabel}</span>
+                            ) : null}
+                          </div>
+                          {locationCue && locationCue !== distanceLabel ? (
+                            <div style={{ fontSize: 10, color: "#64748b", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {locationCue}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div style={{ marginTop: 5, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                          {discountText ? (
+                            <span style={{ fontSize: 10, fontWeight: 800, color: "#166534" }}>{discountText}</span>
+                          ) : savingsAmount > 0 ? (
+                            <span style={{ fontSize: 10, fontWeight: 800, color: "#166534" }}>Save {formatCurrencyValue(savingsAmount)}</span>
+                          ) : null}
+                          {distanceLabel ? (
+                            <span style={{ fontSize: 10, color: "#64748b" }}>{distanceLabel}</span>
+                          ) : null}
+                          {localRelevanceLabel ? (
+                            <span style={{ fontSize: 10, color: "#94a3b8" }}>{localRelevanceLabel}</span>
+                          ) : null}
+                        </div>
+                      )}
 
                       <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                         <span
@@ -24312,10 +24412,24 @@ body {
                         >
                           {isUserSubmittedOnline ? "Submitted by shopper" : badge?.label}
                         </span>
+                        {sourceDomain ? (
+                          <span style={{ fontSize: 10, fontWeight: 800, color: "#0f766e" }}>{sourceDomain}</span>
+                        ) : null}
                         {sourceUrl ? (
                           <span style={{ fontSize: 10, fontWeight: 700, color: "#0f766e" }}>{openLabel}</span>
                         ) : null}
                       </div>
+
+                      {isDealLinksRail ? (
+                        <div style={{ marginTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 11, color: "#475569", fontWeight: 700 }}>
+                            Open the source to shop or compare.
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 900, color: "#166534", textTransform: "uppercase" }}>
+                            Tap to open
+                          </span>
+                        </div>
+                      ) : null}
 
                       {actionConfigs.length > 0 ? (
                         <div style={{ marginTop: 7, display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -24666,6 +24780,26 @@ body {
                 </button>
               </div>
 
+              <div
+                style={{
+                  ...styles.infoBox,
+                  marginBottom: 12,
+                  background: "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
+                  border: "1px solid #dbe4df",
+                  boxShadow: "0 12px 24px rgba(15, 23, 42, 0.06)",
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.6 }}>
+                  Deal Links Near Me
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 900, color: "#0f172a", marginBottom: 6 }}>
+                  Browse local deal pages like shopping results.
+                </div>
+                <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.45 }}>
+                  See nearby weekly ads, coupons, retailer deal pages, and product offers tied to your area. Tap any card to open the source.
+                </div>
+              </div>
+
               {isLoadingHomeFeed || isLoadingHomeLocation ? (
                 <div style={{ ...styles.infoBox, marginBottom: 8 }}>Finding the best nearby deals...</div>
               ) : null}
@@ -24677,27 +24811,19 @@ body {
               ) : null}
 
               {renderHomeDealRail(
-                "In-Store Deals Near You",
-                "Shopper submitted",
+                "Verified Deals Near Me",
+                "Shopper confirmed",
                 inStoreHomeDeals,
-                "No in-store deals in this radius yet.",
-                "in-store"
+                "No verified in-store deals in this radius yet.",
+                "verified-deals"
               )}
 
               {renderHomeDealRail(
-                "Online Deals Near You",
-                "Online submission",
-                onlineHomeDeals,
-                "No online submissions in this area yet.",
-                "online"
-              )}
-
-              {renderHomeDealRail(
-                "More Nearby Deals",
-                "AI Deal Search",
-                appFoundHomeDeals,
-                "No AI Deal Search deals available right now.",
-                "app-found"
+                "Deal Links Near Me",
+                "Retailer variety",
+                dealLinksHomeDeals,
+                "No deal links in this area yet.",
+                "deal-links"
               )}
             </div>
           </div>
