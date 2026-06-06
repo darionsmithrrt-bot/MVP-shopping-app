@@ -1059,6 +1059,28 @@ const serializeErrorForLog = (err) => {
   }
 };
 
+const logJsonForAndroid = (marker, payload) => {
+  const normalizedMarker = String(marker || "LOG_MARKER");
+
+  try {
+    const serializedPayload = JSON.stringify(payload);
+    console.info(`${normalizedMarker} ${serializedPayload}`);
+    return;
+  } catch (error) {
+    try {
+      console.info(
+        `${normalizedMarker} ${JSON.stringify({
+          serialization_error: true,
+          error: serializeErrorForLog(error),
+        })}`
+      );
+      return;
+    } catch {
+      console.info(`${normalizedMarker} {"serialization_error":true}`);
+    }
+  }
+};
+
 const cleanVisionText = (rawText) => {
   const blockedLine = [
     /\bkills?\b/i,
@@ -16499,7 +16521,7 @@ body {
     try {
       let userPostedRows = [];
       try {
-        console.info("HOME_INSTORE_DEALS_QUERY_START", {
+        logJsonForAndroid("HOME_INSTORE_DEALS_QUERY_START", {
           has_gps_context: hasGpsContext,
           radius_miles: homeRadiusMiles,
           nearby_store_count: normalizedNearbyStoreIds.length,
@@ -16515,7 +16537,7 @@ body {
         if (instoreError) throw instoreError;
 
         const rawInstoreRows = Array.isArray(instoreData) ? instoreData : [];
-        console.info("HOME_DEAL_POSTS_RAW_QUERY_RESULT", {
+        logJsonForAndroid("HOME_DEAL_POSTS_RAW_QUERY_RESULT", {
           raw_count: rawInstoreRows.length,
           first_rows: rawInstoreRows.slice(0, 5).map((row) => ({
             id: String(row?.id || "").trim() || null,
@@ -16840,7 +16862,7 @@ body {
 
       setHomeDeals(publicHomeRows);
 
-      console.info("HOME_FEED_MERGE_COUNTS", {
+      logJsonForAndroid("HOME_FEED_MERGE_COUNTS", {
         user_posted_instore: userPostedRows.length,
         online_submitted: onlineDealRows.length,
         app_identified: discoveredRows.length,
@@ -16853,7 +16875,7 @@ body {
         public_home_gate_rejection_by_source_reason: gateRejectionBySourceAndReason,
       });
 
-      console.info("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
+      logJsonForAndroid("LANDING_DEALS_RENDERED_WITHOUT_STORE_STRIP", {
         user_posted_count: userPostedRows.length,
         online_submitted_count: onlineDealRows.length,
         app_identified_count: discoveredRows.length,
@@ -21720,14 +21742,14 @@ body {
 
     const firstInStoreDeal = inStoreHomeDeals[0] || null;
 
-    console.info("HOME_INSTORE_RENDER_COUNTS", {
+    logJsonForAndroid("HOME_INSTORE_RENDER_COUNTS", {
       homeDeals_count: Array.isArray(homeDeals) ? homeDeals.length : 0,
       userSubmittedInStoreHomeDeals_count: Array.isArray(userSubmittedInStoreHomeDeals) ? userSubmittedInStoreHomeDeals.length : 0,
       appIdentifiedInStoreHomeDeals_count: Array.isArray(appIdentifiedInStoreHomeDeals) ? appIdentifiedInStoreHomeDeals.length : 0,
       finalInStoreHomeDeals_count: Array.isArray(inStoreHomeDeals) ? inStoreHomeDeals.length : 0,
     });
 
-    console.info("HOME_INSTORE_FIRST_CARD_SOURCE", {
+    logJsonForAndroid("HOME_INSTORE_FIRST_CARD_SOURCE", {
       id: String(firstInStoreDeal?.id || "").trim() || null,
       title: String(firstInStoreDeal?.display_title || firstInStoreDeal?.product_name || "").trim() || null,
       store: String(firstInStoreDeal?.stores?.name || firstInStoreDeal?.store_name || firstInStoreDeal?.business_name || "").trim() || null,
