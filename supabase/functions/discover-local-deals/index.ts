@@ -564,6 +564,32 @@ const DEAL_BRAIN_SOURCE_FETCH_FALLBACK_INTENTS: Record<string, { product_name: s
   pet_food: { product_name: "Pet Food", aliases: ["pet food", "dog food", "cat food"] },
 };
 
+const DEAL_BRAIN_INTENT_MATCH_HINTS: Record<string, { aliases: string[]; category_phrases: string[] }> = {
+  eggs: { aliases: ["egg", "dozen", "large egg", "18 count egg"], category_phrases: ["dairy", "breakfast"] },
+  milk: { aliases: ["whole milk", "2 percent milk", "skim milk", "half gallon"], category_phrases: ["dairy"] },
+  bread: { aliases: ["loaf", "sandwich loaf", "bakery bread"], category_phrases: ["bakery"] },
+  chicken: { aliases: ["chicken breast", "chicken thigh", "whole chicken", "poultry"], category_phrases: ["meat"] },
+  ground_beef: { aliases: ["hamburger", "minced beef", "80 20 beef", "beef chuck"], category_phrases: ["meat", "beef"] },
+  steak: { aliases: ["ribeye", "sirloin", "strip steak", "t bone"], category_phrases: ["meat", "beef"] },
+  rice: { aliases: ["white rice", "brown rice", "jasmine rice", "basmati"], category_phrases: ["grain", "pantry"] },
+  pasta: { aliases: ["spaghetti", "penne", "macaroni", "noodle"], category_phrases: ["pantry"] },
+  cereal: { aliases: ["breakfast cereal", "family size cereal"], category_phrases: ["breakfast"] },
+  oatmeal: { aliases: ["oat meal", "rolled oats", "instant oats"], category_phrases: ["breakfast", "grain"] },
+  fresh_vegetables: { aliases: ["vegetable", "veggie", "fresh veg"], category_phrases: ["produce"] },
+  fresh_fruit: { aliases: ["fruit", "fresh fruit", "seasonal fruit"], category_phrases: ["produce"] },
+  coffee: { aliases: ["ground coffee", "whole bean", "k cup", "k cups"], category_phrases: ["beverage"] },
+  diapers: { aliases: ["diaper", "baby diaper", "nappy"], category_phrases: ["baby", "baby care"] },
+  baby_wipes: { aliases: ["baby wipe", "wipes", "wet wipes"], category_phrases: ["baby", "baby care"] },
+  laundry_detergent: { aliases: ["detergent", "laundry soap", "pods", "fabric care"], category_phrases: ["laundry", "cleaning", "household"] },
+  toilet_paper: { aliases: ["bath tissue", "tp", "toilet roll"], category_phrases: ["paper", "household"] },
+  paper_towels: { aliases: ["paper towel", "kitchen towel"], category_phrases: ["paper", "household"] },
+  dish_cleaning: { aliases: ["dish soap", "dishwashing liquid", "dish detergent"], category_phrases: ["cleaning", "household"] },
+  toothpaste: { aliases: ["tooth paste", "oral care paste"], category_phrases: ["oral care", "personal care"] },
+  body_wash: { aliases: ["bodywash", "shower gel", "bath wash"], category_phrases: ["personal care", "bath"] },
+  shampoo_conditioner: { aliases: ["shampoo", "conditioner", "hair care", "2 in 1 shampoo"], category_phrases: ["personal care", "hair care"] },
+  pet_food: { aliases: ["dog food", "cat food", "pet kibble", "pet treats"], category_phrases: ["pet supplies", "pet care"] },
+};
+
 const DEAL_BRAIN_SOURCE_FETCH_INFERRED_PATHS = [
   "/weekly-ad",
   "/weeklyads",
@@ -2800,8 +2826,13 @@ function sanitizeDealBrainProbePreview(text: string, maxLength = 1200): string {
   const safeMaxLength = Number.isFinite(maxLength) && maxLength > 0 ? Math.floor(maxLength) : 1200;
   const strippedBlocks = String(text || "")
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ");
-  const plainText = stripHtml(strippedBlocks).replace(/\s+/g, " ").trim();
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
+    .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, " ")
+    .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, " ")
+    .replace(/<(nav|header|footer|aside|form|button)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi, " ");
+  const noiseReduced = strippedBlocks
+    .replace(/\b(skip to main content|menu close|main navigation|privacy policy|terms of use|cookie preferences)\b/gi, " ");
+  const plainText = decodeCommonHtmlEntities(stripHtml(noiseReduced)).replace(/\s+/g, " ").trim();
   if (plainText.length <= safeMaxLength) return plainText;
   return plainText.slice(0, safeMaxLength);
 }
@@ -8551,7 +8582,52 @@ function hashString(input: string): string {
 }
 
 function stripHtml(input: string): string {
-  return input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return input
+    .replace(/<\s*br\s*\/?>/gi, " ")
+    .replace(/<\s*\/p\s*>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function decodeCommonHtmlEntities(input: string): string {
+  const entityMap: Record<string, string> = {
+    nbsp: " ",
+    amp: "&",
+    quot: '"',
+    apos: "'",
+    lt: "<",
+    gt: ">",
+    "#39": "'",
+    "#x27": "'",
+    "#x2f": "/",
+  };
+
+  return String(input || "")
+    .replace(/&([a-zA-Z0-9#]+);/g, (_match, token) => {
+      const key = String(token || "").toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(entityMap, key)) {
+        return entityMap[key];
+      }
+
+      if (/^#\d+$/.test(key)) {
+        const codePoint = Number.parseInt(key.slice(1), 10);
+        if (Number.isFinite(codePoint) && codePoint > 0) {
+          return String.fromCharCode(codePoint);
+        }
+      }
+
+      if (/^#x[0-9a-f]+$/.test(key)) {
+        const codePoint = Number.parseInt(key.slice(2), 16);
+        if (Number.isFinite(codePoint) && codePoint > 0) {
+          return String.fromCharCode(codePoint);
+        }
+      }
+
+      return " ";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function deriveBusinessNameFromUrl(urlValue: string): string {
@@ -8630,6 +8706,64 @@ function inferDealType(text: string): string | undefined {
 function hasDealLanguage(text: string): boolean {
   const lower = text.toLowerCase();
   return DEAL_KEYWORDS.some((keyword) => lower.includes(keyword));
+}
+
+function extractDealLanguageTerms(text: string): string[] {
+  const lower = normalizeText(text).toLowerCase();
+  if (!lower) return [];
+  return DEAL_KEYWORDS.filter((keyword) => keyword && lower.includes(keyword));
+}
+
+function expandDealBrainAliasVariants(value: string): string[] {
+  const normalized = normalizeText(value).toLowerCase();
+  if (!normalized) return [];
+
+  const variants = new Set<string>();
+  variants.add(normalized);
+
+  const compact = normalized.replace(/[-_/]+/g, " ").replace(/\s+/g, "").trim();
+  if (compact) variants.add(compact);
+
+  const words = normalized.replace(/[-_/]+/g, " ").split(/\s+/g).filter(Boolean);
+  if (words.length > 0) {
+    variants.add(words.join(" "));
+    variants.add(words.join(""));
+  }
+
+  if (normalized.endsWith("s") && normalized.length > 3) {
+    variants.add(normalized.slice(0, -1));
+  } else {
+    variants.add(`${normalized}s`);
+  }
+
+  if (normalized.includes(" and ")) {
+    variants.add(normalized.replace(/\s+and\s+/g, " & "));
+    variants.add(normalized.replace(/\s+and\s+/g, " "));
+  }
+
+  if (normalized.includes("&")) {
+    variants.add(normalized.replace(/\s*&\s*/g, " and "));
+  }
+
+  return Array.from(variants).filter(Boolean);
+}
+
+function buildDealBrainIntentAliases(intentKey: string, seedAliases: string[]): string[] {
+  const hint = DEAL_BRAIN_INTENT_MATCH_HINTS[intentKey] || { aliases: [], category_phrases: [] };
+  const allSeeds = [
+    ...seedAliases,
+    ...hint.aliases,
+    ...hint.category_phrases,
+  ];
+
+  const expanded = new Set<string>();
+  for (const seed of allSeeds) {
+    for (const variant of expandDealBrainAliasVariants(seed)) {
+      expanded.add(variant);
+    }
+  }
+
+  return Array.from(expanded).filter(Boolean);
 }
 
 function parseSaleAndRegularPrice(text: string): {
@@ -8854,12 +8988,14 @@ async function collectShelfProofDealBrainCandidates(
         ...(Array.isArray(fallback?.aliases) ? fallback.aliases : []),
       ].map((value) => normalizeText(value).toLowerCase()).filter(Boolean)));
 
-      if (aliases.length === 0) return null;
+      const enhancedAliases = buildDealBrainIntentAliases(intentKey, aliases);
+
+      if (enhancedAliases.length === 0) return null;
 
       return {
         intent_key: normalizeText(fromCatalog?.intent_key || intentKey),
         product_name: normalizeText(fromCatalog?.display_name || fallback?.product_name || intentKey.replace(/_/g, " ")),
-        aliases,
+        aliases: enhancedAliases,
       };
     })
     .filter((intent): intent is { intent_key: string; product_name: string; aliases: string[] } => Boolean(intent));
@@ -9091,6 +9227,13 @@ async function collectShelfProofDealBrainCandidates(
   const missingWebsiteSourceCandidates = new Set<string>();
   let sourceFamilyMatchCount = 0;
   let sourceFamilyUnmatchedCount = 0;
+  const productMatchCountByIntent: Record<string, number> = {};
+  const productNoMatchCountByIntent: Record<string, number> = {};
+  const matchedTermsByIntent = new Map<string, Set<string>>();
+  let dealLanguageMatchCount = 0;
+  const dealLanguageTermsFoundSet = new Set<string>();
+  const previewTextLengthByDomain: Record<string, number> = {};
+  const fetchPreviewAvailableByDomain: Record<string, number> = {};
   const globallyAttemptedUrlSet = new Set<string>();
 
   if (prioritizedDiscoveredSources.length === 0) {
@@ -9390,6 +9533,18 @@ async function collectShelfProofDealBrainCandidates(
         );
         const previewLower = previewText.toLowerCase();
         const hasDealTerms = hasDealLanguage(previewLower);
+        const dealLanguageTermsFound = extractDealLanguageTerms(previewLower);
+        const previewDomainKey = finalDomain || plannedDomain || "unknown_domain";
+        previewTextLengthByDomain[previewDomainKey] = previewText.length;
+        if (previewText.length > 0) {
+          incrementCounterMap(fetchPreviewAvailableByDomain, previewDomainKey);
+        }
+        if (dealLanguageTermsFound.length > 0) {
+          dealLanguageMatchCount += 1;
+          for (const term of dealLanguageTermsFound) {
+            dealLanguageTermsFoundSet.add(term);
+          }
+        }
 
         if (!hasDealTerms) {
           summary.deal_language_not_found_count += 1;
@@ -9402,6 +9557,25 @@ async function collectShelfProofDealBrainCandidates(
             return { intent, matchedTerms };
           })
           .filter((item): item is { intent: { intent_key: string; product_name: string; aliases: string[] }; matchedTerms: string[] } => Boolean(item));
+
+        const matchedIntentKeys = new Set(matchedIntents.map((item) => item.intent.intent_key));
+        for (const selectedIntent of selectedIntents) {
+          if (matchedIntentKeys.has(selectedIntent.intent_key)) continue;
+          incrementCounterMap(productNoMatchCountByIntent, selectedIntent.intent_key);
+        }
+
+        for (const item of matchedIntents) {
+          incrementCounterMap(productMatchCountByIntent, item.intent.intent_key);
+          if (!matchedTermsByIntent.has(item.intent.intent_key)) {
+            matchedTermsByIntent.set(item.intent.intent_key, new Set<string>());
+          }
+          const termSet = matchedTermsByIntent.get(item.intent.intent_key);
+          if (termSet) {
+            for (const term of item.matchedTerms) {
+              termSet.add(term);
+            }
+          }
+        }
 
         if (matchedIntents.length === 0) {
           summary.no_match_count += 1;
@@ -9456,8 +9630,8 @@ async function collectShelfProofDealBrainCandidates(
           .slice(0, 3);
 
         for (const [matchIndex, match] of topMatches.entries()) {
-          const likely = hasDealTerms && match.matchedTerms.length >= 2;
-          const confidenceBase = likely ? 0.78 : hasDealTerms ? 0.65 : 0.52;
+          const likely = hasDealTerms;
+          const confidenceBase = likely ? 0.78 : 0.64;
           const confidence = Number(Math.max(0.1, Math.min(0.99, confidenceBase + (match.matchedTerms.length * 0.03))).toFixed(3));
           const score = Number((confidence * 100).toFixed(1));
           const candidateStatus = likely ? "likely_deal_candidate" : "possible_deal_candidate";
@@ -9570,6 +9744,16 @@ async function collectShelfProofDealBrainCandidates(
     failure_by_family: failureByFamily,
     failure_by_domain: failureByDomain,
     failure_by_status: failureByStatus,
+    product_match_count_by_intent: productMatchCountByIntent,
+    product_no_match_count_by_intent: productNoMatchCountByIntent,
+    matched_terms_by_intent: Array.from(matchedTermsByIntent.entries()).reduce((acc, [intentKey, termSet]) => {
+      acc[intentKey] = Array.from(termSet).sort();
+      return acc;
+    }, {} as Record<string, string[]>),
+    deal_language_match_count: dealLanguageMatchCount,
+    deal_language_terms_found: Array.from(dealLanguageTermsFoundSet).sort(),
+    preview_text_length_by_domain: previewTextLengthByDomain,
+    fetch_preview_available_by_domain: fetchPreviewAvailableByDomain,
     max_source_count: DEAL_BRAIN_SOURCE_FETCH_MAX_SOURCE_COUNT,
     max_url_attempts: DEAL_BRAIN_SOURCE_FETCH_MAX_ATTEMPTS,
     fetch_timeout_ms: DEAL_BRAIN_SOURCE_FETCH_TIMEOUT_MS,
