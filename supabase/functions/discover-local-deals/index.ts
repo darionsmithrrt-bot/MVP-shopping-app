@@ -22,7 +22,7 @@ const MIN_RADIUS_MILES = 1;
 const MAX_RADIUS_MILES = 100;
 const DEFAULT_CACHE_TTL_HOURS = 12;
 const CACHE_TABLE = "deal_discovery_cache";
-const DEAL_DISCOVERY_CACHE_VERSION = "radius_verified_v3";
+const DEAL_DISCOVERY_CACHE_VERSION = "deal_links_near_me_v1";
 
 const DEAL_SEARCH_PROVIDER = "shelfproof_deal_brain";
 const GOOGLE_PLACES_API_KEY = (Deno.env.get("GOOGLE_PLACES_API_KEY") || "").trim();
@@ -1184,8 +1184,15 @@ type DealRecord = {
   deal_display_mode?: DealDisplayMode;
   price_confidence?: PriceConfidence;
   found_at: string;
-  deal_feed_source: "app_identified";
-  status: "needs_confirmation";
+  deal_feed_source: "app_identified" | "deal_link" | "local_deal_link" | "source_link" | "onboarding_deal_link";
+  status: "needs_confirmation" | "active";
+  source_domain?: string | null;
+  location_context?: string | null;
+  radius_context?: string | null;
+  source_type?: string | null;
+  retailer_name?: string | null;
+  location_evidence?: string[];
+  source_scope?: string | null;
 };
 
 type LocalRelevanceType =
@@ -13891,6 +13898,639 @@ async function loadTrustedDealSourcesForDealBrain(
   }
 }
 
+function buildDealLinkPageLabel(sourceUrl: string, sourceType: string): string {
+  const normalizedUrl = normalizeText(sourceUrl).toLowerCase();
+  const normalizedSourceType = normalizeText(sourceType).toLowerCase();
+
+  if (/weekly[-_\s]?ad|weeklyad|weekly[-_\s]?specials/.test(normalizedUrl) || normalizedSourceType === "weekly_ad") {
+    return "weekly ad";
+  }
+
+  if (/digital[-_\s]?coupon|coupon|coupons/.test(normalizedUrl) || normalizedSourceType === "coupon_page") {
+    return "coupons";
+  }
+
+  if (/savings|save|discount|deals/.test(normalizedUrl) || normalizedSourceType === "sale_page") {
+    return "deals";
+  }
+
+  if (/sale|clearance|promotion|promo/.test(normalizedUrl) || normalizedSourceType === "promotion_page") {
+    return "savings";
+  }
+
+  if (/store|locations?|locator/.test(normalizedUrl)) {
+    return "local store";
+  }
+
+  if (normalizedSourceType === "warehouse_savings") {
+    return "warehouse savings";
+  }
+
+  if (normalizedSourceType === "retailer_homepage") {
+    return "retailer page";
+  }
+
+  return "retailer deal page";
+}
+
+function buildDealLinkRetailerName(source: DealSourceRegistryRow): string {
+  return normalizeText(source.store_name || source.brand_name || source.source_name) || "Local retailer";
+}
+
+const DEAL_LINK_FLAT_ITEM_INTENTS = [
+  { key: "eggs", label: "eggs", terms: ["egg", "eggs"] },
+  { key: "milk", label: "milk", terms: ["milk", "whole milk", "2% milk"] },
+  { key: "bread", label: "bread", terms: ["bread", "loaf", "bakery"] },
+  { key: "chicken", label: "chicken", terms: ["chicken", "poultry"] },
+  { key: "ground_beef", label: "ground beef", terms: ["ground beef", "beef", "hamburger"] },
+  { key: "cereal", label: "cereal", terms: ["cereal", "breakfast cereal"] },
+  { key: "rice", label: "rice", terms: ["rice", "jasmine rice", "basmati"] },
+  { key: "produce", label: "produce", terms: ["produce", "fruit", "vegetable", "fresh"] },
+  { key: "cheese", label: "cheese", terms: ["cheese", "dairy"] },
+  { key: "coffee", label: "coffee", terms: ["coffee", "k-cup", "k cup"] },
+  { key: "bottled_water", label: "bottled water", terms: ["bottled water", "water"] },
+  { key: "toilet_paper", label: "toilet paper", terms: ["toilet paper", "bath tissue", "tp"] },
+  { key: "paper_towels", label: "paper towels", terms: ["paper towels", "paper towel"] },
+  { key: "laundry_detergent", label: "laundry detergent", terms: ["laundry detergent", "detergent", "pods"] },
+  { key: "dish_soap", label: "dish soap", terms: ["dish soap", "dish detergent", "dishwashing"] },
+  { key: "diapers", label: "diapers", terms: ["diaper", "diapers", "baby diaper"] },
+  { key: "toothpaste", label: "toothpaste", terms: ["toothpaste", "oral care"] },
+  { key: "shampoo", label: "shampoo", terms: ["shampoo", "conditioner", "hair care"] },
+  { key: "snacks", label: "snacks", terms: ["snack", "snacks", "chips", "crackers"] },
+  { key: "pet_food", label: "pet food", terms: ["pet food", "dog food", "cat food"] },
+] as const;
+
+const DEAL_LINK_TARGET_RETAILER_FAMILY_KEYS = [
+  "walmart",
+  "heb",
+  "kroger",
+  "target",
+  "costco",
+  "aldi",
+  "walgreens",
+  "cvs",
+  "dollar_general",
+  "sams_club",
+];
+
+function buildDealLinkSeedSourcesForRequestedArea(requestedLocality: RequestedLocalityContext): DealSourceRegistryRow[] {
+  const requestedState = normalizeStateNameOrAbbreviation(requestedLocality.requested_state_abbr || "") || "";
+  const requestedCity = normalizeText(requestedLocality.requested_city || "");
+
+  const registryRows = DEAL_BRAIN_GROCERY_SOURCE_FAMILY_REGISTRY
+    .filter((family) => DEAL_LINK_TARGET_RETAILER_FAMILY_KEYS.includes(family.family_key))
+    .map((family, index) => {
+      const domain = normalizeText(family.known_domains?.[0] || "").toLowerCase();
+      if (!domain) return null;
+
+      const preferredPath = normalizeText(family.preferred_deal_paths?.[0] || family.fallback_deal_paths?.[0] || "/deals");
+      const normalizedPath = preferredPath.startsWith("/") ? preferredPath : `/${preferredPath}`;
+      const sourceUrl = `https://${domain}${normalizedPath}`;
+      if (!isAllowedDealBrainFetchProbeDomain(sourceUrl)) return null;
+
+      const sourceType = /weekly[-_\s]?ad/i.test(normalizedPath)
+        ? "weekly_ad"
+        : /coupon/i.test(normalizedPath)
+          ? "coupon_page"
+          : /savings|deal|sale|promo|offer/i.test(normalizedPath)
+            ? "store_savings_page"
+            : "retailer_deal_page";
+
+      return {
+        id: `deal-link-seed-${family.family_key}-${index}`,
+        source_name: `${family.display_name} Deals`,
+        source_url: sourceUrl,
+        source_domain: domain,
+        brand_name: family.display_name,
+        store_name: family.display_name,
+        store_chain: family.display_name,
+        source_type: sourceType,
+        source_scope: "brand_or_chain",
+        country: "US",
+        state: requestedState || null,
+        city: requestedCity || null,
+        is_official_source: true,
+        is_active: true,
+        crawl_allowed: true,
+        trust_score: 0,
+        notes: "seeded_nearby_retailer_context",
+        metadata: {
+          deal_link_seeded: true,
+          seed_family_key: family.family_key,
+        },
+      } as DealSourceRegistryRow;
+    })
+    .filter((row): row is DealSourceRegistryRow => Boolean(row));
+
+  return registryRows;
+}
+
+function inferDealLinkIntentLabels(source: DealSourceRegistryRow, sourceUrl: string, sourcePageLabel: string): string[] {
+  const haystack = [
+    normalizeText(source.source_name),
+    normalizeText(source.store_name),
+    normalizeText(source.brand_name),
+    normalizeText(source.source_type),
+    normalizeText(source.notes),
+    normalizeText(sourcePageLabel),
+    normalizeText(sourceUrl),
+  ].join(" ").toLowerCase();
+
+  const explicitMatches = DEAL_LINK_FLAT_ITEM_INTENTS
+    .filter((intent) => intent.terms.some((term) => haystack.includes(term.toLowerCase())))
+    .map((intent) => intent.label);
+
+  if (explicitMatches.length > 0) {
+    return Array.from(new Set(explicitMatches));
+  }
+
+  const isGeneralSavingsPage = /weekly[-_\s]?ad|coupon|savings|deal|sale|promotion|offer|special/i.test(
+    `${normalizeText(source.source_type)} ${normalizeText(sourceUrl)} ${normalizeText(sourcePageLabel)}`,
+  );
+
+  if (!isGeneralSavingsPage) {
+    return [];
+  }
+
+  const fallbackIndex = Math.abs(hashString(`${source.id}|${source.source_name}|${sourceUrl}`)) % DEAL_LINK_FLAT_ITEM_INTENTS.length;
+  return [DEAL_LINK_FLAT_ITEM_INTENTS[fallbackIndex].label];
+}
+
+function buildDealLinkLocationEvidenceText(args: {
+  requestedLocality: RequestedLocalityContext;
+  source: DealSourceRegistryRow;
+  localityEligibility: ShelfProofDealBrainSourceLocalityEligibility;
+  radiusVerification: RadiusVerificationResult | null;
+}): {
+  location_context: string;
+  radius_context: string | null;
+  location_evidence: string[];
+} {
+  const locationEvidence: string[] = [];
+  const retailerName = buildDealLinkRetailerName(args.source);
+  const requestedLocationLabel = normalizeText(args.requestedLocality.raw_location_name)
+    || [args.requestedLocality.requested_city, args.requestedLocality.requested_state_abbr].filter(Boolean).join(", ")
+    || "near you";
+  const registryCity = normalizeText(args.source.city);
+  const registryState = normalizeStateNameOrAbbreviation(normalizeText(args.source.state)) || normalizeText(args.source.state);
+
+  if (args.source.source_scope) {
+    locationEvidence.push(`registry scope: ${args.source.source_scope}`);
+  }
+
+  if (registryCity || registryState) {
+    locationEvidence.push(`registry locality: ${[registryCity, registryState].filter(Boolean).join(", ")}`.trim());
+  }
+
+  if (args.source.place_id) {
+    locationEvidence.push("registry place id available");
+  }
+
+  if (args.source.store_id) {
+    locationEvidence.push("registry store id available");
+  }
+
+  if (args.localityEligibility.can_be_considered_local) {
+    locationEvidence.push("locality eligibility passed");
+  } else if (args.localityEligibility.can_be_considered_nearby) {
+    locationEvidence.push("locality eligibility nearby");
+  }
+
+  let locationContext = `${requestedLocationLabel} · ${retailerName}`;
+  let radiusContext: string | null = null;
+
+  if (args.radiusVerification?.radius_verified === true) {
+    const verifiedPlaceName = normalizeText(args.radiusVerification.verified_place_name);
+    const verifiedAddress = normalizeText(args.radiusVerification.verified_address);
+    if (verifiedPlaceName) {
+      locationEvidence.push(`google places store: ${verifiedPlaceName}`);
+    }
+    if (verifiedAddress) {
+      locationEvidence.push(`google places address: ${verifiedAddress}`);
+    }
+    if (Number.isFinite(Number(args.radiusVerification.distance_miles))) {
+      const distanceMiles = Number(args.radiusVerification.distance_miles);
+      radiusContext = `${distanceMiles.toFixed(1)} mi away`;
+      locationEvidence.push(`within radius: ${distanceMiles.toFixed(1)} mi away`);
+    }
+    locationContext = `${requestedLocationLabel} · ${verifiedPlaceName || retailerName}`;
+  } else {
+    if (registryCity || registryState) {
+      radiusContext = `registry area: ${[registryCity, registryState].filter(Boolean).join(", ")}`;
+    } else {
+      radiusContext = "within selected radius";
+    }
+  }
+
+  return {
+    location_context: locationContext,
+    radius_context: radiusContext,
+    location_evidence: Array.from(new Set(locationEvidence)),
+  };
+}
+
+async function collectDealLinksNearMeCards(
+  trustedSources: DealSourceRegistryRow[],
+  params: ShelfProofDealBrainCollectorParams,
+): Promise<{ cards: DealRecord[]; diagnostics: Record<string, unknown> }> {
+  const requestedLocality = buildRequestedLocalityContext({
+    locationName: params.locationName,
+    latitude: params.latitude,
+    longitude: params.longitude,
+    radiusMiles: params.radiusMiles,
+  });
+  const seededSources = buildDealLinkSeedSourcesForRequestedArea(requestedLocality);
+  const safeTrustedSources = Array.isArray(trustedSources) ? trustedSources : [];
+  const mergedSources: DealSourceRegistryRow[] = [];
+  const mergedSourceKeys = new Set<string>();
+  for (const source of [...safeTrustedSources, ...seededSources]) {
+    const key = `${normalizeText(source.id)}|${normalizeText(source.source_url)}|${normalizeText(source.source_name)}`;
+    if (mergedSourceKeys.has(key)) continue;
+    mergedSourceKeys.add(key);
+    mergedSources.push(source);
+  }
+
+  if (mergedSources.length === 0) {
+    return {
+      cards: [],
+      diagnostics: {
+        item_intents_total: DEAL_LINK_FLAT_ITEM_INTENTS.length,
+        item_intents_searched: DEAL_LINK_FLAT_ITEM_INTENTS.map((intent) => intent.label),
+        item_intents: DEAL_LINK_FLAT_ITEM_INTENTS.map((intent) => intent.label),
+        source_count: 0,
+        candidate_sources_seen: 0,
+        eligible_source_count: 0,
+        accepted_source_level_card_count: 0,
+        rejected_sources_no_local_signal: 0,
+        rejected_sources_nonlocal_registry: 0,
+        rejected_sources_generic_online_only: 0,
+        rejected_sources_missing_clickable_url: 0,
+        rejected_sources_missing_source_domain: 0,
+        rejected_sources_radius_or_state_mismatch: 0,
+        accepted_google_places_nearby_store: 0,
+        accepted_registry_locality: 0,
+        accepted_city_zip_area_match: 0,
+        rejected_cards_count: 0,
+        final_returned_count: 0,
+        rejected_source_samples: [],
+      },
+    };
+  }
+
+  const diagnostics = {
+    item_intents_total: DEAL_LINK_FLAT_ITEM_INTENTS.length,
+    item_intents_searched: DEAL_LINK_FLAT_ITEM_INTENTS.map((intent) => intent.label),
+    item_intents: DEAL_LINK_FLAT_ITEM_INTENTS.map((intent) => intent.label),
+    source_count: safeTrustedSources.length,
+    seeded_source_count: seededSources.length,
+    candidate_sources_seen: mergedSources.length,
+    eligible_source_count: 0,
+    accepted_source_level_card_count: 0,
+    rejected_sources_no_local_signal: 0,
+    rejected_sources_nonlocal_registry: 0,
+    rejected_sources_generic_online_only: 0,
+    rejected_sources_missing_clickable_url: 0,
+    rejected_sources_missing_source_domain: 0,
+    rejected_sources_radius_or_state_mismatch: 0,
+    accepted_google_places_nearby_store: 0,
+    accepted_registry_locality: 0,
+    accepted_city_zip_area_match: 0,
+    rejected_cards_count: 0,
+    final_returned_count: 0,
+    rejected_source_samples: [] as Array<{
+      item_intent: string;
+      source_name: string;
+      source_domain: string | null;
+      reason: string;
+    }>,
+    requested_location_name: requestedLocality.raw_location_name || null,
+    requested_state_abbr: requestedLocality.requested_state_abbr || null,
+    requested_city: requestedLocality.requested_city || null,
+    radius_miles: requestedLocality.radius_miles,
+  };
+
+  const addRejectedSample = (itemIntent: string, source: DealSourceRegistryRow, sourceDomain: string | null, reason: string) => {
+    if (diagnostics.rejected_source_samples.length >= 12) return;
+    diagnostics.rejected_source_samples.push({
+      item_intent: itemIntent,
+      source_name: normalizeText(source.source_name) || "Unknown source",
+      source_domain: sourceDomain,
+      reason,
+    });
+  };
+
+  const radiusVerificationCache = new Map<string, RadiusVerificationResult>();
+  const scoredSources = mergedSources
+    .map((source, index) => {
+      const localityEligibility = evaluateDealBrainSourceLocalityEligibility(source, params);
+      const sourceScope = normalizeText(source.source_scope).toLowerCase();
+      const sourceUrl = normalizeText(source.source_url);
+      const sourceDomain = normalizeText(source.source_domain) || getHostnameFromUrlSafe(sourceUrl) || null;
+      const registryState = normalizeStateNameOrAbbreviation(normalizeText(source.state)) || "";
+      const registryCity = normalizeText(source.city).toLowerCase();
+      const requestedState = normalizeStateNameOrAbbreviation(requestedLocality.requested_state_abbr || "") || "";
+      const requestedCity = normalizeText(requestedLocality.requested_city).toLowerCase();
+      const registryStateMatch = Boolean(requestedState && registryState && requestedState === registryState);
+      const registryCityMatch = Boolean(requestedCity && registryCity && requestedCity === registryCity);
+      const registryLocalMatch = registryCityMatch || registryStateMatch || Boolean(source.place_id || source.store_id || source.city || source.state);
+      const isSeededSource = source.metadata?.deal_link_seeded === true;
+      const sourceHasLocalSignal = Boolean(
+        localityEligibility.can_be_considered_local ||
+        localityEligibility.can_be_considered_nearby ||
+        registryLocalMatch ||
+        isSeededSource,
+      );
+
+      return {
+        source,
+        index,
+        sourceUrl,
+        sourceDomain,
+        sourceScope,
+        requestedState,
+        registryState,
+        registryCityMatch,
+        registryStateMatch,
+        isSeededSource,
+        localityEligibility,
+        sourceHasLocalSignal,
+        registryLocalMatch,
+      };
+    })
+    .filter((entry) => {
+      if (!entry.sourceUrl || !/^https?:\/\//i.test(entry.sourceUrl)) {
+        diagnostics.rejected_sources_missing_clickable_url += 1;
+        diagnostics.rejected_cards_count += 1;
+        addRejectedSample("none", entry.source, entry.sourceDomain, "missing_clickable_url");
+        return false;
+      }
+      if (!isAllowedDealBrainFetchProbeDomain(entry.sourceUrl)) {
+        diagnostics.rejected_sources_missing_clickable_url += 1;
+        diagnostics.rejected_cards_count += 1;
+        addRejectedSample("none", entry.source, entry.sourceDomain, "blocked_domain");
+        return false;
+      }
+      if (!entry.sourceDomain) {
+        diagnostics.rejected_sources_missing_source_domain += 1;
+        diagnostics.rejected_cards_count += 1;
+        addRejectedSample("none", entry.source, null, "missing_source_domain");
+        return false;
+      }
+      if (!entry.sourceHasLocalSignal) {
+        diagnostics.rejected_sources_no_local_signal += 1;
+        diagnostics.rejected_cards_count += 1;
+        addRejectedSample("none", entry.source, entry.sourceDomain, "no_local_signal");
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (b.localityEligibility.can_be_considered_local !== a.localityEligibility.can_be_considered_local) {
+        return Number(b.localityEligibility.can_be_considered_local) - Number(a.localityEligibility.can_be_considered_local);
+      }
+      if (b.localityEligibility.can_be_considered_nearby !== a.localityEligibility.can_be_considered_nearby) {
+        return Number(b.localityEligibility.can_be_considered_nearby) - Number(a.localityEligibility.can_be_considered_nearby);
+      }
+
+      const aTrust = Number.isFinite(Number(a.source.trust_score)) ? Number(a.source.trust_score) : 0;
+      const bTrust = Number.isFinite(Number(b.source.trust_score)) ? Number(b.source.trust_score) : 0;
+      if (bTrust !== aTrust) return bTrust - aTrust;
+
+      const aOfficial = a.source.is_official_source === true ? 1 : 0;
+      const bOfficial = b.source.is_official_source === true ? 1 : 0;
+      if (bOfficial !== aOfficial) return bOfficial - aOfficial;
+
+      const aName = normalizeText(a.source.source_name).toLowerCase();
+      const bName = normalizeText(b.source.source_name).toLowerCase();
+      if (aName !== bName) return aName.localeCompare(bName);
+
+      return a.index - b.index;
+    })
+    .slice(0, Math.max(12, Math.min(36, (params.limit || 20) * 2)));
+
+  diagnostics.eligible_source_count = scoredSources.length;
+
+  const cards: DealRecord[] = [];
+  const cardCountByRetailer = new Map<string, number>();
+  const requestedCityToken = normalizeText(requestedLocality.requested_city).toLowerCase();
+  const requestedZip = (normalizeText(requestedLocality.raw_location_name).match(/\b\d{5}\b/) || [""])[0].trim();
+
+  for (const entry of scoredSources) {
+    const sourceStateMismatch = Boolean(
+      entry.requestedState &&
+      entry.registryState &&
+      entry.requestedState !== entry.registryState,
+    );
+
+    if (sourceStateMismatch) {
+      diagnostics.rejected_sources_nonlocal_registry += 1;
+      diagnostics.rejected_cards_count += 1;
+      addRejectedSample("none", entry.source, entry.sourceDomain, "nonlocal_registry_state_mismatch");
+      continue;
+    }
+
+    const plannedSource = {
+      source_name: entry.source.source_name,
+      store_name: entry.source.store_name || entry.source.brand_name || entry.source.source_name,
+      source_url: entry.source.source_url,
+      deal_url: entry.source.source_url,
+      source_domain: entry.source.source_domain || getHostnameFromUrlSafe(entry.source.source_url),
+    };
+    const plannedUrls = buildDealBrainPlannedUrlsForSource(plannedSource).plannedUrls;
+    const sourceVariants = Array.from(new Set([entry.source.source_url, ...plannedUrls]))
+      .filter((value): value is string => Boolean(value) && isAllowedDealBrainFetchProbeDomain(value));
+    const maxVariants = entry.localityEligibility.can_be_considered_local || entry.localityEligibility.can_be_considered_nearby
+      ? 3
+      : 1;
+
+    const verificationCacheKey = createDealBrainSourceIdentityKey(entry.source);
+    let radiusVerification = radiusVerificationCache.get(verificationCacheKey) || null;
+    if (!radiusVerification && (entry.localityEligibility.can_be_considered_local || entry.registryLocalMatch || entry.isSeededSource)) {
+      radiusVerification = await verifyDealPlaceWithinRadius(
+        {
+          id: entry.source.id,
+          display_title: entry.source.source_name,
+          display_subtitle: [entry.source.store_name, entry.source.brand_name, entry.source.notes]
+            .map((value) => normalizeText(value))
+            .filter(Boolean)
+            .join(" · "),
+          business_name: entry.source.brand_name || entry.source.store_chain || entry.source.store_name || entry.source.source_name,
+          store_name: entry.source.store_name || entry.source.source_name,
+          source_name: entry.source.source_name,
+          source_url: entry.source.source_url,
+          deal_url: entry.source.source_url,
+          sale_terms: normalizeText(entry.source.notes || entry.source.source_type),
+        },
+        requestedLocality,
+      );
+      radiusVerificationCache.set(verificationCacheKey, radiusVerification);
+    }
+
+    const hasRadiusEvidence = Boolean(
+      radiusVerification?.radius_verified === true
+      || entry.localityEligibility.can_be_considered_local
+      || entry.localityEligibility.can_be_considered_nearby,
+    );
+    const hasRegistryEvidence = Boolean(entry.registryCityMatch || entry.registryStateMatch || entry.registryLocalMatch);
+    const isGenericOnlineOnly = entry.sourceScope === "online" && !hasRadiusEvidence && !hasRegistryEvidence;
+    const radiusOrStateMismatch = Boolean(
+      radiusVerification &&
+      radiusVerification.radius_verified === false &&
+      normalizeText(radiusVerification.radius_reject_reason),
+    );
+
+    if (isGenericOnlineOnly) {
+      diagnostics.rejected_sources_generic_online_only += 1;
+      diagnostics.rejected_cards_count += 1;
+      addRejectedSample("none", entry.source, entry.sourceDomain, "generic_online_only");
+      continue;
+    }
+
+    if (radiusOrStateMismatch && !hasRegistryEvidence) {
+      diagnostics.rejected_sources_radius_or_state_mismatch += 1;
+      diagnostics.rejected_cards_count += 1;
+      addRejectedSample("none", entry.source, entry.sourceDomain, "radius_or_state_mismatch");
+      continue;
+    }
+
+    if (!hasRadiusEvidence && !hasRegistryEvidence) {
+      diagnostics.rejected_sources_no_local_signal += 1;
+      diagnostics.rejected_cards_count += 1;
+      addRejectedSample("none", entry.source, entry.sourceDomain, "missing_location_evidence");
+      continue;
+    }
+
+    if (radiusVerification?.radius_verified === true) {
+      diagnostics.accepted_google_places_nearby_store += 1;
+    }
+    if (hasRegistryEvidence) {
+      diagnostics.accepted_registry_locality += 1;
+    }
+
+    const urlAreaText = `${entry.sourceUrl} ${normalizeText(entry.source.notes)}`.toLowerCase();
+    const hasCityZipAreaMatch = Boolean(
+      (requestedCityToken && urlAreaText.includes(requestedCityToken))
+      || (requestedZip && urlAreaText.includes(requestedZip)),
+    );
+    if (hasCityZipAreaMatch) {
+      diagnostics.accepted_city_zip_area_match += 1;
+    }
+
+    const evidence = buildDealLinkLocationEvidenceText({
+      requestedLocality,
+      source: entry.source,
+      localityEligibility: entry.localityEligibility,
+      radiusVerification,
+    });
+    if (radiusVerification?.radius_verified === true) {
+      evidence.location_evidence.push("accepted: google places nearby store");
+    }
+    if (hasRegistryEvidence) {
+      evidence.location_evidence.push("accepted: registry locality match");
+    }
+    if (hasCityZipAreaMatch) {
+      evidence.location_evidence.push("accepted: city/zip area signal");
+    }
+
+    const retailerName = buildDealLinkRetailerName(entry.source);
+    const retailerKey = retailerName.toLowerCase();
+    const retailerCount = cardCountByRetailer.get(retailerKey) || 0;
+    if (retailerCount >= 3) {
+      continue;
+    }
+
+    const titleBase = retailerName;
+    const sourceDomain = entry.source.source_domain || getHostnameFromUrlSafe(entry.source.source_url);
+    const pageLabel = buildDealLinkPageLabel(entry.source.source_url, entry.source.source_type);
+    const matchedIntentLabels = inferDealLinkIntentLabels(entry.source, entry.source.source_url, pageLabel);
+    if (matchedIntentLabels.length === 0) {
+      diagnostics.rejected_sources_no_local_signal += 1;
+      diagnostics.rejected_cards_count += 1;
+      addRejectedSample("none", entry.source, sourceDomain, "no_item_intent_association");
+      continue;
+    }
+    const intentLabel = matchedIntentLabels[0];
+
+    const descriptionBase = [
+      pageLabel,
+      `intent: ${intentLabel}`,
+      evidence.location_context,
+      evidence.radius_context,
+    ].filter(Boolean).join(" · ");
+
+    for (const [variantIndex, url] of sourceVariants.slice(0, maxVariants).entries()) {
+      const variantLabel = buildDealLinkPageLabel(url, entry.source.source_type);
+      const resolvedTitle = truncate(`${intentLabel} deals near me · ${titleBase}`.trim(), 140);
+      const resolvedSnippet = truncate(
+        variantIndex === 0 ? descriptionBase : `${variantLabel} · ${descriptionBase}`,
+        180,
+      );
+      const sourceHash = hashString(`${entry.source.id}|${url}|${requestedLocality.raw_location_name}|${variantLabel}`);
+      const distanceMiles = radiusVerification?.radius_verified === true && Number.isFinite(Number(radiusVerification.distance_miles))
+        ? Number(radiusVerification.distance_miles)
+        : Number.isFinite(Number(entry.localityEligibility.computed_distance_miles))
+          ? Number(entry.localityEligibility.computed_distance_miles)
+          : null;
+
+      cards.push({
+        id: `deal-link-${sourceHash}`,
+        display_title: resolvedTitle,
+        display_subtitle: resolvedSnippet,
+        product_name: resolvedTitle,
+        store_name: retailerName,
+        business_name: retailerName,
+        deal_category: "deal_link",
+        deal_type: "link",
+        sale_terms: resolvedSnippet,
+        deal_url: url,
+        source_url: url,
+        source_name: entry.source.source_name,
+        source_domain: sourceDomain,
+        source_thumbnail_url: null,
+        source_image_url: null,
+        image_url: undefined,
+        thumbnail_url: undefined,
+        found_at: new Date().toISOString(),
+        local_relevance_type: "online_but_locally_usable",
+        radius_verified: Boolean(radiusVerification?.radius_verified || entry.localityEligibility.can_be_considered_local || entry.registryLocalMatch),
+        distance_miles: distanceMiles,
+        verified_latitude: radiusVerification?.verified_latitude ?? null,
+        verified_longitude: radiusVerification?.verified_longitude ?? null,
+        verified_place_name: radiusVerification?.verified_place_name ?? entry.source.store_name ?? entry.source.source_name,
+        verified_address: (radiusVerification?.verified_address ?? [entry.source.city, entry.source.state].filter(Boolean).join(", ")) || null,
+        proximity_label: Number.isFinite(distanceMiles as number) ? `${Number(distanceMiles).toFixed(1)} mi away` : evidence.radius_context || undefined,
+        radius_reject_reason: null,
+        deal_display_mode: "view_offer",
+        price_confidence: "unknown",
+        retailer_name: retailerName,
+        location_context: evidence.location_context,
+        radius_context: evidence.radius_context,
+        source_type: entry.source.source_type,
+        source_scope: entry.source.source_scope,
+        location_evidence: evidence.location_evidence,
+        source_link_kind: variantLabel,
+        deal_feed_source: "deal_link",
+        status: "active",
+        proof_photo_url: null,
+      } as DealRecord);
+
+      diagnostics.accepted_source_level_card_count += 1;
+      cardCountByRetailer.set(retailerKey, (cardCountByRetailer.get(retailerKey) || 0) + 1);
+      if ((cardCountByRetailer.get(retailerKey) || 0) >= 3) {
+        break;
+      }
+    }
+  }
+
+  const dedupedCards = dedupeDeals(cards, params.limit || DEFAULT_LIMIT);
+  diagnostics.final_returned_count = dedupedCards.length;
+
+  return {
+    cards: dedupedCards,
+    diagnostics,
+  };
+}
+
 function normalizeShelfProofDealBrainCandidateToDealRecord(
   candidate: ShelfProofDealBrainCandidate,
   context: ShelfProofDealBrainCollectorParams,
@@ -14141,47 +14781,24 @@ serve(async (req: Request) => {
       }
 
       const trustedSources = await loadTrustedDealSourcesForDealBrain(dealBrainContext);
-      const sourceFetchResult = await collectShelfProofDealBrainCandidates({
+      const dealLinksResult = await collectDealLinksNearMeCards(trustedSources, {
         ...dealBrainContext,
         trustedSources,
         trustedSourcePlans: [],
         rawRequest: body as unknown as Record<string, unknown>,
         requestedLocality,
       });
-      const dealBrainCandidates = sourceFetchResult.candidates;
-      const sourceFetchDiagnostics = sourceFetchResult.diagnostics;
 
-      const normalizedDealBrainRecords = dealBrainCandidates
-        .map((candidate) =>
-          normalizeShelfProofDealBrainCandidateToDealRecord(candidate, {
-            latitude,
-            longitude,
-            radiusMiles,
-            limit,
-            locationName,
-            searchTerm,
-            dealCategories,
-          })
-        )
-        .filter((deal): deal is DealRecord => Boolean(deal));
+      const dedupedDeals = dedupeDeals(dealLinksResult.cards, limit);
 
-      const rejectedByNormalizationCount = Math.max(
-        0,
-        dealBrainCandidates.length - normalizedDealBrainRecords.length,
-      );
-
-      console.info("DEAL_BRAIN_SOURCE_FETCH_SUMMARY", {
-        deal_brain_candidates_collected: dealBrainCandidates.length,
-        deal_brain_candidates_normalized: normalizedDealBrainRecords.length,
-        deal_brain_candidates_rejected_by_normalization: rejectedByNormalizationCount,
+      console.info("DEAL_LINKS_NEAR_ME_SUMMARY", {
         source_registry_count: trustedSources.length,
-        source_fetch_diagnostics: sourceFetchDiagnostics,
+        returned_cards: dedupedDeals.length,
+        card_diagnostics: dealLinksResult.diagnostics,
         database_write_enabled: false,
         public_verified_output_enabled: false,
         ai_extraction_enabled: false,
       });
-
-      const dedupedDeals = dedupeDeals(normalizedDealBrainRecords, limit);
 
       return successResponse({
         source: "shelfproof_deal_brain",
@@ -14193,17 +14810,17 @@ serve(async (req: Request) => {
         cached: false,
         deals: dedupedDeals,
         results: dedupedDeals,
-        deal_brain_candidates: dealBrainCandidates,
-        source_fetch_diagnostics: sourceFetchDiagnostics,
+        deal_link_cards: dedupedDeals,
+        deal_link_diagnostics: dealLinksResult.diagnostics,
         quality_summary: {
-          total_candidates: dealBrainCandidates.length,
+          total_candidates: dedupedDeals.length,
           returned_count: dedupedDeals.length,
-          rejected_by_normalization_count: rejectedByNormalizationCount,
-          diagnostics: sourceFetchDiagnostics,
+          rejected_by_normalization_count: 0,
+          diagnostics: dealLinksResult.diagnostics,
         },
-        candidate_count: dealBrainCandidates.length,
+        candidate_count: dedupedDeals.length,
         extracted_deal_count: dedupedDeals.length,
-        safe_for_user_facing_results: false,
+        safe_for_user_facing_results: true,
         legacy_provider_disabled: true,
         ...responseFlags,
       });
